@@ -4,7 +4,7 @@
  * `ai.models` entries while `dataLineageViz.ai.provider` is `vscode-lm`.
  */
 import type { ModelLane } from '../ai/providers/modelLanes';
-import { lmChatFor, type LmModelInfo } from './vscodeLmTransport';
+import { lmChatFor, vendorOfSelection, type LmModelInfo } from './vscodeLmTransport';
 
 /** The `dataLineageViz.ai.provider` values; `vscode-lm` is the setting's default. */
 export type AiProviderMode = 'vscode-lm' | 'api-key';
@@ -30,6 +30,7 @@ export function vscodeLmLane(catalog: () => readonly LmModelInfo[] | undefined):
     live: {
       catalog,
       group: (model) => (model.vendor === 'copilot' ? 'copilot' : 'vscode-byok'),
+      vendorOf: vendorOfSelection,
       chat: (id) => lmChatFor(catalog())(id),
       label: 'VS Code LM',
       emptyNotice: 'No VS Code language model is available. Sign in to a provider in VS Code, or switch dataLineageViz.ai.provider to "api-key".',

@@ -7,6 +7,9 @@
 @import 'tw-animate-css';
 @import '@xyflow/react/style.css';
 
+/* The core names its own class sources, so the utilities do not depend on a host's build root. */
+@source '.';
+
 /* Scope of every global rule below: the mount root (`ln-root`), the floating-ui portal nodes and
    the shadcn `[data-slot]` portals of the chat. Portals render into `document.body`, outside the
    mount root; `body:has(.ln-root)` keeps the `data-slot` selectors off pages that do not mount

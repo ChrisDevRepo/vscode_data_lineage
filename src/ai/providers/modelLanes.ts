@@ -8,7 +8,7 @@ import type { ProviderChat } from '../model/providerModelPort';
 
 /** One model a live lane lists, as the picker offers it. */
 export interface LiveModel {
-  /** Id the model is offered under: the reserved prefix, vendor and model id. */
+  /** Id the model is offered under: the reserved prefix, then a form only the host reads. */
   readonly selectionId: string;
   readonly id: string;
   readonly name: string;
@@ -26,6 +26,11 @@ export interface LiveLane {
   catalog(): readonly LiveModel[] | undefined;
   /** The picker group id of a listed model. */
   group(model: LiveModel): string;
+  /**
+   * The vendor of a selection id, listed or not. A saved pick is forgotten only once its vendor
+   * lists other models; omit to keep every saved pick.
+   */
+  vendorOf?(selectionId: string): string;
   /** The chat a live selection id resolves to right now; `undefined` when it is gone. */
   chat(id: string): ProviderChat | undefined;
   /** What the pane's footer calls the mode. */

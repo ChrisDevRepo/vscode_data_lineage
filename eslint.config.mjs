@@ -10,7 +10,7 @@ const HOST_APIS = [
 ];
 const HOST_ADAPTER = {
   regex: String.raw`(?:^|\u002F)host-vscode(?:\u002F|$)`,
-  message: 'Only the webview bootstrap picks the host adapter; core reaches it through a port.',
+  message: 'The adapter calls the core; core reaches a host through a port.',
 };
 const WEBVIEW_COMPONENTS = {
   regex: String.raw`(?:^|\u002F)(?:components|hooks|webview|detail|ui|contexts)(?:\u002F|$)`,
@@ -42,7 +42,7 @@ const HOST_TEXT = [
 
 const NODE_GLOBALS = ['process', 'Buffer', '__dirname'].map((name) => ({ name, message: 'Browser-safe core modules must not read Node globals.' }));
 
-function restrictImports(patterns, extraGlobals = [], hostText = true) {
+function restrictImports(patterns, extraGlobals = []) {
   return {
     'no-restricted-globals': ['error', { name: 'acquireVsCodeApi', message: HOST_ADAPTER.message }, ...extraGlobals],
     'no-restricted-imports': ['error', { patterns }],
@@ -56,22 +56,19 @@ function restrictImports(patterns, extraGlobals = [], hostText = true) {
         `CallExpression[callee.name="require"][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=${match}]`,
       ].join(', ');
       return { selector, message };
-    }), ...(hostText ? [{
+    }), {
       selector: [
         `Literal[value=/${HOST_TEXT}/]`,
         `TemplateElement[value.cooked=/${HOST_TEXT}/]`,
         `JSXText[value=/${HOST_TEXT}/]`,
       ].join(', '),
       message: 'Core text stays host-neutral; the adapter supplies host names through a port (for example `settingsName` in the bootstrap).',
-    }] : [])],
+    }],
   };
 }
 
 /** The host adapter folder: the one place that may import host APIs. */
 const HOST_FILES = ['src/host-vscode/**'];
-
-/** The webview bootstrap: the one core file that picks the host adapter, so it alone may import `host-vscode`. */
-const BOOTSTRAP_FILE = 'src/index.tsx';
 
 // Gate-enforced: tsdoc findings are errors; the gate's `lint` and `knip` steps fail on any finding.
 export default tseslint.config(
@@ -118,13 +115,8 @@ export default tseslint.config(
   {
     // Core zone: every `src` file that is not a host file.
     files: ['src/**/*.{ts,tsx}'],
-    ignores: [...HOST_FILES, BOOTSTRAP_FILE],
+    ignores: HOST_FILES,
     rules: restrictImports([...HOST_APIS, HOST_ADAPTER]),
-  },
-  {
-    // Bootstrap: core except that it may import the host adapter folder.
-    files: [BOOTSTRAP_FILE],
-    rules: restrictImports(HOST_APIS, [], false),
   },
   {
     // Browser-safe core zone: no host APIs, host adapter or Node built-ins.

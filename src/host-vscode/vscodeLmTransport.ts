@@ -31,6 +31,11 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
   return { selectionId: `${LIVE_MODEL_ID_PREFIX}${vendor}/${id}`, id, name, vendor, family, version, maxInputTokens, model };
 }
 
+/** The vendor in a selection id that {@link toInfo} built. */
+export function vendorOfSelection(selectionId: string): string {
+  return selectionId.slice(LIVE_MODEL_ID_PREFIX.length, selectionId.indexOf('/'));
+}
+
 /**
  * Smallest input window a Copilot subscription model may report and still be offered. Applies
  * only to models with known windows; zero means unknown. A too-large request is not refused here:

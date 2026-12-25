@@ -93,6 +93,8 @@ export interface ChatHostDeps {
   readonly logger: Logger;
   /** Shows toasts; absent: a notice is only logged. */
   readonly notifier?: Notifier;
+  /** Whether a failed turn also raises a toast beside its chat message. Defaults to true. */
+  readonly failedTurnToast?: boolean;
   /** Viewer-facing guidance for chat errors and notices. */
   readonly diagnostics?: ChatDiagnostics;
   readonly traceWriter?: AiTraceWriter;
@@ -483,7 +485,7 @@ export class ChatController {
       if (sink.terminalStatus === 'error' && this.ownsTurn(turn)) {
         // The log line carries the stop fields and model entry. The shown message can name catalog
         // objects, so it and the sanitized cause chain go to debug only.
-        createNotices(this.deps.notifier).notifyError(
+        createNotices(this.deps.failedTurnToast === false ? undefined : this.deps.notifier).notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
           `Data Lineage: the assistant could not finish${sink.diagnostics ? ` — ${sink.diagnostics.pointer}` : ''}.`,
@@ -647,7 +649,7 @@ export class ChatController {
     const live = liveLaneOf(lanes, provider);
     const saved = this.picks.modelFor(live !== undefined);
     this.implicitModelId = saved ?? this.implicitModelId ?? choices[0]?.id;
-    this.picks.prune(choices, live !== undefined);
+    this.picks.prune(choices, live);
     const selected = choices.find(choice => choice.id === saved) ?? choices[0];
     return {
       type: 'chat.state',

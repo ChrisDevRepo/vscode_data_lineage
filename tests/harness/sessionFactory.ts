@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createConfigLoader } from '../../src/configLoader';
 import { Logger, type LogChannel } from '../../src/utils/log';
-import { loadDacpacModel } from '../../src/bridge/handlers/load';
+import { extractDacpac } from '../../src/engine/dacpacExtractor';
 import { bindModelToSession } from '../../src/bridge/bindModel';
 import { AiSession } from '../../src/ai/session/session';
 import { type TurnTokenBudget } from '../../src/ai/support/tokenBudget';
@@ -65,7 +65,7 @@ export interface HarnessSession {
 export async function createHarnessSession(options: HarnessSessionOptions): Promise<HarnessSession> {
   const dacpacPath = options.dacpacPath ?? repoPath('assets', 'demo.dacpac');
 
-  const model = await loadDacpacModel(await loadHarnessParseRules(), () => readFile(dacpacPath));
+  const model = await extractDacpac(await loadHarnessParseRules(), await readFile(dacpacPath));
 
   const session = new AiSession();
   session.templateSet = await files.loadAiOutputTemplates();

@@ -43,7 +43,6 @@ for (const mapFile of ['out/extension.js.map', 'out/extensionRuntime.js.map', 'o
 }
 
 const webview = await build({
-  root: path.join(root, 'src'),
   configFile: path.join(root, 'vite.config.ts'),
   logLevel: 'silent',
   build: { write: false, emptyOutDir: false },

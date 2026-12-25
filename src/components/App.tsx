@@ -3,7 +3,7 @@ import { StartScreen } from './StartScreen';
 import { CreateFlow } from './CreateFlow';
 import { VisualizingScreen, type LoadingPhase } from './VisualizingScreen';
 import { GraphWorkbench, type AppProps as WorkbenchProps } from './LoadedWorkbench';
-import { useDacpacLoader } from '../hooks/useDacpacLoader';
+import { useModelLoader } from '../hooks/useModelLoader';
 import { useHost } from '../contexts/HostContext';
 import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
 import type { DatabaseModel, ExtensionConfig } from '../engine/types';
@@ -96,11 +96,11 @@ export function App({
     }
   }), [host, applyConfig]);
 
-  const dacpacLoader = useDacpacLoader(applyConfig);
+  const loader = useModelLoader(applyConfig);
 
   const handleVisualize = useCallback(
-    (dacpacModel: DatabaseModel, selectedSchemas: Set<string>) => {
-      const trimmed = scopeModelForVisualize(dacpacModel, selectedSchemas, config.excludePatterns, notifyUser);
+    (loadedModel: DatabaseModel, selectedSchemas: Set<string>) => {
+      const trimmed = scopeModelForVisualize(loadedModel, selectedSchemas, config.excludePatterns, notifyUser);
       const refusal = refuseOverObjectLimit(trimmed, config.maxNodes, 'Bridge');
       if (refusal !== null) {
         setLoadingError(refusal);
@@ -114,34 +114,34 @@ export function App({
   );
 
   useEffect(() => {
-    if (!dacpacLoader.model || dacpacLoader.isLoading) return;
+    if (!loader.model || loader.isLoading) return;
 
-    if (dacpacLoader.pendingAutoVisualize) {
-      setSourceName(dacpacLoader.fileName || 'Demo');
+    if (loader.pendingAutoVisualize) {
+      setSourceName(loader.fileName || 'Demo');
       setView('visualizing');
       setLoadingPhase('parse');
-      handleVisualize(dacpacLoader.model, new Set(dacpacLoader.model.schemas.map(s => s.name)));
-      setActiveProjectId(dacpacLoader.projectId);
-      dacpacLoader.clearAutoVisualize();
-    } else if (dacpacLoader.pendingVisualize) {
+      handleVisualize(loader.model, new Set(loader.model.schemas.map(s => s.name)));
+      setActiveProjectId(loader.projectId);
+      loader.clearAutoVisualize();
+    } else if (loader.pendingVisualize) {
       if (view !== 'visualizing') return;
       setLoadingPhase('parse');
-      handleVisualize(dacpacLoader.model, dacpacLoader.selectedSchemas);
-      setActiveProjectId(dacpacLoader.projectId);
-      dacpacLoader.clearPendingVisualize();
+      handleVisualize(loader.model, loader.selectedSchemas);
+      setActiveProjectId(loader.projectId);
+      loader.clearPendingVisualize();
     }
   }, [
     view,
-    dacpacLoader.pendingAutoVisualize,
-    dacpacLoader.pendingVisualize,
-    dacpacLoader.model,
-    dacpacLoader.isLoading,
-    dacpacLoader.selectedSchemas,
-    dacpacLoader.fileName,
-    dacpacLoader.projectId,
+    loader.pendingAutoVisualize,
+    loader.pendingVisualize,
+    loader.model,
+    loader.isLoading,
+    loader.selectedSchemas,
+    loader.fileName,
+    loader.projectId,
     handleVisualize,
-    dacpacLoader.clearAutoVisualize,
-    dacpacLoader.clearPendingVisualize,
+    loader.clearAutoVisualize,
+    loader.clearPendingVisualize,
   ]);
 
   const visualizingEnteredAt = useRef<number>(0);
@@ -173,12 +173,12 @@ export function App({
 
   useEffect(() => {
     if (view !== 'visualizing') return;
-    if (dacpacLoader.status?.type === 'error') {
-      setLoadingError(dacpacLoader.status.text);
-    } else if (dacpacLoader.status?.type === 'success' && dacpacLoader.model) {
-      setLoadingStats(dacpacLoader.status.text);
+    if (loader.status?.type === 'error') {
+      setLoadingError(loader.status.text);
+    } else if (loader.status?.type === 'success' && loader.model) {
+      setLoadingStats(loader.status.text);
     }
-  }, [view, dacpacLoader.status, dacpacLoader.model]);
+  }, [view, loader.status, loader.model]);
 
   const visualizingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -192,7 +192,7 @@ export function App({
 
     if (visualizingTimeoutRef.current) clearTimeout(visualizingTimeoutRef.current);
 
-    const ms = dacpacLoader.loadingContext === 'database' ? DB_TIMEOUT_MS : DACPAC_TIMEOUT_MS;
+    const ms = loader.loadingContext === 'database' ? DB_TIMEOUT_MS : DACPAC_TIMEOUT_MS;
     visualizingTimeoutRef.current = setTimeout(() => {
       const msg = loadingPhase === 'load'
         ? 'Loading timed out. The file or database did not respond in time.'
@@ -203,15 +203,15 @@ export function App({
     return () => {
       if (visualizingTimeoutRef.current) clearTimeout(visualizingTimeoutRef.current);
     };
-  }, [view, loadingPhase, dacpacLoader.status, dacpacLoader.loadingContext, loadingError]);
+  }, [view, loadingPhase, loader.status, loader.loadingContext, loadingError]);
 
   const handleCreateNew = useCallback(() => {
-    dacpacLoader.resetToStart();
+    loader.resetToStart();
     setStartScreenMessage(null);
     setLastLoad(null);
     setCreateNotice(null);
     setView('create');
-  }, [dacpacLoader.resetToStart]);
+  }, [loader.resetToStart]);
 
   const handleOpenProject = useCallback((id: string) => {
     setLoadingProjectId(id);
@@ -230,9 +230,9 @@ export function App({
 
     host.post({ type: 'save-wizard-view', view: 'projects' });
     setLastLoad({ kind: 'project', id });
-    dacpacLoader.loadProject(id);
+    loader.loadProject(id);
     setView('visualizing');
-  }, [projects, dacpacLoader.loadProject, host]);
+  }, [projects, loader.loadProject, host]);
 
   const handleOpenLatest = useCallback(() => {
     if (!lastOpenedId) return;
@@ -261,12 +261,12 @@ export function App({
     setGraphReadyModel(null);
     setSourceName('AdventureWorks (demo)');
     setLastLoad(null);
-    dacpacLoader.loadDemo();
+    loader.loadDemo();
     setView('visualizing');
-  }, [dacpacLoader.loadDemo]);
+  }, [loader.loadDemo]);
 
   const handleReloadSource = useCallback(() => {
-    if (!projectId && !dacpacLoader.isDemo) {
+    if (!projectId && !loader.isDemo) {
       host.post({
         type: 'show-warning',
         text: 'Reopen the .dacpac file to apply the changed setting.',
@@ -275,13 +275,13 @@ export function App({
     }
     if (projectId) handleOpenProject(projectId);
     else handleDemoClick();
-  }, [projectId, dacpacLoader.isDemo, host, handleOpenProject, handleDemoClick]);
+  }, [projectId, loader.isDemo, host, handleOpenProject, handleDemoClick]);
 
   /** Cancels a load. A load started from the create form returns to that form; others return to
   * start. */
   const handleCancelVisualizing = useCallback(() => {
     const toForm = lastLoad?.kind === 'create';
-    dacpacLoader.cancelLoading();
+    loader.cancelLoading();
     setCreateNotice(toForm ? 'Connection canceled. Your details are still filled in.' : null);
     setView(toForm ? 'create' : 'start');
     setModel(null);
@@ -289,19 +289,19 @@ export function App({
     setLoadingProjectId(null);
     setLoadingError(null);
     setActiveProjectId(null);
-  }, [dacpacLoader.cancelLoading, lastLoad]);
+  }, [loader.cancelLoading, lastLoad]);
 
   /** Returns to start after an error, preserving the error message. */
   const handleBackFromError = useCallback(() => {
     setStartScreenMessage(loadingError);
-    dacpacLoader.resetToStart();
+    loader.resetToStart();
     setView('start');
     setModel(null);
     setGraphReadyModel(null);
     setLoadingProjectId(null);
     setLoadingError(null);
     setActiveProjectId(null);
-  }, [loadingError, dacpacLoader.resetToStart]);
+  }, [loadingError, loader.resetToStart]);
 
   const handleCreateVisualize = useCallback(
     (projectName: string, conn: DacpacConnection | null, schemas: Set<string>) => {
@@ -317,15 +317,15 @@ export function App({
         const project = createProject(projectName, conn);
         setActiveProjectId(project.id);
         host.post({ type: 'save-project', project });
-        dacpacLoader.visualize(schemas, projectName, project.id);
+        loader.visualize(schemas, projectName, project.id);
       } else {
-        dacpacLoader.visualize(schemas, projectName);
+        loader.visualize(schemas, projectName);
       }
 
       setLastLoad({ kind: 'create', name: projectName, conn, schemas });
       setView('visualizing');
     },
-    [dacpacLoader.visualize, host],
+    [loader.visualize, host],
   );
 
   /** Re-runs the failed load; only a saved project or a live database can run again. */
@@ -338,7 +338,7 @@ export function App({
   }, [lastLoad, handleOpenProject, handleCreateVisualize]);
 
   const handleBack = useCallback(() => {
-    dacpacLoader.resetToStart();
+    loader.resetToStart();
     setView('start');
     setModel(null);
     setGraphReadyModel(null);
@@ -347,7 +347,7 @@ export function App({
     setStartScreenMessage(null);
     setActiveProjectId(null);
     host.post({ type: 'request-projects' });
-  }, [dacpacLoader.resetToStart, host]);
+  }, [loader.resetToStart, host]);
 
   const handleWizardViewChange = useCallback((v: 'main' | 'projects') => {
     host.post({ type: 'save-wizard-view', view: v });
@@ -369,12 +369,12 @@ export function App({
     () => activeProject?.filterProfiles ?? [],
     [activeProject?.filterProfiles],
   );
-  const isLoadPending = dacpacLoader.pendingAutoVisualize || dacpacLoader.pendingVisualize;
+  const isLoadPending = loader.pendingAutoVisualize || loader.pendingVisualize;
 
   const desktopProps = useMemo(() => (model ? {
     model,
     config,
-    sourceName: sourceName ?? dacpacLoader.fileName ?? undefined,
+    sourceName: sourceName ?? loader.fileName ?? undefined,
     projectId,
     filterProfiles,
     isLoadPending,
@@ -390,7 +390,7 @@ export function App({
     model,
     config,
     sourceName,
-    dacpacLoader.fileName,
+    loader.fileName,
     projectId,
     filterProfiles,
     isLoadPending,
@@ -424,12 +424,12 @@ export function App({
       {view === 'create' && (
         <CreateFlow
           logoUri={logoUri}
-          loader={dacpacLoader}
+          loader={loader}
           initialProjectName={lastLoad?.kind === 'create' ? lastLoad.name : ''}
           notice={createNotice}
           maxNodes={config.maxNodes}
           settingName={settingName}
-          onBack={() => { dacpacLoader.resetToStart(); setView('start'); }}
+          onBack={() => { loader.resetToStart(); setView('start'); }}
           onVisualize={handleCreateVisualize}
         />
       )}
@@ -438,10 +438,10 @@ export function App({
         <VisualizingScreen
           sourceName={sourceName ?? '…'}
           phase={loadingPhase}
-          progressText={dacpacLoader.status?.type === 'info' ? dacpacLoader.status.text : null}
+          progressText={loader.status?.type === 'info' ? loader.status.text : null}
           stats={loadingStats}
           error={loadingError}
-          autoRetry={dacpacLoader.status?.type === 'error' && dacpacLoader.status.transient === true}
+          autoRetry={loader.status?.type === 'error' && loader.status.transient === true}
           onCancel={handleCancelVisualizing}
           onBack={handleBackFromError}
           onRetry={retryLoad}

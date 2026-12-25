@@ -46,7 +46,7 @@ describe('LoadedWorkbench bundle isolation', () => {
       'StartScreen.tsx',
       'CreateFlow.tsx',
       'VisualizingScreen.tsx',
-      'useDacpacLoader.ts',
+      'useModelLoader.ts',
     ]) {
       expect(inputs.filter(file => file.endsWith(`/${forbidden}`)), forbidden).toEqual([]);
     }

@@ -7,16 +7,25 @@ import {
   ANTHROPIC_VERSION,
   ANTHROPIC_VERSION_HEADER,
 } from './anthropicProtocol';
-import { effortOf, isCredentialOption, namedOwnedBodyKeys, type NamedModelEntry } from './modelEntries';
+import { DEFAULT_EFFORT, effortOf, isCredentialOption, namedOwnedBodyKeys, type NamedModelEntry } from './modelEntries';
 import { hostRoutes } from './hostRoutes';
 
 /** Restrictions supplied by the trusted host for this model grant. */
-export interface HostRequestPolicy {
+export type HostRequestPolicy = {
   /** Function tool names permitted in definitions, choices and replay. Defaults to none. */
   readonly allowedTools?: readonly string[];
+} & ({
   /** The authorized host effort setting used when the entry specifies none. */
   readonly defaultEffort?: string;
-}
+  readonly allowedEfforts?: never;
+} | {
+  /**
+   * The levels a viewer may choose when the entry specifies none; a request without a level
+   * stays valid.
+   */
+  readonly allowedEfforts: readonly string[];
+  readonly defaultEffort?: never;
+});
 
 const object = z.record(z.string(), z.json());
 const text = z.strictObject({ type: z.literal('text'), text: z.string() });
@@ -28,7 +37,7 @@ const responsePart = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('refusal'), refusal: z.string() }),
 ]);
 
-function responses(entry: NamedModelEntry, name: z.ZodType<string>, level: string | undefined) {
+function responses(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.ZodType | undefined) {
   const item = z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('message'), role: z.enum(['system', 'developer', 'user', 'assistant']),
       content: z.union([z.string(), z.array(responsePart)]), id: z.string().optional(), status,
@@ -47,7 +56,7 @@ function responses(entry: NamedModelEntry, name: z.ZodType<string>, level: strin
     input: z.array(item).min(1),
     stream: z.boolean().optional(),
     max_output_tokens: z.int().positive().max(entry.maxOutputTokens),
-    reasoning: (level === undefined ? z.never() : z.strictObject({ effort: z.literal(level) })).optional(),
+    reasoning: (effort ? z.strictObject({ effort }) : z.never()).optional(),
     text: z.strictObject({ format: z.strictObject({ type: z.literal('json_schema'), name: z.string(),
       schema: object, description: z.string().optional(), strict: z.boolean().optional() }).optional() }).optional(),
     tools: z.array(z.strictObject({ type: z.literal('function'), name, description: z.string().optional(),
@@ -58,7 +67,7 @@ function responses(entry: NamedModelEntry, name: z.ZodType<string>, level: strin
   });
 }
 
-function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.ZodType) {
+function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.ZodType | undefined) {
   const block = z.discriminatedUnion('type', [
     text,
     z.strictObject({ type: z.literal('thinking'), thinking: z.string(), signature: z.string() }),
@@ -77,7 +86,7 @@ function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zod
       block_binding: z.strictObject({ prefix_mismatch_behavior:
         z.literal(ANTHROPIC_ADAPTIVE_THINKING.block_binding.prefix_mismatch_behavior) }),
     }).optional(),
-    output_config: z.strictObject({ effort,
+    output_config: z.strictObject({ effort: (effort ?? z.never()).optional(),
       format: z.strictObject({ type: z.literal('json_schema'), schema: object }).optional() })
       .refine((v) => v.effort !== undefined || v.format !== undefined, 'output_config must set effort or format')
       .optional(),
@@ -127,9 +136,11 @@ export function validateHostRequest(
   entry: NamedModelEntry, input: unknown, policy: HostRequestPolicy = {},
 ): ValidatedHostRequest {
   const name = z.string().min(1).refine(value => policy.allowedTools?.includes(value) === true);
-  const level = effortOf(entry, policy);
-  const effort = (level === undefined ? z.never() : z.literal(level)).optional();
-  const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, level);
+  const levels = entry.effort === undefined && policy.allowedEfforts
+    ? policy.allowedEfforts.filter(level => level !== DEFAULT_EFFORT)
+    : [effortOf(entry, policy)].filter(level => level !== undefined);
+  const effort = levels.length > 0 ? z.literal(levels) : undefined;
+  const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, effort);
   const owned = namedOwnedBodyKeys(entry.provider);
   const options = Object.fromEntries(Object.entries(entry.requestBody ?? {}).map(([key, value]) => {
     if (owned.includes(key) || Object.hasOwn(body.shape, key) ||

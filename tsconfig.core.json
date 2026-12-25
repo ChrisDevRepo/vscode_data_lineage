@@ -1,7 +1,7 @@
-// The core must type-check without the adapter, the webview bootstrap, the VS Code types and the
+// The core must type-check without the adapter, the VS Code types and the
 // page globals the adapter declares.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "noEmit": true, "types": [] },
-  "exclude": ["node_modules", "out", "dist", "src/host-vscode", "src/index.tsx"]
+  "exclude": ["node_modules", "out", "dist", "src/host-vscode"]
 }

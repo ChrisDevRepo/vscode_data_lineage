@@ -75,7 +75,7 @@ Extension Development Host.
 | Path | Owns |
 |------|------|
 | [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter is the only code that imports `vscode`. It owns activation (`extension.ts` loads the runtime bundle and `extensionRuntime.ts` sets up providers and commands), the Quick Actions sidebar, the webview panel and its theme mapping, the VS Code language-model lane, database sign-in, connection wizards and the connection store. |
-| [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
+| [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one connector per metadata source in `connectors/` (DACPAC, live database), one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
 | [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
@@ -85,7 +85,7 @@ Extension Development Host.
 | [`src/ai/`](../src/ai/) | The AI agent graph, exploration state machine, tools, prompts and session memory. |
 | [`src/export/`](../src/export/) | draw.io export. |
 | [`src/utils/`](../src/utils/) | Logging, notifications, redaction, layout worker, helpers. |
-| [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html), [`src/webview/`](../src/webview/) | Webview entry points: `index.tsx` picks the VS Code adapter and calls the shared bootstrap `mountWebview`. |
+| [`src/host-vscode/webview/index.tsx`](../src/host-vscode/webview/index.tsx), [`src/webview/`](../src/webview/) | Webview entry points: `index.tsx` picks the VS Code adapter and calls the shared bootstrap `mountWebview`. |
 | [`assets/`](../assets/) | `defaultParseRules.yaml`, `dmvQueries.yaml`, `aiOutputTemplates.yaml` and the demo `.dacpac`. |
 | [`tests/`](../tests/) | `unit/`, `integration/`, `scale/`, plus `fixtures/`, `harness/`, `stubs/` and `tools/`. |
 | [`scripts/`](../scripts/) | Third-party notices and the isolated search worker build for single-file Node bundles. |
@@ -126,6 +126,11 @@ source: both use the same statement reader, custom parse rules, normalization
 and edge-direction logic. The model records its source (`dacpac` or
 `database`). Read that field instead of guessing the source from the platform
 label.
+
+Each path has its own connector in
+[`src/bridge/connectors/`](../src/bridge/connectors/). A connector only reads its
+source; cancelling, the object limit and installing the model are shared
+(`lifecycle.ts`). Neither connector imports the other.
 
 - **DACPAC:** [`src/engine/dacpacExtractor.ts`](../src/engine/dacpacExtractor.ts)
   reads `model.xml` from the ZIP archive, derives the platform label from its

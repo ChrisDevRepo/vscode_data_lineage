@@ -18,7 +18,7 @@ type LoadingContext = 'dacpac' | 'database' | null;
 
 /** State and actions of the project loader, bridging the webview and host for extraction and
 * lifecycle events. */
-export interface DacpacLoaderState {
+export interface ModelLoaderState {
   /** The fully extracted database model. */
   model: DatabaseModel | null;
   /** The lightweight schema preview, available before extraction. */
@@ -63,7 +63,7 @@ export interface DacpacLoaderState {
  * two-phase for DACPACs and live databases: a schema selector, then the full DDL parse and graph
  * build.
  */
-export function useDacpacLoader(onConfigReceived: (config: ExtensionConfig) => void): DacpacLoaderState {
+export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => void): ModelLoaderState {
   const host = useHost();
   const [model, setModel] = useState<DatabaseModel | null>(null);
   const [schemaPreview, setSchemaPreview] = useState<SchemaPreview | null>(null);

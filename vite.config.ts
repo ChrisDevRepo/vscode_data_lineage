@@ -10,7 +10,7 @@ export default defineConfig({
     // Inject version at build time — single source of truth from package.json
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  root: 'src',
+  root: 'src/host-vscode/webview',
   base: './',
   build: {
     // The webview CSP permits fonts from its asset source, so fonts must remain files.
@@ -18,10 +18,10 @@ export default defineConfig({
     // Webview only runs in VS Code's current-Electron Chromium; a modern target
     // keeps the bundler from down-leveling natively-supported syntax (e.g. destructuring).
     target: 'es2022',
-    outDir: '../dist',
+    outDir: '../../../dist',
     emptyOutDir: true,
     rolldownOptions: {
-      input: resolve(__dirname, 'src/index.html'),
+      input: resolve(__dirname, 'src/host-vscode/webview/index.html'),
       output: {
         entryFileNames: `assets/[name].js`,
         chunkFileNames: `assets/[name].js`,

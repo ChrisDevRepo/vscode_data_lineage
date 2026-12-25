@@ -1,5 +1,5 @@
 import { memo, useId, useMemo, useState } from 'react';
-import type { DacpacLoaderState } from '../hooks/useDacpacLoader';
+import type { ModelLoaderState } from '../hooks/useModelLoader';
 import type { DacpacConnection } from '../engine/projectStore';
 import { generateProjectName } from '../engine/projectStore';
 import { formatObjectLimitMessage } from '../engine/modelFilters';
@@ -8,7 +8,7 @@ import { Spinner } from './ui/Spinner';
 import { Tooltip } from './ui/Tooltip';
 
 interface CreateFlowProps {
-  loader: DacpacLoaderState;
+  loader: ModelLoaderState;
   initialProjectName: string;
   notice: string | null;
   logoUri?: string;
@@ -83,7 +83,7 @@ export const CreateFlow = memo(function CreateFlow({
 });
 
 function SourcePicker({ loader, locked, onPick }: {
-  loader: DacpacLoaderState;
+  loader: ModelLoaderState;
   locked: boolean;
   onPick: (source: Source) => void;
 }) {

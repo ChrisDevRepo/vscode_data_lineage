@@ -1,10 +1,10 @@
-import './index.css';
-import './host-vscode/webview/theme.css';
+import '../../index.css';
+import './theme.css';
 import { z } from 'zod';
-import { mountWebview } from './webview/mountWebview';
-import { createVsCodeTransport } from './host-vscode/webview/transport';
-import { mirrorVsCodeTheme } from './host-vscode/webview/themeAttributes';
-import { vscodeSettingName } from './host-vscode/settingName';
+import { mountWebview } from '../../webview/mountWebview';
+import { createVsCodeTransport } from './transport';
+import { mirrorVsCodeTheme } from './themeAttributes';
+import { vscodeSettingName } from '../settingName';
 
 z.config({ jitless: true });
 
@@ -27,6 +27,6 @@ void mountWebview(root, {
   settingsName: 'VS Code settings',
   settingName: vscodeSettingName,
   reportAction: { label: 'Open in editor' },
-  loadHelpContent: async () => (await import('./host-vscode/webview/help'))
+  loadHelpContent: async () => (await import('./help'))
     .createHelpContent(host, window.LOGO_URI, window.AI_CHAT_ENABLED === true),
 });

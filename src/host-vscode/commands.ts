@@ -7,7 +7,7 @@ import { Logger } from '../utils/log';
 import { notifyError, notifyWarning, notifyInfo } from './notices';
 import { searchCatalog } from '../utils/modelSearch';
 import { buildExtensionConfig } from '../configCore';
-import { loadDacpacModel } from '../bridge/handlers/load';
+import { loadDacpacModel } from '../bridge/connectors/dacpac';
 import type { CompiledParseRules } from '../engine/sqlBodyParser';
 import { bindModelToSession } from '../bridge/bindModel';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';

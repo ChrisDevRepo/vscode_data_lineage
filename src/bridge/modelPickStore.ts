@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
+import type { LiveLane } from '../ai/providers/modelLanes';
 import type { KeyValueStore } from '../ports';
 
 const SavedPickSchema = z.object({ model: z.string().optional() });
@@ -58,11 +59,13 @@ export class ModelPickStore {
    * Deletes a saved selection that its catalog no longer offers. A pick of the other provider mode
    * stays, and so does a live pick whose vendor lists no model: it may be starting or have failed.
    */
-  prune(offered: readonly { readonly id: string }[], live: boolean): void {
-    const model = this.modelFor(live);
+  prune(offered: readonly { readonly id: string }[], live: LiveLane | undefined): void {
+    const model = this.modelFor(live !== undefined);
     if (model === undefined || offered.some((entry) => entry.id === model)) return;
-    const vendor = model.slice(0, model.indexOf('/') + 1);
-    if (live && !offered.some((entry) => entry.id.startsWith(vendor))) return;
+    if (live) {
+      const vendor = live.vendorOf?.(model);
+      if (!live.catalog()?.some((entry) => entry.vendor === vendor)) return;
+    }
     this.write({});
   }
 
