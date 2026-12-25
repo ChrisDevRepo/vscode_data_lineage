@@ -1,12 +1,12 @@
 import Graph from 'graphology';
 import { OBJECT_TYPES, type ObjectType } from './types';
+import { addRawSchemaEdge, collapseRawSchemaEdges, type CollapsedSchemaEdge } from './schemaEdgeHelpers';
 
 const OBJECT_TYPE_SET: ReadonlySet<string> = new Set(OBJECT_TYPES);
-import { addRawSchemaEdge, collapseRawSchemaEdges, type CollapsedSchemaEdge } from './schemaEdgeHelpers';
 
 /** Sets of node IDs rendered individually or as collapsed schema clusters. */
 export interface ExpandedSchemaViewResult {
-  /** Objects rendered individually: every object whose schema is expanded. */
+  /** Objects in expanded schemas and objects with no schema to collapse. */
   individual: Set<string>;
   /** Objects collapsed into per-schema cluster nodes. */
   collapsed: Set<string>;
@@ -27,35 +27,28 @@ export interface SchemaProjectionNode {
   typeBreakdown: Partial<Record<ObjectType, number>>;
 }
 
-/** Schema-level dependency edge aggregated from object-level edges. */
 export type SchemaProjectionEdge = CollapsedSchemaEdge;
 
 /** Schema-level quotient projection of the object graph. */
 export interface SchemaProjection {
-  /** Schema aggregate nodes keyed by schema name. */
   nodes: Map<string, SchemaProjectionNode>;
   edges: SchemaProjectionEdge[];
 }
 
 /** Bridge edge between an expanded object node and a collapsed schema cluster. */
 export interface SchemaBridgeEdge {
-  /** Expanded object node connected to the collapsed schema cluster. */
   nearId: string;
-  /** Collapsed schema on the far side of the bridge. */
   schema: string;
-  /** Direction of the bridge relative to the expanded object node. */
+  /** Relative to the expanded object node. */
   dir: 'down' | 'up';
-  /** Number of object-level edges represented by the bridge. */
+  /** Object-level edges represented by the bridge. */
   count: number;
 }
 
 /** Expanded Schema View projection with object nodes, schema clusters, and bridge edges. */
 export interface ExpandedSchemaProjection extends ExpandedSchemaViewResult {
-  /** Collapsed schema clusters keyed by schema name. */
   collapsedSchemas: Map<string, SchemaProjectionNode>;
-  /** Object-level edges between individually rendered nodes. */
   individualEdges: Array<{ source: string; target: string }>;
-  /** Bridge edges between expanded objects and collapsed schema clusters. */
   bridges: Map<string, SchemaBridgeEdge>;
   schemaClusterEdges: SchemaProjectionEdge[];
 }
@@ -79,7 +72,8 @@ export function partitionBySchema(graph: Graph, expandedSchemas: ReadonlySet<str
   const collapsed = new Set<string>();
 
   for (const id of graph.nodes()) {
-    if (expandedSchemas.has(schemaOf(graph, id))) individual.add(id);
+    const schema = schemaOf(graph, id);
+    if (!schema || expandedSchemas.has(schema)) individual.add(id);
     else collapsed.add(id);
   }
 
@@ -151,7 +145,6 @@ export function projectExpandedSchemaView(
     const collapsedId = sourceIsIndividual ? target : source;
     const nearId = sourceIsIndividual ? source : target;
     const schema = schemaOf(graph, collapsedId);
-    if (!schema) return;
 
     const dir: SchemaBridgeEdge['dir'] = sourceIsIndividual ? 'down' : 'up';
     const key = `${nearId}|${schema}|${dir}`;

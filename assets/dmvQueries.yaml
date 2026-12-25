@@ -4,14 +4,15 @@ required_permission: "VIEW DEFINITION"
 platforms: [SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicated SQL Pool]
 
 # Two-phase loading:
-#   Phase 1 — schema-preview + all-objects run first (unfiltered).
+#   Phase 1 — schema-preview runs first, then platform-info (unfiltered).
 #     schema-preview  : counts per schema for the schema-selection wizard.
-#     all-objects     : lightweight full object catalog (no DDL, no columns) used in
-#                       Phase 2 to classify SP dependencies as "cross-schema known" vs
+#   Phase 2 starts with platform-info, then all-objects (both unfiltered).
+#     all-objects     : lightweight full object catalog (no DDL, no columns) used to
+#                       classify SP dependencies as "cross-schema known" vs
 #                       "truly unresolved" and to display correct schema.name pairs in
 #                       the dependency details panel.
-#   Platform/catalog detection — platform-info runs before schema preview and model build.
-#             It keeps `phase: 1` even though it runs at Phase 2 time: the tag means
+#   Platform/catalog detection — platform-info runs after schema preview and before model build.
+#             platform-info and all-objects keep `phase: 1` at Phase 2 time: the tag means
 #             "not schema-filtered", and is what excludes the query from the Phase 2
 #             sweep and its {{SCHEMAS}} expansion. Do not retag it as phase 2.
 #   Phase 2 — nodes/columns/constraints/dependencies run after the user selects schemas.
@@ -49,8 +50,8 @@ queries:
   - name: all-objects
     phase: 1
     description: >
-      Phase 1: complete object catalog across ALL schemas (no DDL, no columns).
-      Runs alongside schema-preview to enable cross-schema reference resolution in Phase 2.
+      Complete object catalog across ALL schemas (no DDL, no columns).
+      Runs at the start of Phase 2 to enable cross-schema reference resolution.
       When a stored procedure in schema A references a table in schema B (not selected),
       this catalog classifies that reference as "cross-schema known" rather than
       "unresolved". Also provides catalog-original schema casing for display in the
@@ -78,6 +79,7 @@ queries:
     phase: 2
     description: "Phase 2: DDL definitions for selected schemas (combined via LEFT JOIN)"
     sql: |
+      SET TEXTSIZE 2147483647;
       SELECT
         s.name AS schema_name,
         o.name AS object_name,
@@ -113,8 +115,12 @@ queries:
         c.is_nullable,
         c.is_identity,
         c.is_computed,
+        MAX(COALESCE(dc.definition, CASE WHEN c.default_object_id <> 0 THEN '(definition not available)' END)) AS default_expression,
+        MAX(CASE WHEN c.is_computed = 1 THEN COALESCE(cc.definition, '(definition not available)') END) AS computed_expression, -- not sent to warehouses
         MAX(CASE WHEN i.is_primary_key = 1 THEN ic.key_ordinal ELSE NULL END) AS pk_ordinal
       FROM sys.columns c
+      LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id
+      LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id -- not sent to warehouses
       INNER JOIN sys.objects o ON c.object_id = o.object_id
       INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
       LEFT JOIN sys.indexes i ON i.object_id = c.object_id AND i.is_primary_key = 1
@@ -158,8 +164,8 @@ queries:
         is written inline in a column definition (e.g. [Price] MONEY CHECK ([Price] >= 0)).
         Table-level CK support (parent_column_id = 0) is a future addition.
 
-      This query is fully user-customizable. Override it by setting
-      dataLineageViz.dmvQueriesFile to a YAML file with a 'constraints' entry.
+      This query can be replaced by a 'constraints' entry in a custom DMV queries file with the
+      same `version`; only read-only sys.* catalog SQL is accepted. See docs/DMV_QUERIES.md.
       Required permission: VIEW DEFINITION (same as all other queries in this file).
     sql: |
       WITH fk_cols AS (
@@ -235,6 +241,51 @@ queries:
       UNION ALL SELECT * FROM ck_cols
       ORDER BY schema_name, table_name, constraint_type, constraint_name, column_ordinal
 
+  - name: unique-indexes
+    phase: 1
+    description: >
+      Optional, run after the Phase 2 sweep: the key columns of every enforced unique key of a
+      table other than its primary key, as complete column lists. Unfiltered like `all-objects`
+      (`phase: 1`): it is kept out of the sweep so that a failure here never stops the import, and
+      the importer uses only the tables it imported. The importer does not send it to Synapse
+      Dedicated Pool or Fabric Data Warehouse, which enforce no keys.
+
+      One row per key column of a unique index on a table (sys.indexes, is_unique = 1,
+      is_primary_key = 0): a unique constraint's own index is included, so a disabled constraint is
+      not listed. Disabled and hypothetical indexes are left out, and so are included columns.
+      column_ordinal is key_ordinal; rows of one index share index_name. filter_definition is the
+      predicate of a filtered index: the key holds only for the rows it selects.
+      When this query returns, its lists are the table's unique keys; if it is not sent, fails or
+      is malformed, the UQ rows of `constraints` are used. A custom file that omits it keeps this
+      built-in query.
+      Required permission: VIEW DEFINITION. See docs/DMV_QUERIES.md.
+    sql: |
+      SELECT
+        s.name AS schema_name,
+        t.name AS table_name,
+        i.name AS index_name,
+        c.name AS column_name,
+        ic.key_ordinal AS column_ordinal,
+        i.filter_definition AS filter_definition
+      FROM sys.indexes i
+      INNER JOIN sys.objects t   ON i.object_id  = t.object_id
+      INNER JOIN sys.schemas s   ON t.schema_id  = s.schema_id
+      INNER JOIN sys.index_columns ic
+                                 ON ic.object_id = i.object_id
+                                AND ic.index_id  = i.index_id
+      INNER JOIN sys.columns c   ON ic.object_id = c.object_id
+                                AND ic.column_id = c.column_id
+      WHERE t.type = 'U'
+        AND s.name NOT IN ('sys','INFORMATION_SCHEMA')
+        AND i.is_unique = 1
+        AND i.is_primary_key = 0
+        AND (i.has_filter = 0 OR i.filter_definition IS NOT NULL)
+        AND i.is_disabled = 0
+        AND i.is_hypothetical = 0
+        AND ic.is_included_column = 0
+        AND ic.key_ordinal > 0
+      ORDER BY schema_name, table_name, index_name, column_ordinal
+
   - name: dependencies
     phase: 2
     description: >
@@ -279,7 +330,7 @@ queries:
         AND (s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}}))
       ORDER BY referencing_schema, referencing_name
 
-  # ── Platform detection (optional, with MSSQL metadata fallback) ──────────────
+  # ── Platform detection (optional; missing metadata yields an unknown platform) ──────────────
   - name: platform-info
     phase: 1
     description: >
@@ -293,7 +344,6 @@ queries:
         CAST(SERVERPROPERTY('EngineEdition')      AS INT)           AS engine_edition,
         CAST(SERVERPROPERTY('ProductMajorVersion') AS INT)          AS major_version,
         CAST(SERVERPROPERTY('Edition')             AS NVARCHAR(50)) AS edition,
-        (SELECT TOP (1) CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128))
-         FROM sys.schemas ORDER BY schema_id) AS identifier_collation,
-        (SELECT TOP (1) CAST(COLLATIONPROPERTY(CAST(SQL_VARIANT_PROPERTY(CAST(name AS sql_variant), 'Collation') AS nvarchar(128)), 'ComparisonStyle') AS int)
-         FROM sys.schemas ORDER BY schema_id) AS identifier_comparison_style
+        CASE WHEN name = N'DBO' THEN 0 ELSE 1 END AS identifier_case_sensitive
+      FROM sys.schemas
+      WHERE schema_id = 1

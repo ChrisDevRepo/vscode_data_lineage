@@ -19,11 +19,9 @@ const DENSE_EDGE_COUNT = 2000;
 const DENSITY_STEP = 0.05;
 
 /**
- * Edge density of the rendered graph in [0, 1]: 0 up to {@link SPARSE_EDGE_COUNT} edges, 1 from
- * {@link DENSE_EDGE_COUNT}, log-linear between, rounded to {@link DENSITY_STEP}. The canvas root
- * carries it as `--ln-edge-density`; CSS in `src/index.css` fades edge color and thins the stroke
- * by it (down to per-theme floors), so overlapping lines on a large graph read as density instead
- * of solid ink while a small graph keeps full-strength lines.
+ * Edge density in [0, 1], log-linear between {@link SPARSE_EDGE_COUNT} and
+ * {@link DENSE_EDGE_COUNT}. The canvas exposes it as `--ln-edge-density`; `src/index.css` fades
+ * and thins edges by it so dense graphs read as density rather than solid ink.
  */
 export function edgeDensity(edgeCount: number): number {
   if (edgeCount <= SPARSE_EDGE_COUNT) return 0;
@@ -32,19 +30,15 @@ export function edgeDensity(edgeCount: number): number {
   return Number((Math.round(density / DENSITY_STEP) * DENSITY_STEP).toFixed(2));
 }
 
-/** Retention map {@link decorateFlowEdges} reuses across renders; the caller owns it. */
+/** Retention map {@link decorateFlowEdges} reuses across renders. */
 export function createEdgeDecorationCache(): EdgeDecorationCache {
   return new Map();
 }
 
 /**
- * Applies the click-selection connected/dimmed style to each edge, reusing the previous result
- * whenever an edge's connectedness and animation eligibility are unchanged. Mirrors
- * {@link decorateFlowNodes}: an edge connected to `connectedTo` is marked {@link LIT_CLASS_NAME}
- * and `animated`; the lit stroke and the dimmed, scaled-down look of every other edge are CSS rules
- * keyed off `.ln-has-selection` and {@link LIT_CLASS_NAME} (`src/index.css`), reading each edge's
- * base width from the `--ln-edge-w` property `GraphCanvas.tsx` sets. An edge's object identity
- * therefore never changes just because a *different* node was clicked.
+ * Click-selection styling for edges, mirroring {@link decorateFlowNodes}. Lit and dimmed looks are
+ * CSS rules (`src/index.css`) reading `--ln-edge-w`; an edge keeps its object identity unless its
+ * own connectedness changes.
  *
  * @param connectedTo - Node whose incident edges are lit; null/undefined when nothing is focused.
  * @param litAnimated - Whether a lit edge animates, already resolved from config and the rendered

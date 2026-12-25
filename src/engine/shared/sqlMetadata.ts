@@ -5,41 +5,26 @@
  * @packageDocumentation
  */
 
-/**
- * Well-known system schemas whose objects must never appear as lineage nodes. `msdb`, `tempdb`,
- * `model` and `master` are system databases; their schemas (`dbo`, `sys`, ...) are commonly
- * referenced in stored procedures but are not user-defined data lineage.
- */
-export const SYSTEM_SCHEMAS: Set<string> = new Set([
-  'sys',
-  'information_schema',
-  'msdb',
-  'tempdb',
-  'model',
-  'master'
-]);
+/** System schemas, whose objects are never lineage nodes, in any database. */
+export const SYSTEM_SCHEMAS: ReadonlySet<string> = new Set(['sys', 'information_schema']);
 
 /**
- * SQL Server XML data type methods that look like `schema.object` to the parser: in
- * `[ref].[value]`, `value` is an XML method, not an object in a schema named `ref`; counting it
- * would create "hallucinated" nodes.
- *
- * @see
- *   {@link https://learn.microsoft.com/en-us/sql/t-sql/xml/xml-data-type-methods-xml-data-type | XML Data Type Methods}
+ * System databases, whose objects are never lineage nodes. Only the database part of a three- or
+ * four-part name names one: a user schema may be called `model`.
  */
-export const XML_METHODS: Set<string> = new Set([
-  'nodes',
-  'value',
-  'exist',
-  'query',
-  'modify'
-]);
+export const SYSTEM_DATABASES: ReadonlySet<string> = new Set(['master', 'model', 'msdb', 'tempdb']);
+
+/** The compatibility views of SQL Server, which `dbo` also reaches, as in `dbo.sysobjects`. */
+export const COMPATIBILITY_VIEWS: ReadonlySet<string> = new Set(('sysaltfiles syscacheobjects syscharsets syscolumns '
+  + 'syscomments sysconfigures sysconstraints syscurconfigs sysdatabases sysdepends sysdevices sysfilegroups '
+  + 'sysfiles sysforeignkeys sysfulltextcatalogs sysindexes sysindexkeys syslanguages syslockinfo syslogins '
+  + 'sysmembers sysmessages sysobjects sysoledbusers sysopentapes sysperfinfo syspermissions sysprocesses '
+  + 'sysprotects sysreferences sysremotelogins sysservers systypes sysusers').split(' '));
 
 /**
- * SQL Server CLR built-in type methods that appear as the last part of a 3-part name. They look
- * like `db.schema.object` but are method calls on system types such as `HierarchyID`, `Geometry` or
- * `Geography`; the set suppresses false positive catalog references during cross-database lineage
- * extraction.
+ * Methods of built-in types such as XML, JSON, `HierarchyID`, `Geometry` or `Geography`.
+ * `alias.column.method(` looks like `db.schema.object` and `column.method(` like `schema.object`;
+ * the set keeps both out of the external objects and the names that are not loaded.
  *
  * @see
  *   {@link https://learn.microsoft.com/en-us/sql/t-sql/data-types/hierarchyid-data-type-method-reference | HierarchyID Methods}
