@@ -91,11 +91,13 @@ describe.each(LOADS)('what a body does and does not do (%s)', path => {
   const links = async (sql: string | undefined, listed?: string[]) => lineageOf(await model(sql, listed));
 
   // SQL Server reports these also for an encrypted procedure; a package lists no such name.
-  it.runIf(path !== 'dacpac')('keeps the listed names with a database when the definition cannot be read', async () => {
-    const objects: SourceObject[] = [...tables('dbo.T dbo.S'), { name: 'dbo.q', type: 'procedure', sql: 'SELECT 1' }];
-    const built = await build(path, undefined, objects, ['Oth.dbo.X', 'Own.dbo.S', 'Own.dbo.q', 'dbo.T']);
-    expect(lineageOf(built)).toEqual(expected('oth.dbo.x>p, p>q:exec, s>p'));
-  });
+  if (path !== 'dacpac') {
+    it('keeps the listed names with a database when the definition cannot be read', async () => {
+      const objects: SourceObject[] = [...tables('dbo.T dbo.S'), { name: 'dbo.q', type: 'procedure', sql: 'SELECT 1' }];
+      const built = await build(path, undefined, objects, ['Oth.dbo.X', 'Own.dbo.S', 'Own.dbo.q', 'dbo.T']);
+      expect(lineageOf(built)).toEqual(expected('oth.dbo.x>p, p>q:exec, s>p'));
+    });
+  }
 
   it('keeps a table of the database that is named like a compatibility view', async () => {
     expect(lineageOf(await build(path, 'SELECT a FROM dbo.sysusers', tables('dbo.sysusers')))).toEqual(['sysusers>p']);
