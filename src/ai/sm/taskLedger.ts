@@ -22,8 +22,6 @@ export type InvestigationTaskInput = {
   forwardedWithoutQuestion?: true;
   /** Hop at which the task was raised. */
   createdHop: number;
-  /** Hop at which the task was closed, when it is opened already resolved. */
-  resolvedHop?: number;
   callerContext?: InvestigationTask['callerContext'];
 } & (
   /** Root or analytical task: no traced column rides along. */

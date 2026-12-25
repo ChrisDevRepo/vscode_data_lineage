@@ -422,8 +422,8 @@ export class ProviderModelPort implements ModelPort {
   private async collectGeneration(params: GenerationRequest, report?: LifecycleReporter): Promise<{
     message: AIMessageChunk;
     /**
-     * The message's tool calls, in the provider's order; the ID is empty on a call the provider
-     * gave none.
+     * The message's tool calls, in the provider's order; the ID is empty on a Responses call sent
+     * without one and on a streamed piece that names no tool.
      */
     toolCalls: readonly IdentifiedToolCall[];
     finishReason: 'tool-calls' | 'stop' | 'unknown';
@@ -531,10 +531,25 @@ export class ProviderModelPort implements ModelPort {
       if (!received) throw new ModelPortError('unsupported_response', NO_EVENT_STREAM);
       if (completeCalls === undefined) this.chat.finishStream?.(message);
       message.response_metadata = { ...message.response_metadata, [ENTRY_KEY]: this.identity.id };
+      // A call sent without an ID gets one, in the message as in the generated call, so call,
+      // result and next request pair up. Not on a Responses reply: the next request replays its
+      // output items, where the ID would not stand. Nor on a streamed piece that names no tool: it
+      // is left over from another call's arguments, and without an ID the reply is rejected.
+      if (message.response_metadata.output === undefined) {
+        for (const call of completeCalls ?? []) call.id ||= crypto.randomUUID();
+        const pieces = message.tool_call_chunks ?? [];
+        if (pieces.some((piece) => !piece.id && piece.name)) {
+          const { content, additional_kwargs, response_metadata, usage_metadata, id } = message;
+          message = new AIMessageChunk({
+            content, additional_kwargs, response_metadata, usage_metadata, id,
+            tool_call_chunks: pieces.map((piece) => ({ ...piece, id: piece.id || (piece.name ? crypto.randomUUID() : undefined) })),
+          });
+        }
+      }
       // Streamed chunks keep the provider's call order and every call. LangChain files a call apart
       // from `tool_calls` when its text is no JSON and completes a cut text into `tool_calls`. Text
-      // that is no JSON stays text, and the receiving boundary rejects the call by ID. A call with
-      // no provider ID gets the empty one, which that boundary counts as held by no message.
+      // that is no JSON stays text, and the receiving boundary rejects the call by ID. A call left
+      // without an ID gets the empty one, which that boundary counts as held by no message.
       const toolCalls: IdentifiedToolCall[] = (completeCalls ?? (message.tool_call_chunks ?? []).map((chunk) => ({
         id: chunk.id,
         name: chunk.name ?? '',
@@ -623,7 +638,10 @@ function readReply(reply: ProviderReply): { readonly chunk: AIMessageChunk; read
   const calls = [
     ...valid,
     ...invalid.map((call) => ({ id: call.id, name: call.name ?? '', args: parseStreamedArguments(call.args) })),
-  ].sort((first, second) => position(first) - position(second));
+  ];
+  // `valid` is in the provider's order already, so only calls filed apart are placed by ID. Without
+  // an ID their place is unknown; the message does not hold them, so none of the reply runs.
+  if (invalid.length > 0) calls.sort((first, second) => position(first) - position(second));
   return { chunk: new AIMessageChunk({ content, tool_calls: valid, usage_metadata, response_metadata, additional_kwargs, id }), calls };
 }
 
@@ -760,8 +778,9 @@ function parseStreamedArguments(text: string | undefined): unknown {
 }
 
 /**
- * A tool call with its provider call ID, empty when the provider sent none; `args` is the input
- * exactly as streamed.
+ * A tool call with its call ID: the provider's, else the port's own, else empty (a Responses call
+ * sent without one, or a streamed piece that names no tool). `args` is the input exactly as
+ * streamed.
  */
 interface IdentifiedToolCall {
   readonly id: string;

@@ -576,20 +576,24 @@ export class ColumnTracer {
     // Each entry is judged with all its edges; a relationship is then stored once per hop,
     // endpoint pair, class set and note, so the entries of two branches writing the same column
     // (a MERGE UPDATE and INSERT) record it once.
+    const recorded = new Set(this.aspect.edges.map(edge => this.relationshipKey(edge)));
     const admitted: ColumnEdge[] = [];
     for (const edge of stagedEdges) {
-      if (!rejectedEdges.has(edge) && ![...this.aspect.edges, ...admitted].some(other => this.sameRelationship(other, edge))) admitted.push(edge);
+      const key = this.relationshipKey(edge);
+      if (rejectedEdges.has(edge) || recorded.has(key)) continue;
+      recorded.add(key);
+      admitted.push(edge);
     }
     return { invalidRoutes, stagedEdges: admitted, ...(mixed ? { entrySides } : {}) };
   }
 
-  /** Whether two edges record one relationship: the same hop, endpoint pair, class set and note. */
-  private sameRelationship(a: ColumnEdge, b: ColumnEdge): boolean {
-    return a.hop_node === b.hop_node
-      && a.from_node === b.from_node && this.columnKey(a.from_col) === this.columnKey(b.from_col)
-      && a.to_node === b.to_node && this.columnKey(a.to_col) === this.columnKey(b.to_col)
-      && [...a.transforms ?? []].sort().join() === [...b.transforms ?? []].sort().join()
-      && (a.note ?? null) === (b.note ?? null);
+  /** Equal for two edges of one relationship: the same hop, endpoint pair, class set and note. */
+  private relationshipKey(edge: ColumnEdge): string {
+    return JSON.stringify([
+      edge.hop_node, edge.from_node, this.columnKey(edge.from_col),
+      edge.to_node, this.columnKey(edge.to_col),
+      [...edge.transforms ?? []].sort().join(), edge.note ?? null,
+    ]);
   }
 }
 

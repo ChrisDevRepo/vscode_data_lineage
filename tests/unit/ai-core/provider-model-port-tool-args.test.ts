@@ -48,14 +48,15 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
     expect(result.toolCalls[0]).toMatchObject({ valid: true, callId: 'call_1', input: { sections: { technical: 'x' } } });
   });
 
-  it('hands a call with no id to the boundary with an empty id, not as a provider error', async () => {
+  it('gives a call with no id one, in the message and the call, not a provider error', async () => {
     const port = new ProviderModelPort(scriptedChat([
       new AIMessageChunk({ content: '', tool_call_chunks: [{ type: 'tool_call_chunk', index: 0, name: 'lineage_present_result', args: '{"sections":{"technical":"x"}}' }] }),
       new AIMessageChunk({ content: '', response_metadata: { finish_reason: 'tool_calls' } }),
     ]), { budget: shippedTurnBudget(0) });
     const result = await turn(port);
-    expect(result.status).toBe('completed');
-    expect(result.toolCalls[0]).toMatchObject({ valid: true, callId: '', toolName: 'lineage_present_result' });
+    if (result.status !== 'completed') throw new Error(result.status);
+    expect(result.toolCalls[0]).toMatchObject({ valid: true, callId: expect.stringMatching(/./), toolName: 'lineage_present_result' });
+    expect(result.message.tool_calls?.map((call) => call.id)).toEqual(result.toolCalls.map((call) => call.callId));
   });
 
   it('files a structured output with malformed arguments as a structured rejection, not a SyntaxError', async () => {
