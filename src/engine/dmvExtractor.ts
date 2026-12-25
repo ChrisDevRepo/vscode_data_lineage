@@ -1,4 +1,5 @@
 /**
+ * @module DmvExtractor
  * Turns raw SQL Server DMV results into a structured database model: parses and validates the
  * `sys.*` result sets, rebuilds FK/UQ/CK constraints from rows, maps engine editions to platform
  * names, and builds the lightweight schema previews of Phase 1 exploration.
@@ -16,17 +17,12 @@ import {
   ConstraintMaps,
   buildColumnDef,
   enrichColumnsWithConstraints,
-  addUniqueKey,
   createEmptySchemaInfo,
   UNKNOWN_DB_PLATFORM,
-  keyEnforcement,
 } from './types';
 import { buildModel, normalizeName } from './modelBuilder';
-import type { CompiledParseRules } from './sqlBodyParser';
 import type { SimpleExecuteResult, DbCellValue } from '../types/database';
-import type { Logger } from '../utils/log';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
-import type { DmvQuery } from './connectionManager';
 
 /** Aggregates raw query results from various system catalog views. */
 export interface DmvResults {
@@ -37,9 +33,9 @@ export interface DmvResults {
   /** Full cross-schema catalog for dependency resolution. */
   allObjects?: SimpleExecuteResult;
   constraints?: SimpleExecuteResult;
-  /** Enforced unique keys of tables; when present it replaces the UQ rows of `constraints`. */
-  uniqueIndexes?: SimpleExecuteResult;
   platformInfo?: SimpleExecuteResult;
+  /** Explicit platform label used when the platform query is unavailable. */
+  serverPlatform?: string;
 }
 
 /** Shown when the catalog has no objects: an empty database or a login lacking VIEW DEFINITION. */
@@ -86,35 +82,37 @@ export function buildSchemaPreview(result: SimpleExecuteResult, platformInfo?: S
 /**
  * Constructs a fully resolved DatabaseModel from DMV query results.
  *
- * @param parseRules - Compiled rules that extract references from module bodies.
+ *
  * @param results - Raw DMV query results to assemble.
  * @param currentDatabase - Current database name for local-object resolution.
  * @param externalRefsEnabled - Whether external reference nodes should be emitted.
- * @param logger - Receives the extraction diagnostics.
+ * @param onDebugLog - Debug logger callback.
  *
  * @returns A resolved DatabaseModel including the graph and metadata.
  */
 export function buildModelFromDmv(
-  parseRules: CompiledParseRules,
   results: DmvResults,
   currentDatabase?: string,
   externalRefsEnabled = true,
-  logger?: Logger,
+  onDebugLog?: (msg: string) => void,
 ): DatabaseModel {
   const identifierCaseSensitive = checkedIdentifierCaseSensitivity(results.platformInfo);
   const objects = extractObjects(results, identifierCaseSensitive);
   const deps = extractDependencies(results);
   const allObjects = results.allObjects ? extractAllObjects(results.allObjects, identifierCaseSensitive) : undefined;
-  if (logger) {
+  if (onDebugLog) {
     const c = { table: 0, view: 0, procedure: 0, function: 0 } as Record<string, number>;
     for (const o of objects) if (o.type in c) c[o.type]++;
     const colCount = results.columns.rowCount;
     const constraintCols = results.constraints ? buildColumnIndex(results.constraints) : undefined;
     const fkCount = results.constraints?.rows.filter(r => cellValue(r, constraintCols!, 'constraint_type') === 'FK').length ?? 0;
-    logger.debug(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
+    onDebugLog(`DMV extract — ${objects.length} objects, ${deps.length} deps (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}, columns=${colCount}, fks=${fkCount})`);
   }
-  const model = buildModel(parseRules, objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive);
-  const dbPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
+  const model = buildModel(objects, deps, allObjects, currentDatabase, externalRefsEnabled, onDebugLog, identifierCaseSensitive);
+  const queryPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
+  const dbPlatform = queryPlatform !== UNKNOWN_DB_PLATFORM
+    ? queryPlatform
+    : results.serverPlatform?.trim() || UNKNOWN_DB_PLATFORM;
 
   const warnings: string[] = [];
   if (objects.length === 0) {
@@ -124,12 +122,10 @@ export function buildModelFromDmv(
   return { ...model, warnings: warnings.length > 0 ? warnings : undefined, dbPlatform, source: 'database' };
 }
 
-/** Prefer the catalog comparison flag, then check legacy custom query metadata. */
+/** Enables exact identifiers only for a real catalog collation with a checked comparison style. */
 function checkedIdentifierCaseSensitivity(result?: SimpleExecuteResult): boolean {
   if (result?.rows.length !== 1) return false;
   const cols = buildColumnIndex(result);
-  const flag = cellValue(result.rows[0], cols, 'identifier_case_sensitive');
-  if (flag === '0' || flag === '1') return flag === '1';
   const collation = cellValue(result.rows[0], cols, 'identifier_collation');
   const style = cellValue(result.rows[0], cols, 'identifier_comparison_style');
   const comparisonStyle = Number(style);
@@ -142,29 +138,10 @@ function mapEnginePlatform(result: SimpleExecuteResult): string {
   if (!result.rows.length) return UNKNOWN_DB_PLATFORM;
   const colIdx = buildColumnIndex(result);
   const row = result.rows[0];
-  const engineEdition = cellValue(row, colIdx, 'engine_edition');
+  const engineEdition = parseInt(cellValue(row, colIdx, 'engine_edition'), 10);
   const majorVersion  = parseInt(cellValue(row, colIdx, 'major_version'), 10);
   const edition       = cellValue(row, colIdx, 'edition');
-  if (!/^\d+$/.test(engineEdition)) return UNKNOWN_DB_PLATFORM;
-  return mapEngineMetadata(Number(engineEdition), majorVersion, edition);
-}
-
-/**
- * Whether the probe names a platform that enforces no key (see {@link keyEnforcement}): its catalog
- * is not proven for the `unique-indexes` query, so it is not sent.
- */
-export function isWarehouseEngine(platformInfo: SimpleExecuteResult | undefined): boolean {
-  return !!platformInfo && keyEnforcement(mapEnginePlatform(platformInfo)) === 'not_enforced';
-}
-
-/**
- * `queries` as this platform receives them: only a known platform that is no warehouse gets the
- * lines marked for warehouses, as a warehouse rejects `sys.computed_columns`.
- */
-export function platformQueries(queries: DmvQuery[], platformInfo: SimpleExecuteResult | undefined): DmvQuery[] {
-  const known = !!platformInfo && mapEnginePlatform(platformInfo) !== UNKNOWN_DB_PLATFORM;
-  if (known && !isWarehouseEngine(platformInfo)) return queries;
-  return queries.map(q => ({ ...q, sql: q.sql.replace(/^.*-- not sent to warehouses\n/gm, '') }));
+  return mapEngineMetadata(engineEdition, majorVersion, edition);
 }
 
 function mapEngineMetadata(engineEdition: number, majorVersion: number, edition: string): string {
@@ -190,7 +167,6 @@ function mapEngineMetadata(engineEdition: number, majorVersion: number, edition:
 /** Column requirements for various DMV queries to ensure data integrity. */
 const REQUIRED_COLUMNS: Record<string, string[]> = {
   'schema-preview': ['schema_name', 'type_code', 'object_count'],
-  'all-objects': ['schema_name', 'object_name', 'type_code'],
   nodes: ['schema_name', 'object_name', 'type_code', 'body_script'],
   columns: [
     'schema_name', 'table_name', 'ordinal', 'column_name',
@@ -201,7 +177,6 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
     'schema_name', 'table_name', 'constraint_type', 'constraint_name',
     'column_name', 'column_ordinal', 'ref_schema', 'ref_table', 'ref_column', 'on_delete'
   ],
-  'unique-indexes': ['schema_name', 'table_name', 'index_name', 'column_name', 'column_ordinal'],
   dependencies: ['referencing_schema', 'referencing_name', 'referenced_schema', 'referenced_name'],
   'platform-info': ['engine_edition', 'major_version', 'edition'],
 };
@@ -241,35 +216,10 @@ function metadataObjectKey(schema: string, object: string, identifierCaseSensiti
   return JSON.stringify([schemaKey(schema, identifierCaseSensitive), schemaKey(object, identifierCaseSensitive)]);
 }
 
-/** Appends `column` to the key `name` of a table, in row order; its rows share name and filter. */
-function collectKeyColumn(
-  keys: Map<string, { tableKey: string; columns: string[]; filter?: string }>, tableKey: string, name: string, column: string,
-  identifierCaseSensitive: boolean, filter?: string,
-): void {
-  const key = schemaKey(`${tableKey}.${name}`, identifierCaseSensitive);
-  const entry = keys.get(key);
-  if (entry) entry.columns.push(column);
-  else keys.set(key, { tableKey, columns: [column], filter });
-}
-
-/** Unique keys per table from `unique-indexes` rows: a list per index, filter last, each once. */
-function buildUniqueIndexMap(result: SimpleExecuteResult, identifierCaseSensitive: boolean): Map<string, string[][]> {
-  const colIdx = buildColumnIndex(result);
-  const keys = new Map<string, { tableKey: string; columns: string[]; filter?: string }>();
-  for (const row of result.rows) {
-    const tableKey = metadataObjectKey(cellValue(row, colIdx, 'schema_name'), cellValue(row, colIdx, 'table_name'), identifierCaseSensitive);
-    collectKeyColumn(keys, tableKey, cellValue(row, colIdx, 'index_name'), cellValue(row, colIdx, 'column_name'), identifierCaseSensitive, cellValue(row, colIdx, 'filter_definition'));
-  }
-  const uniqueKeyMap = new Map<string, string[][]>();
-  for (const { tableKey, columns, filter } of keys.values()) addUniqueKey(uniqueKeyMap, tableKey, filter ? [...columns, `WHERE ${filter}`] : columns, identifierCaseSensitive);
-  return uniqueKeyMap;
-}
-
 /** Reconstructs UQ, CK, and FK constraints from a flattened result set. */
 function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitive: boolean): ConstraintMaps {
   const colIdx = buildColumnIndex(result);
   const uqColMap = new Map<string, string>();
-  const uqKeys = new Map<string, { tableKey: string; columns: string[] }>();
   const ckColMap = new Map<string, string>();
 
   const fkPartial = new Map<string, ForeignKeyInfo>();
@@ -287,7 +237,6 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
 
     if (ctype === 'UQ') {
       if (!uqColMap.has(colKey)) uqColMap.set(colKey, cname);
-      collectKeyColumn(uqKeys, tableKey, cname, colName, identifierCaseSensitive);
     } else if (ctype === 'CK') {
       if (!ckColMap.has(colKey)) ckColMap.set(colKey, cname);
     } else if (ctype === 'FK') {
@@ -309,10 +258,12 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
     }
   }
 
-  const uniqueKeyMap = new Map<string, string[][]>();
-  for (const { tableKey, columns } of uqKeys.values()) addUniqueKey(uniqueKeyMap, tableKey, columns, identifierCaseSensitive);
+  for (const [tableKey, fks] of fkMap) {
+    const valid = fks.filter(fk => fk.columns.length === fk.refColumns.length);
+    if (valid.length !== fks.length) fkMap.set(tableKey, valid);
+  }
 
-  return { uqColMap, uniqueKeyMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
+  return { uqColMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
 }
 
 function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): ExtractedObject[] {
@@ -322,10 +273,6 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
   const constraintMaps = results.constraints
     ? buildConstraintMaps(results.constraints, identifierCaseSensitive)
     : null;
-  // The query's lists replace the UQ rows as a whole: a constraint it omits is not enforced.
-  const uniqueKeyMap = results.uniqueIndexes
-    ? buildUniqueIndexMap(results.uniqueIndexes, identifierCaseSensitive)
-    : constraintMaps?.uniqueKeyMap;
 
   const isTruthy = (v: string) => v === '1' || v.toLowerCase() === 'true';
   const objectColumns = new Map<string, ColumnDef[]>();
@@ -351,10 +298,6 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       cellValue(row, colColIdx, 'scale'),
     );
 
-    const defaultExpression = cellValue(row, colColIdx, 'default_expression');
-    if (defaultExpression || !colColIdx.has('default_expression')) col.defaultExpression = defaultExpression;
-    const computedExpression = cellValue(row, colColIdx, 'computed_expression');
-    if (computedExpression) col.computedExpression = computedExpression;
     const pkOrdinalRaw = cellValue(row, colColIdx, 'pk_ordinal');
     if (pkOrdinalRaw) {
       const pk = parseInt(pkOrdinalRaw, 10);
@@ -375,8 +318,11 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       cellValue(row, depColIdx, 'referencing_name'), referencingColumn,
     ));
     if (!column) continue;
+    const server = cellValue(row, depColIdx, 'referenced_server');
+    const database = cellValue(row, depColIdx, 'referenced_database');
     const referencedColumn = cellValue(row, depColIdx, 'referenced_column');
-    const externalParts = dependencyPrefix(row, depColIdx);
+    const externalParts = server ? [quoteIdentifier(server), database ? quoteIdentifier(database) : '']
+      : database ? [quoteIdentifier(database)] : [];
     const referenceParts = [...externalParts, ...[referencedSchema, referencedName, ...(referencedColumn ? [referencedColumn] : [])].map(quoteIdentifier)];
     const sourceElementType = externalParts.length === 0 ? cellValue(row, depColIdx, 'referenced_type') : '';
     (column.expressionDependencies ??= []).push({
@@ -405,15 +351,13 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
 
     let columns: ColumnDef[] | undefined;
     let fks: ForeignKeyInfo[] | undefined;
-    let uniqueKeys: string[][] | undefined;
     const objectKey = metadataObjectKey(schemaName, objectName, identifierCaseSensitive);
     const cols = objectColumns.get(objectKey);
 
     if (cols) {
       columns = cols;
-      if (objType === 'table' || objType === 'external') {
-        if (constraintMaps) fks = enrichColumnsWithConstraints(columns, objectKey, constraintMaps, identifierCaseSensitive);
-        uniqueKeys = uniqueKeyMap?.get(objectKey);
+      if (constraintMaps && (objType === 'table' || objType === 'external')) {
+        fks = enrichColumnsWithConstraints(columns, objectKey, constraintMaps, identifierCaseSensitive);
       }
     }
 
@@ -423,19 +367,11 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
       bodyScript: bodyScript || undefined,
       columns,
       fks,
-      ...(uniqueKeys && { uniqueKeys }),
       ...(objType === 'external' && { externalType: 'et' as const }),
     });
   }
 
   return objects;
-}
-
-function dependencyPrefix(row: DbCellValue[], index: Map<string, number>): string[] {
-  const server = cellValue(row, index, 'referenced_server');
-  const database = cellValue(row, index, 'referenced_database');
-  if (server) return [quoteIdentifier(server), database ? quoteIdentifier(database) : ''];
-  return database ? [quoteIdentifier(database)] : [];
 }
 
 /** Extracts directional dependencies between objects based on sys.sql_expression_dependencies. */
@@ -448,8 +384,13 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
     const refName = cellValue(row, depColIdx, 'referencing_name');
     const depSchema = cellValue(row, depColIdx, 'referenced_schema');
     const depName = cellValue(row, depColIdx, 'referenced_name');
+    const depDatabase = cellValue(row, depColIdx, 'referenced_database');
+
     if (!depSchema) continue;
-    const targetName = [...dependencyPrefix(row, depColIdx), quoteIdentifier(depSchema), quoteIdentifier(depName)].join('.');
+
+    const targetName = depDatabase
+      ? `${quoteIdentifier(depDatabase)}.${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`
+      : `${quoteIdentifier(depSchema)}.${quoteIdentifier(depName)}`;
 
     deps.push({
       sourceName: `${quoteIdentifier(refSchema)}.${quoteIdentifier(refName)}`,

@@ -1,4 +1,8 @@
-/** Connections, schema selections and saved filter views. `schemaVersion` drives migrations. */
+/**
+ * Project store: named sessions with connection, schema selection and saved filter views. Pure
+ * module (no VS Code imports), stored in `context.globalState` under `dataLineageViz.projectStore`;
+ * `schemaVersion` enables forward-compatible migrations.
+ */
 
 import type { FilterState } from './types';
 import {
@@ -17,6 +21,7 @@ export type {
   FilterProfile,
   Project,
   SerializedFilterState,
+  StoredConnectionInfo,
 } from './shared/bridgeContract';
 
 /** Root persistence object of the extension: all user projects and the wizard state. */
@@ -35,8 +40,10 @@ function emptyStore(): ProjectStore {
 }
 
 /**
- * Records discarded by {@link migrateProjectStore}. Carries field paths, never values: the report
- * reaches the output channel, which must stay free of connection content.
+ * Diagnostic summary of persisted records discarded by {@link migrateProjectStore}. A dropped
+ * record is permanent data loss to the user, so the host must be able to say it happened. Field
+ * *paths* are carried, never values: the report reaches the output channel, which must stay free of
+ * connection content.
  */
 export interface ProjectStoreDropReport {
   /** Number of persisted project records that failed validation and were discarded. */
@@ -51,10 +58,17 @@ export interface ProjectStoreDropReport {
 const MAX_REPORTED_ISSUE_PATHS = 10;
 
 /**
- * Deserializes a raw store, returning an empty store on any parse failure. Unknown fields are
- * dropped rather than rejecting the record (older builds may write keys this one never declared);
- * a record is discarded only when a required field is missing or mistyped. An unreadable saved view
- * is skipped alone and counted in `droppedViews`. `onDropped` runs once if anything was discarded.
+ * Safely deserializes a raw object into a ProjectStore; returns an empty store on any parse
+ * failure. Validation tolerates unknown fields (`ProjectReadSchema` drops them rather than
+ * rejecting the record, since an older build's project carries keys this one never declared); a
+ * record is discarded only when a required field is missing or mistyped.
+ *
+ * An unreadable saved view inside a readable project is skipped alone and counted in
+ * `droppedViews`.
+ *
+ * Free of VS Code imports: discarded records surface through the optional `onDropped` callback (at
+ * most once per call, only when something was discarded), so the host owns logging and notification
+ * and the engine stays testable.
  */
 export function migrateProjectStore(
   raw: unknown,
@@ -143,8 +157,8 @@ export function deleteProject(store: ProjectStore, id: string): ProjectStore {
   return { ...store, projects, lastOpenedId };
 }
 
-/** Default project name "\{sourceName or displayName\} YYYY-MM-DD HH:mm". */
-export function generateProjectName(sourceName: string): string {
+/** Default project name "{sourceName or displayName} YYYY-MM-DD HH:mm". */
+export function generateProjectName(connection: DacpacConnection | DatabaseConnection): string {
   const now = new Date();
   const ts = [
     now.getFullYear(),
@@ -152,16 +166,18 @@ export function generateProjectName(sourceName: string): string {
     pad(now.getDate()),
   ].join('-') + ' ' + [pad(now.getHours()), pad(now.getMinutes())].join(':');
 
-  return `${sourceName} ${ts}`;
+  return connection.type === 'dacpac'
+    ? `${connection.displayName} ${ts}`
+    : `${connection.sourceName} ${ts}`;
 }
 
 function pad(n: number): string {
   return n.toString().padStart(2, '0');
 }
 
-/** Adds or replaces (matched by ID) a filter profile of one project; returns a new list. */
-export function addFilterProfileTo(projects: Project[], projectId: string, profile: FilterProfile): Project[] {
-  return projects.map(p => {
+/** Adds or replaces (matched by ID) a filter profile of one project; returns a new store. */
+export function addFilterProfile(store: ProjectStore, projectId: string, profile: FilterProfile): ProjectStore {
+  const projects = store.projects.map(p => {
     if (p.id !== projectId) return p;
     const existing = p.filterProfiles ?? [];
     const profiles = existing.some(fp => fp.id === profile.id)
@@ -169,14 +185,16 @@ export function addFilterProfileTo(projects: Project[], projectId: string, profi
       : [...existing, profile];
     return { ...p, filterProfiles: profiles };
   });
+  return { ...store, projects };
 }
 
-/** Removes a filter profile from a project; returns a new list. */
-export function deleteFilterProfileFrom(projects: Project[], projectId: string, profileId: string): Project[] {
-  return projects.map(p => {
+/** Removes a filter profile from a project; returns a new store. */
+export function deleteFilterProfile(store: ProjectStore, projectId: string, profileId: string): ProjectStore {
+  const projects = store.projects.map(p => {
     if (p.id !== projectId) return p;
     return { ...p, filterProfiles: (p.filterProfiles ?? []).filter(fp => fp.id !== profileId) };
   });
+  return { ...store, projects };
 }
 
 /** Converts a live FilterState containing Sets into a JSON-serializable SerializedFilterState. */
@@ -190,7 +208,7 @@ export function serializeFilter(filter: FilterState): SerializedFilterState {
     showExternalRefs: filter.showExternalRefs,
     externalRefTypes: Array.from(filter.externalRefTypes),
     exclusionPatterns: filter.exclusionPatterns,
-    ...(filter.allowlistNodeIds !== undefined
+    ...(filter.allowlistNodeIds && filter.allowlistNodeIds.size > 0
       ? { allowlistNodeIds: Array.from(filter.allowlistNodeIds) }
       : {}),
   };
@@ -207,7 +225,7 @@ export function deserializeFilter(s: SerializedFilterState): FilterState {
     showExternalRefs: s.showExternalRefs,
     externalRefTypes: new Set(s.externalRefTypes) as FilterState['externalRefTypes'],
     exclusionPatterns: s.exclusionPatterns ?? [],
-    ...(s.allowlistNodeIds !== undefined
+    ...(s.allowlistNodeIds && s.allowlistNodeIds.length > 0
       ? { allowlistNodeIds: new Set(s.allowlistNodeIds) }
       : {}),
   };

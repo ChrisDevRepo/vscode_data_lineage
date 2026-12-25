@@ -1,12 +1,16 @@
 /**
- * Schema and helpers for the built-in connections stored in `dataLineageViz.database.connections`.
- * Passwords never live there; they use the secret store.
+ * @module ConnectionSettings
+ * Schema, tolerant read and write helpers for the built-in connections stored in
+ * `dataLineageViz.database.connections`. Passwords never live there; they use the secret store.
  */
 
+import * as vscode from 'vscode';
 import { z } from 'zod';
-import type { SecretStore } from '../../ports';
 import type { Logger } from '../../utils/log';
-import type { StoredConnectionInfo } from '../shared/bridgeContract';
+import { DATABASE_CONFIG_SECTION } from './dbSession';
+
+/** Setting key, relative to {@link DATABASE_CONFIG_SECTION}, of the built-in connection list. */
+const CONNECTIONS_SETTING = 'connections';
 
 /** Secret-store key prefix; the connection id is appended. */
 const PASSWORD_SECRET_PREFIX = 'dataLineageViz.database.password.';
@@ -27,14 +31,14 @@ function bindingOf(connection: PasswordBinding): { server: string; port?: number
   return { server: dropTcpPrefix(connection.server).toLowerCase(), port: connection.port, user: connection.user ?? '' };
 }
 
-/** Secret-store password value, bound to the server, port and user it was entered for. @internal */
+/** Secret-store value for a password, bound to the server, port and user it was entered for. @internal */
 export function encodeSavedPassword(connection: PasswordBinding, password: string): string {
   return JSON.stringify({ ...bindingOf(connection), password });
 }
 
 /** Stores the SQL login password of a connection, bound to its server, port and user. */
 export async function savePassword(
-  secrets: Pick<SecretStore, 'store'>, connection: PasswordBinding, password: string,
+  secrets: Pick<vscode.SecretStorage, 'store'>, connection: PasswordBinding, password: string,
 ): Promise<void> {
   await secrets.store(passwordSecretKey(connection.id), encodeSavedPassword(connection, password));
 }
@@ -45,32 +49,39 @@ export async function savePassword(
  * value counts as no saved password, so it is never sent to a host it was not entered for.
  */
 export async function readSavedPassword(
-  secrets: Pick<SecretStore, 'get'>, connection: PasswordBinding, logger: Pick<Logger, 'warn'>,
+  secrets: Pick<vscode.SecretStorage, 'get'>, connection: PasswordBinding,
 ): Promise<string | undefined> {
   const raw = await secrets.get(passwordSecretKey(connection.id));
   if (raw === undefined) return undefined;
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+  try { parsed = JSON.parse(raw); } catch { return undefined; }
   const saved = SavedPasswordSchema.safeParse(parsed);
-  if (!saved.success) {
-    logger.warn('Saved password ignored — code=saved_password_unreadable');
-    return undefined;
-  }
+  if (!saved.success) return undefined;
   const expected = bindingOf(connection);
   const matches = saved.data.server === expected.server && saved.data.port === expected.port && saved.data.user === expected.user;
   return matches ? saved.data.password : undefined;
 }
 
 /** Highest valid TCP port. */
-const MAX_TCP_PORT = 65535;
+export const MAX_TCP_PORT = 65535;
 
 /** SQL Server `sysname` length: bounds logins and database names. */
 export const MAX_SYSNAME_LENGTH = 128;
+const MAX_PASSWORD_LENGTH = 128;
+/** Input-box validation message for a password SQL Server cannot accept, or `undefined`. */
+export function passwordTooLong(value: string): string | undefined {
+  return value.length > MAX_PASSWORD_LENGTH ? `A password has at most ${MAX_PASSWORD_LENGTH} characters.` : undefined;
+}
 
 /** A DNS name (253) plus a `tcp:` prefix, a `\\instance` name and a `,port` suffix. */
 export const MAX_SERVER_LENGTH = 512;
 /** Room for the suggested display name `server,port / database` built from the longest of each. */
 export const MAX_NAME_LENGTH = 1024;
+
+/** Input-box message for a value over `max`, or `undefined`; `what` names the field. */
+export function tooLong(value: string, max: number, what: string): string | undefined {
+  return value.trim().length > max ? `A ${what} has at most ${max} characters.` : undefined;
+}
 /** A tenant is a GUID or a verified domain name. */
 const MAX_TENANT_LENGTH = 253;
 
@@ -83,19 +94,16 @@ function unbracket(host: string): string {
 }
 
 /** Removes a leading `tcp:` from a server address, as Azure portal connection strings carry it. */
-function dropTcpPrefix(server: string): string {
+export function dropTcpPrefix(server: string): string {
   return server.trim().replace(TCP_PREFIX, '').trim();
 }
-
-/** Host names of Azure SQL in the public, US government and China clouds. */
-export const AZURE_SQL_HOST = /\.database\.(windows\.net|usgovcloudapi\.net|chinacloudapi\.cn)$/i;
 
 /**
  * Splits a server address the way SqlClient and the mssql extension read it: a leading `tcp:` is
  * dropped, a bracketed IPv6 address `[fe80::1]` loses its brackets, and `host\instance` becomes the
  * host and the named instance the SQL Browser service resolves to a port.
  */
-function resolveServerAddress(server: string): { host: string; instanceName?: string } {
+export function resolveServerAddress(server: string): { host: string; instanceName?: string } {
   const address = dropTcpPrefix(server);
   const at = address.indexOf(INSTANCE_SEPARATOR);
   const host = unbracket(at < 0 ? address : address.slice(0, at));
@@ -124,94 +132,94 @@ const connectionFields = {
  */
 export const BuiltInConnectionSchema = z.object({ id: z.string().min(1).max(MAX_SYSNAME_LENGTH), ...connectionFields });
 
+/** {@link BuiltInConnectionSchema} with an optional id, for callers letting the host assign one. */
+const BuiltInConnectionInputSchema = z.object({ id: z.string().min(1).max(MAX_SYSNAME_LENGTH).optional(), ...connectionFields });
+
 export type BuiltInConnection = z.infer<typeof BuiltInConnectionSchema>;
+
+/** Argument of `dataLineageViz.addDatabaseConnection` that skips every prompt. */
+export const AddConnectionArgsSchema = z.object({
+  connection: BuiltInConnectionInputSchema,
+  password: z.string().max(MAX_PASSWORD_LENGTH).optional(),
+});
+
+/**
+ * Reads the saved built-in connections, tolerantly: an entry that fails validation is skipped with
+ * a debug log (`logger`) naming its position and the failing fields, never its values.
+ */
+export function readBuiltInConnections(logger?: Pick<Logger, 'debug'>): BuiltInConnection[] {
+  const raw = vscode.workspace.getConfiguration(DATABASE_CONFIG_SECTION).get<unknown>(CONNECTIONS_SETTING);
+  if (!Array.isArray(raw)) return [];
+  const connections: BuiltInConnection[] = [];
+  raw.forEach((entry, index) => {
+    const parsed = BuiltInConnectionSchema.safeParse(entry);
+    if (!parsed.success) {
+      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || 'entry'))].join(', ');
+      logger?.debug(`Skipped built-in connection #${index + 1}: invalid ${fields}`);
+      return;
+    }
+    if (entry && typeof entry === 'object') {
+      const ignored = Object.keys(entry).filter((k) => !(k in parsed.data));
+      if (ignored.length > 0) logger?.debug(`Built-in connection "${parsed.data.name}": ignored properties ${ignored.join(', ')}`);
+    }
+    connections.push(parsed.data);
+  });
+  return connections;
+}
+
+/** A copy of the raw setting value, as the user's settings.json holds it. */
+function readRawConnections(): unknown[] {
+  const raw = vscode.workspace.getConfiguration(DATABASE_CONFIG_SECTION).get<unknown>(CONNECTIONS_SETTING);
+  return Array.isArray(raw) ? [...raw] : [];
+}
+
+function rawId(entry: unknown): unknown {
+  return entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+}
+
+/** Tail of the connection-list rewrites; each read-modify-write starts after the last settles. */
+let rewriteTail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Rewrites the connection list in the user (global) settings, one rewrite at a time. The setting is
+ * application-scoped, so a workspace can neither hold nor override it. `change` reads the list only
+ * after every earlier rewrite has landed, so concurrent saves never drop each other's entries; a
+ * failed rewrite rejects its own caller and does not block the next.
+ */
+function rewriteConnections(change: (entries: unknown[]) => unknown[]): Promise<void> {
+  const run = async (): Promise<void> => {
+    await vscode.workspace.getConfiguration(DATABASE_CONFIG_SECTION)
+      .update(CONNECTIONS_SETTING, change(readRawConnections()), vscode.ConfigurationTarget.Global);
+  };
+  const result = rewriteTail.then(run, run);
+  rewriteTail = result.catch(() => undefined);
+  return result;
+}
+
+/**
+ * Adds a connection, or replaces the saved one with the same id. Every other entry is written back
+ * as stored, including a hand-edited one that fails validation. Serialized with
+ * {@link deleteBuiltInConnection}, so concurrent calls never drop an entry.
+ */
+export function upsertBuiltInConnection(connection: BuiltInConnection): Promise<void> {
+  return rewriteConnections((entries) => {
+    const at = entries.findIndex((entry) => rawId(entry) === connection.id);
+    if (at >= 0) entries[at] = connection;
+    else entries.push(connection);
+    return entries;
+  });
+}
+
+/**
+ * Removes the saved connection with the given id; every other entry is written back as stored.
+ * Serialized with {@link upsertBuiltInConnection}.
+ */
+export function deleteBuiltInConnection(id: string): Promise<void> {
+  return rewriteConnections((entries) => entries.filter((entry) => rawId(entry) !== id));
+}
 
 /** Human-readable `server / database` label. */
 export function describeConnection(connection: Pick<BuiltInConnection, 'server' | 'database' | 'port'>): string {
   const host = connection.port ? `${connection.server},${connection.port}` : connection.server;
   return connection.database ? `${host} / ${connection.database}` : host;
-}
-
-/**
- * Parses the wizard's server field (`host` or `host,port`, optional `tcp:` prefix dropped);
- * `undefined` when the text is not a valid server.
- */
-export function parseServerInput(text: string): { server: string; port?: number } | undefined {
-  const [typed, port, ...rest] = text.split(',').map((part) => part.trim());
-  const host = dropTcpPrefix(typed ?? '');
-  if (!host || rest.length > 0) return undefined;
-  if (port === undefined) return { server: host };
-  if (!/^\d+$/.test(port)) return undefined;
-  const value = Number(port);
-  return value >= 1 && value <= MAX_TCP_PORT ? { server: host, port: value } : undefined;
-}
-
-/** Built-in sign-in type a stored record names; the mssql extension's spellings read too. */
-function storedAuthKind(authenticationType: string | undefined): BuiltInConnection['authenticationType'] | undefined {
-  const value = authenticationType?.toLowerCase() ?? '';
-  if (value === 'sqllogin') return 'sqlLogin';
-  return value === 'entraid' || value.startsWith('azure') || value.startsWith('activedirectory') ? 'entraId' : undefined;
-}
-
-/** Port SQL Server listens on when none is given; a named instance has none. */
-const DEFAULT_SQL_PORT = 1433;
-
-/** Resolved host, named instance, and explicit/inline port for a SQL Server address. */
-export function resolveConnectionEndpoint(
-  server: string,
-  explicitPort?: number,
-): { host: string; port?: number; instanceName?: string } {
-  const parsed = parseServerInput(server);
-  const { host, instanceName } = resolveServerAddress(parsed?.server ?? server);
-  const port = explicitPort ?? parsed?.port;
-  return {
-    host,
-    ...(port !== undefined ? { port } : {}),
-    ...(instanceName ? { instanceName } : {}),
-  };
-}
-
-/** Whether two live connections identify the same SQL Server endpoint and database. */
-export function sameDatabaseEndpoint(a: StoredConnectionInfo, b: StoredConnectionInfo): boolean {
-  if (a.database !== b.database) return false;
-  const endpoint = (info: StoredConnectionInfo) => {
-    const { host, instanceName, port } = resolveConnectionEndpoint(info.server, info.port);
-    return {
-      host: host.toLowerCase(),
-      instance: port === undefined ? instanceName?.toLowerCase() : undefined,
-      port: port ?? (instanceName ? undefined : DEFAULT_SQL_PORT),
-    };
-  };
-  const left = endpoint(a);
-  const right = endpoint(b);
-  return left.host === right.host && left.instance === right.instance && left.port === right.port;
-}
-
-/**
- * Finds the saved built-in connection that reopens a stored project. A saved `connectionId` wins.
- * Otherwise: same server (`tcp:` prefix ignored) and effective port (a `host,port` string is split
- * first, an absent port is the default one; a named instance has a dynamic port, so an absent port
- * matches any) and the same sign-in type and user where both sides name one. Among several matches
- * the one saved for the project's database is preferred, then the first; the project's own database
- * is opened either way.
- */
-export function findBuiltInMatch(connections: BuiltInConnection[], stored: StoredConnectionInfo): BuiltInConnection | undefined {
-  const byId = stored.connectionId ? connections.find((c) => c.id === stored.connectionId) : undefined;
-  if (byId) return byId;
-  const same = (a?: string, b?: string) => !a || !b || a.toLowerCase() === b.toLowerCase();
-  const kind = storedAuthKind(stored.authenticationType);
-  const target = resolveConnectionEndpoint(stored.server, stored.port);
-  const targetPort = target.port ?? (target.instanceName ? undefined : DEFAULT_SQL_PORT);
-  const matches = connections.filter((c) => {
-    const candidate = resolveConnectionEndpoint(c.server, c.port);
-    const candidatePort = candidate.port ?? (candidate.instanceName ? undefined : DEFAULT_SQL_PORT);
-    return candidate.host.toLowerCase() === target.host.toLowerCase()
-      && candidate.instanceName?.toLowerCase() === target.instanceName?.toLowerCase()
-      && (target.instanceName
-        ? !candidate.port || !target.port || candidate.port === target.port
-        : candidatePort === targetPort)
-      && (!kind || c.authenticationType === kind)
-      && same(c.user, stored.user);
-  });
-  return matches.find((c) => same(c.database, stored.database) && !!c.database) ?? matches[0];
 }

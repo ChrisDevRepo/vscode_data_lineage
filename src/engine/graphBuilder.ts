@@ -1,17 +1,16 @@
 /**
- * Turns the DatabaseModel into React Flow graphs: the graphology graph, Dagre layout, trace
- * projection, bidirectional edge consolidation and schema-level overview graphs.
+ * @module GraphBuilder
+ * Turns the DatabaseModel into renderable React Flow graphs: the `graphology` graph, Dagre/grid
+ * layout, upstream/downstream tracing and pathfinding, bidirectional edge consolidation with
+ * canonical direction, and schema-level overview graphs.
  */
 
 import Graph from 'graphology';
+import { bfsFromNode } from 'graphology-traversal';
+import { findShortestPathOrdered } from './graphGuards';
 import dagre from '@dagrejs/dagre';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
-import {
-  DEFAULT_CONFIG, type DatabaseModel, type TraceState, type ExtensionConfig, type SchemaNodeData,
-} from './types';
-import type { LogCategory } from './shared/bridgeContract';
-import { restrictToNodes } from './shared/modelFilters';
-import { projectGraphNode, type GraphNodeAttributes } from './shared/graphNodeAttributes';
+import { DatabaseModel, LineageNode, TraceState, ExtensionConfig, DEFAULT_CONFIG, SchemaNodeData } from './types';
 import { createSchemaColorMap, getExternalNodeColor, getSchemaColorFromMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdown, type SchemaColorMap } from '../utils/schemaColors';
 import {
   projectExpandedSchemaView,
@@ -23,27 +22,44 @@ import {
 } from './schemaProjection';
 
 /**
- * Optional diagnostics for one graph build. Callbacks stay outside the worker's layout input.
+ * Receives a diagnostic line raised while a graph is built or laid out; `text` already carries its
+ * `[Category]` prefix.
  */
-export interface GraphDiagnostics {
-  log(category: LogCategory, level: 'info' | 'debug' | 'warn' | 'error', text: string): void;
-  onLayoutFailure?(layout: 'Dagre layout' | 'Schema layout'): void;
+type GraphLogSink = (level: 'info' | 'debug' | 'warn', text: string) => void;
+
+/** Where this module's diagnostics go; a no-op by default so the engine works without `window`. */
+let logSink: GraphLogSink = () => {};
+
+/** Installs the sink this module logs through; called once from the webview entry point. */
+export function setGraphLogSink(sink: GraphLogSink): void {
+  logSink = sink;
 }
 
+/** Width of a standard graph node in pixels. */
 export const NODE_WIDTH = 220;
+/** Height of a standard graph node in pixels. */
 export const NODE_HEIGHT = 80;
 /**
- * Space reserved above an annotated node for its AI badge, so stacked annotated nodes in one rank
- * never overlap. Approximate: it does not track the exact chip height.
+ * Vertical space reserved above an annotated node for its AI badge (`.ln-ai-badge`,
+ * `AiBadgeToolbar`), so stacked annotated nodes in one rank never overlap badges. Covers the
+ * toolbar's node gap (`AI_ANNOTATION_NODE_GAP`) plus the chip height with a margin, so it does not
+ * track the exact pixel height.
  */
 export const AI_BADGE_BAND = 26;
-/** Space reserved below an annotated node for its AI footnote; see {@link AI_BADGE_BAND}. */
+/**
+ * Vertical space reserved below an annotated node for its AI footnote (`.ln-ai-note-label`,
+ * `AiNoteToolbar`), so stacked annotated nodes in one rank never overlap footnotes. Covers the
+ * toolbar's node gap (`AI_ANNOTATION_NODE_GAP`) plus the label height with a margin.
+ */
 export const AI_NOTE_BAND = 20;
+/** Width of a schema-level node in pixels. */
 export const SCHEMA_NODE_WIDTH = 200;
+/** Height of a schema-level node in pixels. */
 export const SCHEMA_NODE_HEIGHT = 80;
 /**
- * Schema View spacing, deliberately independent of `layout.rankSeparation` and
- * `layout.nodeSeparation`: schema nodes carry a name plus counts and need more room.
+ * Rank separation for Schema View, independent of `layout.rankSeparation`: schema nodes carry a
+ * name plus object counts and need more room between ranks. The object-graph
+ * `layout.rankSeparation` and `layout.nodeSeparation` are deliberately not read here.
  */
 const SCHEMA_RANK_SEPARATION = 160;
 /** Node separation for Schema View; see {@link SCHEMA_RANK_SEPARATION}. */
@@ -54,15 +70,37 @@ const GRID_DEFAULT_COLS = 4;
 /** Padding between nodes in grid layout (px). */
 const GRID_CELL_PADDING = 40;
 
+/**
+ * Collects every edge whose endpoints both sit inside the traced node set. Direction governs which
+ * nodes a trace admits, not which edges are drawn between admitted nodes: an upstream-only trace
+ * holding both `A` and `S` still draws `A → S`.
+ */
+function collectTraceEdges(graph: Graph, nodeIds: Set<string>): Set<string> {
+  const edgeIds = new Set<string>();
+
+  graph.forEachEdge((edge, _attrs, source, target) => {
+    if (nodeIds.has(source) && nodeIds.has(target)) edgeIds.add(edge);
+  });
+
+  return edgeIds;
+}
+
 interface GraphResult {
   flowNodes: FlowNode[];
   flowEdges: FlowEdge[];
+  /** Underlying computational graph. */
   graph: Graph;
 }
 
+/** Node fields {@link buildLineageFlowNode} reads; `external*` are set only for external refs. */
+type LineageFlowNodeSource = Pick<
+  LineageNode,
+  'id' | 'name' | 'schema' | 'fullName' | 'type' | 'externalType' | 'externalUrl' | 'externalDatabase' | 'definitionUnreadable'
+>;
+
 /** Builds a lineage flow node; a null `graph` (synthesized out-of-filter node) has zero degree. */
 function buildLineageFlowNode(
-  source: GraphNodeAttributes,
+  source: LineageFlowNodeSource,
   graph: Graph | null,
   position: { x: number; y: number },
   options?: { highlighted?: boolean; schemaColor?: string },
@@ -84,8 +122,6 @@ function buildLineageFlowNode(
       ...(source.externalUrl && { externalUrl: source.externalUrl }),
       ...(source.externalDatabase && { externalDatabase: source.externalDatabase }),
       ...(source.definitionUnreadable && { definitionUnreadable: true }),
-      ...(source.unsupported && { unsupported: source.unsupported }),
-      ...(source.notLoaded && { notLoaded: source.notLoaded }),
       ...(options?.highlighted !== undefined && { highlighted: options.highlighted }),
       ...(options?.schemaColor && { schemaColor: options.schemaColor }),
     },
@@ -93,26 +129,22 @@ function buildLineageFlowNode(
 }
 
 /**
- * Builds the directed graph; the identifier policy is kept as a graph attribute for schema views.
+ * Builds a directed graphology graph from a database model, carrying the model's identifier
+ * comparison policy as a graph attribute for derived schema views.
  */
-export function buildGraphologyGraph(model: DatabaseModel, diagnostics?: GraphDiagnostics): Graph {
+export function buildGraphologyGraph(model: DatabaseModel): Graph {
   const graph = new Graph({ type: 'directed', multi: false });
   graph.setAttribute('identifierCaseSensitive', model.identifierCaseSensitive === true);
-  const dropped: string[] = [];
   for (const node of model.nodes) {
     if (!node.id) {
-      dropped.push(`empty id (${node.schema}.${node.name})`);
+      logSink('warn', `[Graph] Skipping node with empty ID: ${node.schema}.${node.name}`);
       continue;
     }
     if (graph.hasNode(node.id)) {
-      dropped.push(`duplicate id ${node.id}`);
+      logSink('warn', `[Graph] Duplicate node ID skipped: ${node.id}`);
       continue;
     }
-    graph.addNode(node.id, projectGraphNode(node));
-  }
-  if (dropped.length > 0) {
-    diagnostics?.log('Bridge', 'warn', `Nodes dropped — count=${dropped.length}`);
-    diagnostics?.log('Bridge', 'debug', `Nodes dropped — ${dropped.join('; ')}`);
+    graph.addNode(node.id, { ...node });
   }
   for (const edge of model.edges) {
     if (graph.hasNode(edge.source) && graph.hasNode(edge.target)) {
@@ -125,33 +157,17 @@ export function buildGraphologyGraph(model: DatabaseModel, diagnostics?: GraphDi
   return graph;
 }
 
-/** Position of every node in a view built without layout; see {@link buildGraphNoLayout}. */
-const ORIGIN = { x: 0, y: 0 };
-
-/** The laid-out position of `id`; a layout omitting a node is a defect, not a position of zero. */
-export function positionOf(positions: ReadonlyMap<string, { x: number; y: number }>, id: string): { x: number; y: number } {
-  const position = positions.get(id);
-  if (!position) throw new Error(`Layout has no position for node "${id}"`);
-  return position;
-}
-
 function toFlowResult(
   model: DatabaseModel,
   graph: Graph,
-  positions: Map<string, { x: number; y: number }> | null,
+  positions: Map<string, { x: number; y: number }>,
   config: ExtensionConfig
 ): GraphResult {
-  const seen = new Set<string>();
-  const flowNodes: FlowNode[] = [];
-  for (const node of model.nodes) {
-    if (!node.id || !graph.hasNode(node.id) || seen.has(node.id)) continue;
-    seen.add(node.id);
-    flowNodes.push(buildLineageFlowNode(
-      node,
-      graph,
-      positions ? positionOf(positions, node.id) : ORIGIN,
-    ));
-  }
+  const flowNodes: FlowNode[] = model.nodes.map((node) => buildLineageFlowNode(
+    node,
+    graph,
+    positions.get(node.id) || { x: 0, y: 0 },
+  ));
   const flowEdges: FlowEdge[] = buildFlowEdges(model.edges, graph, config);
   return { flowNodes, flowEdges, graph };
 }
@@ -161,25 +177,88 @@ function toFlowResult(
  *
  * @param annotatedNodeIds - Ids carrying an AI badge or footnote; see {@link computeLayout}.
  */
-export function buildGraph(
-  model: DatabaseModel,
-  config: ExtensionConfig = DEFAULT_CONFIG,
-  annotatedNodeIds?: readonly string[],
-  diagnostics?: GraphDiagnostics,
-): GraphResult {
-  const graph = buildGraphologyGraph(model, diagnostics);
-  const positions = computeLayout(graph, config, annotatedNodeIds, diagnostics);
+export function buildGraph(model: DatabaseModel, config: ExtensionConfig = DEFAULT_CONFIG, annotatedNodeIds?: readonly string[]): GraphResult {
+  const graph = buildGraphologyGraph(model);
+  const positions = computeLayout(graph, config, annotatedNodeIds);
   return toFlowResult(model, graph, positions, config);
 }
 
 /** Builds a graph without layout, preserving default (zeroed) positions. */
-export function buildGraphNoLayout(
-  model: DatabaseModel,
-  config: ExtensionConfig = DEFAULT_CONFIG,
-  diagnostics?: GraphDiagnostics,
-): GraphResult {
-  const graph = buildGraphologyGraph(model, diagnostics);
-  return toFlowResult(model, graph, null, config);
+export function buildGraphNoLayout(model: DatabaseModel, config: ExtensionConfig = DEFAULT_CONFIG): GraphResult {
+  const graph = buildGraphologyGraph(model);
+  return toFlowResult(model, graph, new Map(), config);
+}
+
+/**
+ * Traces a node's lineage with separate upstream and downstream depth caps. BFS runs per direction;
+ * a depth of `0` suppresses that direction entirely.
+ *
+ * @returns The reachable node ids and the edges connecting them.
+ */
+export function traceNodeWithLevels(
+  graph: Graph,
+  nodeId: string,
+  upstreamLevels: number,
+  downstreamLevels: number
+): { nodeIds: Set<string>; edgeIds: Set<string> } {
+  const nodeIds = traceNodeIdsWithLevels(graph, nodeId, upstreamLevels, downstreamLevels);
+  return { nodeIds, edgeIds: collectTraceEdges(graph, nodeIds) };
+}
+
+/**
+ * The node half of {@link traceNodeWithLevels}: reachable node ids alone, without the O(E) edge
+ * collection, for callers that only count or probe a scope.
+ */
+export function traceNodeIdsWithLevels(
+  graph: Graph,
+  nodeId: string,
+  upstreamLevels: number,
+  downstreamLevels: number
+): Set<string> {
+  if (!graph.hasNode(nodeId)) return new Set<string>();
+
+  const nodeIds = new Set<string>([nodeId]);
+
+  if (upstreamLevels > 0) {
+    bfsFromNode(graph, nodeId, (node, _attrs, depth) => {
+      if (depth > upstreamLevels) return true;
+      nodeIds.add(node);
+    }, { mode: 'inbound' });
+  }
+
+  if (downstreamLevels > 0) {
+    bfsFromNode(graph, nodeId, (node, _attrs, depth) => {
+      if (depth > downstreamLevels) return true;
+      nodeIds.add(node);
+    }, { mode: 'outbound' });
+  }
+
+  return nodeIds;
+}
+
+/**
+ * Calculates the shortest directed path between two nodes as node/edge id sets, via the shared
+ * {@link findShortestPathOrdered} (bidirectional retry) so "Find Path" has one source of truth.
+ *
+ * @returns The node and edge ids on the path, or `null` if either endpoint is unknown or no path
+ *   exists in either direction.
+ */
+export function computeShortestPath(
+  graph: Graph,
+  sourceId: string,
+  targetId: string
+): { nodeIds: Set<string>; edgeIds: Set<string> } | null {
+  const result = findShortestPathOrdered(graph, sourceId, targetId);
+  if (!result) return null;
+
+  const { path } = result;
+  const nodeIds = new Set(path);
+  const edgeIds = new Set<string>();
+  for (let i = 0; i < path.length - 1; i++) {
+    const edge = graph.edge(path[i], path[i + 1]);
+    if (edge) edgeIds.add(edge);
+  }
+  return { nodeIds, edgeIds };
 }
 
 function gridLayout(nodeIds: string[], cols: number = GRID_DEFAULT_COLS): Map<string, { x: number; y: number }> {
@@ -192,12 +271,20 @@ function gridLayout(nodeIds: string[], cols: number = GRID_DEFAULT_COLS): Map<st
   return positions;
 }
 
+/** Emits a `[Trace] <msg>` log line through {@link setGraphLogSink} at `warn` level. */
+function logTraceWarn(msg: string): void {
+  logSink('warn', `[Trace] ${msg}`);
+}
+
 /** Trace modes that trigger synthesis of out-of-filter nodes and edges into the visible set. */
 function isSynthesizingMode(trace: TraceState, synthesizeOutOfFilter?: boolean): boolean {
   return trace.mode === 'path-applied' || !!synthesizeOutOfFilter;
 }
 
-/** A bidirectional edge `A↔B` matches a traced `A→B` or `B→A`. */
+/**
+ * Projects the flow onto the traced node/edge sets; a bidirectional edge `A↔B` matches `A→B` or
+ * `B→A`.
+ */
 function projectFlowToTrace(
   flowNodes: FlowNode[],
   flowEdges: FlowEdge[],
@@ -215,7 +302,11 @@ function projectFlowToTrace(
   return { nodes, edges };
 }
 
-/** Adds traced nodes and edges missing from the visible flow. Mutates in place for later layout. */
+/**
+ * Adds traced nodes / edges absent from the visible flow back into the scope (`path-applied` and
+ * explicit out-of-filter synthesis). Mutates the arrays in place so later layout and degree
+ * recomputation see the full trace scope.
+ */
 function synthesizeMissingTraceScope(
   filteredNodes: FlowNode[],
   filteredEdges: FlowEdge[],
@@ -244,13 +335,13 @@ function synthesizeMissingTraceScope(
       target: tgt,
       type: config.layout.edgeStyle === 'default' ? undefined : config.layout.edgeStyle,
       style: { stroke: 'var(--ln-edge-color)', strokeWidth: 1.2 },
-      markerEnd: { type: 'arrowclosed' as const, width: 20, height: 20, color: 'var(--ln-edge-color)' },
     });
   }
 }
 
 /**
- * Recomputes degrees for synthesized zero-degree nodes; visible nodes keep their full-graph degree.
+ * Recomputes `inDegree` / `outDegree` for synthesized nodes that have zero degree; nodes carried
+ * over from the visible flow keep their full-graph degree.
  */
 function recomputeSynthesizedDegrees(filteredNodes: FlowNode[], filteredEdges: FlowEdge[]): void {
   const synthesizedIds = new Set(
@@ -277,7 +368,6 @@ function layoutTraceFlow(
   filteredEdges: FlowEdge[],
   trace: TraceState,
   config: ExtensionConfig,
-  diagnostics?: GraphDiagnostics,
 ): Map<string, { x: number; y: number }> {
   if (trace.mode === 'analysis' && trace.analysisType === 'orphans') {
     return gridLayout(filteredNodes.map((n) => n.id));
@@ -286,15 +376,16 @@ function layoutTraceFlow(
     nodeIds: filteredNodes.map((n) => n.id),
     edges: filteredEdges.map((e) => ({ source: e.source, target: e.target })),
     config,
-  }, diagnostics);
+  });
 }
 
 /**
- * Applies trace state to the visual graph, re-laying it out as needed.
+ * Applies active trace state to the visual graph, filtering and re-layouting as needed.
  *
  * @param synthesizeOutOfFilter - Whether to synthesize hidden out-of-filter nodes.
- * @returns Scoped nodes and edges, the synthesized graph when synthesis ran, and a `notice` for an
- *   empty or invisible trace.
+ * @returns Trace-scoped nodes and edges, a graphology graph over the synthesized scope when
+ *   synthesis ran, and the user-facing `notice` for an empty or invisible trace. Pure; the caller
+ *   shows the notice.
  */
 export function applyTraceToFlow(
   flowNodes: FlowNode[],
@@ -302,18 +393,23 @@ export function applyTraceToFlow(
   trace: TraceState,
   config: ExtensionConfig = DEFAULT_CONFIG,
   model?: DatabaseModel | null,
-  synthesizeOutOfFilter?: boolean,
-  diagnostics?: GraphDiagnostics,
+  synthesizeOutOfFilter?: boolean
 ): { nodes: FlowNode[]; edges: FlowEdge[]; graph?: Graph; notice?: string } {
   if (trace.mode === 'none' || trace.mode === 'configuring' || trace.mode === 'pathfinding') {
     return { nodes: flowNodes, edges: flowEdges };
   }
   if (trace.tracedNodeIds.size === 0) {
-    diagnostics?.log('Filter', 'warn', `applyTraceToFlow: tracedNodeIds empty, mode=${trace.mode}`);
+    logTraceWarn(`applyTraceToFlow: tracedNodeIds empty, mode=${trace.mode}`);
     return { nodes: flowNodes, edges: flowEdges, notice: 'Trace produced no results.' };
   }
 
   const { nodes: filteredNodes, edges: filteredEdges } = projectFlowToTrace(flowNodes, flowEdges, trace);
+
+  let notice: string | undefined;
+  if (filteredNodes.length === 0 && flowNodes.length > 0) {
+    logTraceWarn(`applyTraceToFlow: 0 match for ${trace.tracedNodeIds.size} ids (mode=${trace.mode})`);
+    notice = 'Traced nodes are not visible in the current view.';
+  }
 
   const synth = isSynthesizingMode(trace, synthesizeOutOfFilter);
   if (synth && model && filteredNodes.length < trace.tracedNodeIds.size) {
@@ -323,23 +419,21 @@ export function applyTraceToFlow(
     recomputeSynthesizedDegrees(filteredNodes, filteredEdges);
   }
 
-  let notice: string | undefined;
-  if (filteredNodes.length === 0 && flowNodes.length > 0) {
-    diagnostics?.log('Filter', 'warn', `applyTraceToFlow: 0 match for ${trace.tracedNodeIds.size} ids (mode=${trace.mode})`);
-    notice = 'Traced nodes are not visible in the current view.';
-  }
-
   let traceGraph: Graph | undefined;
   if (synth && model) {
     const nodeIdSet = new Set(filteredNodes.map((n) => n.id));
-    traceGraph = buildGraphologyGraph(restrictToNodes(model, nodeIdSet), diagnostics);
+    traceGraph = buildGraphologyGraph({
+      ...model,
+      nodes: model.nodes.filter((n) => nodeIdSet.has(n.id)),
+      edges: model.edges.filter((e) => nodeIdSet.has(e.source) && nodeIdSet.has(e.target)),
+    });
   }
 
-  const positions = layoutTraceFlow(filteredNodes, filteredEdges, trace, config, diagnostics);
+  const positions = layoutTraceFlow(filteredNodes, filteredEdges, trace, config);
 
   const nodes = filteredNodes.map((n) => ({
     ...n,
-    position: positionOf(positions, n.id),
+    position: positions.get(n.id) || n.position,
     data: {
       ...n.data,
       highlighted: n.id === trace.selectedNodeId
@@ -355,8 +449,13 @@ export function applyTraceToFlow(
 }
 
 /**
- * Input to {@link dagreLayout}. `annotatedNodeIds` is a plain list, not a function, so the input
- * stays structured-cloneable for a layout worker. All fields participate in the cache key.
+ * Input to {@link dagreLayout}.
+ *
+ * `direction` and `sizeOf` serve callers that lay out a non-object view (the column view has its
+ * own direction and variable row heights). `annotatedNodeIds` is a plain id list, not a function,
+ * so the input stays structured-cloneable for a layout worker. An annotated node's Dagre box
+ * includes its bands, and its returned position is the node's own top edge, not the reserved box's.
+ * All four participate in the layout cache key.
  */
 export interface LayoutInput {
   nodeIds: string[];
@@ -384,22 +483,8 @@ export function layoutCacheKey({ nodeIds, edges, config, ranker, direction, size
   return `${direction ?? config.layout.direction}|${config.layout.rankSeparation}|${config.layout.nodeSeparation}|${ranker ?? ''}|${sortedNodes.join(',')}|${sortedEdges.join(',')}|${sizes}|${annotated}`;
 }
 
-function reportLayoutFailure(
-  diagnostics: GraphDiagnostics | undefined,
-  what: 'Dagre layout' | 'Schema layout',
-  error: unknown,
-): void {
-  if (!diagnostics) return;
-  diagnostics.log('Bridge', 'error', `${what} failed`);
-  diagnostics.log('Bridge', 'debug', `${what} failed — ${error instanceof Error ? error.message : String(error)}`);
-  diagnostics.onLayoutFailure?.(what);
-}
-
-/**
- * Dagre positions (top-left per node) behind an LRU cache. A failure is reported and rethrown,
- * uncached.
- */
-export function dagreLayout(input: LayoutInput, diagnostics?: GraphDiagnostics): Map<string, { x: number; y: number }> {
+/** Dagre positions behind an LRU cache: top-left per node, or an empty map when Dagre fails. */
+export function dagreLayout(input: LayoutInput): Map<string, { x: number; y: number }> {
   const key = layoutCacheKey(input);
   const cached = layoutCache.find(e => e.key === key);
   if (cached) {
@@ -407,13 +492,7 @@ export function dagreLayout(input: LayoutInput, diagnostics?: GraphDiagnostics):
     layoutCache.unshift(cached);
     return cached.positions;
   }
-  let positions: Map<string, { x: number; y: number }>;
-  try {
-    positions = runDagre(input);
-  } catch (e) {
-    reportLayoutFailure(diagnostics, 'Dagre layout', e);
-    throw e;
-  }
+  const positions = runDagre(input);
   storeLayout(key, positions);
   return positions;
 }
@@ -426,10 +505,7 @@ function storeLayout(key: string, positions: Map<string, { x: number; y: number 
   if (layoutCache.length > LAYOUT_CACHE_SIZE) layoutCache.pop();
 }
 
-/**
- * Runs Dagre on one layout input without the cache: the unit a layout worker runs off-thread.
- * Throws when Dagre fails, so a worker call rejects and the caller decides how to report it.
- */
+/** Runs Dagre on one layout input without the cache: the unit a layout worker runs off-thread. */
 export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, annotatedNodeIds }: LayoutInput): Map<string, { x: number; y: number }> {
   const g = new dagre.graphlib.Graph();
   g.setGraph({
@@ -452,7 +528,12 @@ export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, an
   }
   for (const { source, target } of edges) g.setEdge(source, target);
 
-  dagre.layout(g);
+  try {
+    dagre.layout(g);
+  } catch (e) {
+    logSink('warn', `[Graph] Dagre layout failed — ${e instanceof Error ? e.message : String(e)}`);
+    return new Map();
+  }
 
   const positions = new Map<string, { x: number; y: number }>();
   for (const id of g.nodes()) {
@@ -463,11 +544,13 @@ export function runDagre({ nodeIds, edges, config, ranker, direction, sizeOf, an
 }
 
 /**
- * Stores worker-computed positions under the input's cache key. Returns false, storing nothing,
- * when any input node is missing a position: a malformed reply must not serve a layout without
- * positions.
+ * Stores positions computed elsewhere (a layout worker) under the input's cache key, so the next
+ * {@link dagreLayout} for the same input skips Dagre.
  *
  * @param key - Precomputed cache key; derived from `input` when omitted.
+ * @returns Whether the positions were stored. A result missing any input node (a failed worker
+ *   layout returns an empty map) is not, so the view lays out on the main thread instead of serving
+ *   a layout with no positions.
  */
 export function seedLayoutCache(
   input: LayoutInput,
@@ -482,6 +565,24 @@ export function seedLayoutCache(
 /** Whether {@link dagreLayout} would serve this input from the cache; `key` defaults to its own. */
 export function hasCachedLayout(input: LayoutInput, key: string = layoutCacheKey(input)): boolean {
   return layoutCache.some(e => e.key === key);
+}
+
+/** Graph metrics for diagnostics: node and edge totals, root (in-degree 0), leaf (out-degree 0). */
+export function getGraphMetrics(graph: Graph): { totalNodes: number; totalEdges: number; rootNodes: number; leafNodes: number } {
+  let rootNodes = 0;
+  let leafNodes = 0;
+
+  graph.forEachNode((node) => {
+    if (graph.inDegree(node) === 0) rootNodes++;
+    if (graph.outDegree(node) === 0) leafNodes++;
+  });
+
+  return {
+    totalNodes: graph.order,
+    totalEdges: graph.size,
+    rootNodes,
+    leafNodes,
+  };
 }
 
 /** Canonical direction for a bidirectional edge pair, favoring data flow (transformers → sinks). */
@@ -552,8 +653,8 @@ function buildFlowEdges(edges: ReadonlyArray<{ source: string; target: string }>
 
 /**
  * Stroke width from the schema-to-schema connection count. Edge strength is not set here: an inline
- * opacity would multiply with the themed `--ln-edge-color` (and its density fade) and drop the
- * light theme below 3:1 (WCAG 2.2 SC 1.4.11).
+ * opacity would multiply with the themed `--ln-edge-color` (and its density fade) and drop the light
+ * theme below 3:1 (WCAG 2.2 SC 1.4.11).
  */
 function schemaEdgeStroke(count: number): { strokeWidth: number } {
   const t = Math.min(Math.log2(Math.max(count, 1)) / 6, 1);
@@ -576,13 +677,14 @@ function buildOverviewColorMap(graph: Graph): SchemaColorMap {
 }
 
 /**
- * Builds the Schema View graph. `config` supplies direction and edge style only; spacing is
- * view-owned.
+ * Builds the macro-level Schema View graph.
+ *
+ * @param config - Supplies layout direction and edge style; node spacing is view-owned
+ *   ({@link SCHEMA_RANK_SEPARATION}, {@link SCHEMA_NODE_SEPARATION}).
  */
 export function buildSchemaGraph(
   graph: Graph,
   config: ExtensionConfig = DEFAULT_CONFIG,
-  diagnostics?: GraphDiagnostics,
 ): { nodes: FlowNode<SchemaNodeData>[]; edges: FlowEdge[] } {
   const projection = projectSchemaQuotient(graph);
   const schemaIdSet = new Set(projection.nodes.keys());
@@ -607,8 +709,7 @@ export function buildSchemaGraph(
   try {
     dagre.layout(g);
   } catch (e) {
-    reportLayoutFailure(diagnostics, 'Schema layout', e);
-    throw e;
+    logSink('warn', `[Graph] Schema layout failed — ${e instanceof Error ? e.message : String(e)}`);
   }
 
   const nodes: FlowNode<SchemaNodeData>[] = schemaIds.map((schema) => {
@@ -617,7 +718,9 @@ export function buildSchemaGraph(
     return {
       id: `__schema__${schema}`,
       type: 'schemaNode',
-      position: { x: pos.x - SCHEMA_NODE_WIDTH / 2, y: pos.y - SCHEMA_NODE_HEIGHT / 2 },
+      position: pos
+        ? { x: pos.x - SCHEMA_NODE_WIDTH / 2, y: pos.y - SCHEMA_NODE_HEIGHT / 2 }
+        : { x: 0, y: 0 },
       draggable: true,
       selectable: true,
       data: {
@@ -660,8 +763,9 @@ export function buildSchemaGraph(
 }
 
 /**
- * Dagre input for connected nodes plus the isolated ids. Shared with the layout worker so cache
- * keys match.
+ * Splits an object graph into the Dagre input for its connected nodes and the isolated nodes placed
+ * on a grid row below. The one definition {@link buildGraph} and a layout worker share, so both
+ * produce the same cache key.
  */
 function objectLayoutPlan(graph: Graph, config: ExtensionConfig, annotatedNodeIds?: readonly string[]): { input: LayoutInput; isolatedIds: string[] } {
   const seen = new Set<string>();
@@ -718,17 +822,16 @@ function placeIsolatedRow(positions: Map<string, { x: number; y: number }>, isol
 }
 
 /**
- * Spatial layout for the object graph. Isolated nodes go in a row below the Dagre layout, because
- * Dagre's longest-path ranker fails on fully disconnected components.
+ * Computes spatial layout for the object graph. Disconnected singletons (e.g. cross-DB virtual
+ * nodes whose counterpart is outside the schema filter) go in a row below the Dagre layout, because
+ * Dagre's longest-path ranker crashes on fully disconnected components.
+ *
+ * @param annotatedNodeIds - Ids carrying an AI badge or footnote, so their rank reserves the band
+ *   the overlays need; see {@link AI_BADGE_BAND} and {@link AI_NOTE_BAND}.
  */
-function computeLayout(
-  graph: Graph,
-  config: ExtensionConfig = DEFAULT_CONFIG,
-  annotatedNodeIds?: readonly string[],
-  diagnostics?: GraphDiagnostics,
-): Map<string, { x: number; y: number }> {
+function computeLayout(graph: Graph, config: ExtensionConfig = DEFAULT_CONFIG, annotatedNodeIds?: readonly string[]): Map<string, { x: number; y: number }> {
   const { input, isolatedIds } = objectLayoutPlan(graph, config, annotatedNodeIds);
-  const positions = new Map(dagreLayout(input, diagnostics));
+  const positions = new Map(dagreLayout(input));
   placeIsolatedRow(positions, isolatedIds);
   return positions;
 }
@@ -763,7 +866,6 @@ function buildExpandedSchemaViewPositions(
   bridges: ReadonlyMap<string, SchemaBridgeEdge>,
   schemaClusterEdges: readonly SchemaProjectionEdge[],
   config: ExtensionConfig,
-  diagnostics?: GraphDiagnostics,
 ): Map<string, { x: number; y: number }> {
   const clusterNodeIds = clusterSchemas.map(expandedSchemaViewClusterId);
   const bridgeLayoutEdges = [...bridges.values()].map(toBridgeLayoutEdge);
@@ -779,7 +881,7 @@ function buildExpandedSchemaViewPositions(
     nodeIds: candidateIds.filter((id) => connectedIds.has(id)),
     edges: layoutEdges,
     config,
-  }, diagnostics));
+  }));
 
   placeIsolatedRow(positions, candidateIds.filter((id) => !connectedIds.has(id)));
   return positions;
@@ -798,8 +900,8 @@ function buildExpandedSchemaViewFlowNodes(
 
   for (const id of individualIds) {
     if (!graph.hasNode(id)) continue;
-    const n = graph.getNodeAttributes(id) as Partial<GraphNodeAttributes>;
-    const source: GraphNodeAttributes = {
+    const n = graph.getNodeAttributes(id) as Partial<LineageNode>;
+    const source: LineageFlowNodeSource = {
       id: String(n.id ?? id),
       name: String(n.name ?? id),
       schema: String(n.schema ?? ''),
@@ -809,13 +911,11 @@ function buildExpandedSchemaViewFlowNodes(
       externalUrl: n.externalUrl,
       externalDatabase: n.externalDatabase,
       definitionUnreadable: n.definitionUnreadable,
-      unsupported: n.unsupported,
-      notLoaded: n.notLoaded,
     };
     flowNodes.push(buildLineageFlowNode(
       source,
       graph,
-      positionOf(positions, id),
+      positions.get(id) ?? { x: 0, y: 0 },
       {
         highlighted: id === focusId,
         schemaColor: source.type === 'external' ? getExternalNodeColor() : getSchemaColorFromMap(source.schema, colorMap, graph.getAttribute('identifierCaseSensitive') === true),
@@ -827,7 +927,7 @@ function buildExpandedSchemaViewFlowNodes(
     flowNodes.push({
       id: expandedSchemaViewClusterId(schema),
       type: 'schemaNode',
-      position: positionOf(positions, expandedSchemaViewClusterId(schema)),
+      position: positions.get(expandedSchemaViewClusterId(schema)) ?? { x: 0, y: 0 },
       draggable: true,
       selectable: true,
       ...(hideClusters && { hidden: true }),
@@ -903,11 +1003,15 @@ function buildExpandedSchemaViewFlowEdges(
 }
 
 /**
- * Expanded Schema View graph: schemas in `expandedSchemas` render as objects, every other schema
- * collapses to one cluster node joined by bridge edges.
+ * Builds the expanded schema view flow graph. Objects whose schema is in `expandedSchemas` render
+ * individually; every other schema collapses into one cluster node joined by aggregated bridge
+ * edges. Isolated nodes and unconnected clusters drop into a peripheral row (as
+ * {@link computeLayout}); the caller's graph is pre-filtered.
  *
- * @param focusId - Node to highlight and center on; `null` for a schema double-click.
- * @param options - Render-only options, e.g. hiding clusters without changing filters.
+ * @param focusId - The node opened in expanded schema view (highlight + centering); `null` when
+ *   entered via a schema double-click, which highlights no node.
+ * @param options - Render-only options such as hiding collapsed schema clusters without changing
+ *   filters.
  */
 export function buildExpandedSchemaViewGraph(
   graph: Graph,
@@ -915,7 +1019,6 @@ export function buildExpandedSchemaViewGraph(
   focusId: string | null,
   config: ExtensionConfig = DEFAULT_CONFIG,
   options: ExpandedSchemaViewRenderOptions = {},
-  diagnostics?: GraphDiagnostics,
 ): { flowNodes: FlowNode[]; flowEdges: FlowEdge[] } {
   const projection = projectExpandedSchemaView(graph, expandedSchemas,
     { ...options, includeCollapsedSchemaClusters: true });
@@ -929,7 +1032,6 @@ export function buildExpandedSchemaViewGraph(
     projection.bridges,
     projection.schemaClusterEdges,
     config,
-    diagnostics,
   );
 
   return {

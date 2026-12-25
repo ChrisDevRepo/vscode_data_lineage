@@ -1,65 +1,38 @@
 import { z } from 'zod';
-import { ChatToHostMsgSchemas, HostToChatMsgSchemas } from './chatContract';
 import { ExplorationDepthSelectionSchema } from './explorationDepthContract';
-import {
-  OBJECT_TYPES,
-  type DatabaseModel,
-  type ExtensionConfig,
-  type SchemaPreview,
-  type SpParseDetail,
-  type TraceAffordanceSnapshot,
-  EXTERNAL_KINDS,
-  type ExternalKind,
-} from '../types';
-
-/** Categories that tag extension log entries; a UI `log` frame names one. */
-const LOG_CATEGORIES = [
-  'DB',
-  'Dacpac',
-  'Parse',
-  'Config',
-  'Project',
-  'AI',
-  'Stats',
-  'Detail',
-  'Bridge',
-  'Filter',
-  'Storage',
-] as const;
-
-export type LogCategory = (typeof LOG_CATEGORIES)[number];
+import { OBJECT_TYPES, type ExtensionConfig, type SchemaPreview, type TraceAffordanceSnapshot } from '../types';
 
 /**
- * Bridge contract: the strict, type-safe contract for every IPC message between the host
- * and the UI.
+ * Bridge contract: the strict, type-safe contract for every IPC message between the Extension Host
+ * and the Webview.
  *
  * @packageDocumentation
  */
 
-/** Object kinds accepted in bridge messages and in the model's `excludeTypes`. */
-export const ObjectTypeSchema = z.enum(OBJECT_TYPES);
+const ObjectTypeSchema = z.enum(OBJECT_TYPES);
 
 /** Upper bound on object ids in a tool call or bridge message: an input-size check, not a scope. */
 export const MAX_ID_LIST_LENGTH = 500;
 
 /**
- * Upper bound, in characters, on the AI report markdown the UI hands back for the host's
- * report action. A report is one model turn's prose, so a larger payload is a malformed or
- * hostile frame.
+ * Upper bound, in characters, on the AI report markdown the webview hands back for "Open in
+ * editor". The `ai-open-in-editor` payload is otherwise the one unbounded string the webview can
+ * post (no field cap composes into a total); a report is one model turn's prose, so a larger
+ * payload is a malformed or hostile frame.
  * @internal
  */
 export const AI_REPORT_MARKDOWN_MAX_CHARS = 200_000;
 
 /**
- * Upper bound, in characters, on the file text the UI hands to the host for `export-file`.
- * Draw.io output is about 1.6 KB per object, so the 5000-object limit needs 8-10 MB; 50 MB keeps
- * at least a 5x margin.
+ * Upper bound, in characters, on the file text the webview hands to the host for `export-file`.
+ * Draw.io export measured about 1.6 KB per object (236,627 chars for 148 nodes and 164 edges,
+ * 396,332 for 249 and 303): 8-10 MB at the 5000-object limit, so 50 MB keeps at least 5x margin.
  * @internal
  */
 export const EXPORT_FILE_MAX_CHARS = 50 * 1024 * 1024;
 
-/** Upper bound, in characters, on one UI `log` line; real lines are a few hundred. */
-const UI_LOG_MAX_CHARS = 100_000;
+/** Upper bound, in characters, on one webview `log` line; real lines are a few hundred. */
+const WEBVIEW_LOG_MAX_CHARS = 100_000;
 
 /**
  * Link scheme of the engine-assembled object links in AI report markdown,
@@ -76,6 +49,14 @@ const FOCUS_NODE_LINK_RE = new RegExp(String.raw`\[([^\]]*)\]\(${FOCUS_NODE_HREF
 export function stripFocusNodeLinks(markdown: string): string {
   return markdown.replace(FOCUS_NODE_LINK_RE, '$1');
 }
+
+/**
+ * Maximum object ids one screen-state list carries: the cap the presenter applies when rendering a
+ * screen-fact id list (overflow is reported as a count) and, identically, the cap on the ids a
+ * `lineage_get_screen_state` recall may name, so one governor sizes both ends. `package.json`'s
+ * `maxItems` is generated from the schema by `scripts/generate-tool-manifest.mjs`, never by hand.
+ */
+export const SCREEN_STATE_MAX_IDS = 20;
 
 /**
  * Sentinel `upstreamLevels`/`downstreamLevels` value meaning "every level", not a literal depth.
@@ -95,6 +76,7 @@ export const AiGateRefineSchema = z.object({
   excludeTypes: AiScopeListSchema.optional(),
   excludeSchemas: AiScopeListSchema.optional(),
   excludeNodeIds: AiScopeListSchema.optional(),
+  passNodeIds: AiScopeListSchema.optional(),
   analysisMode: z.enum(['bb', 'ct']).optional(),
   targetColumns: AiScopeListSchema.optional(),
   classification: z.enum(['business', 'technical', 'both']).optional(),
@@ -121,8 +103,6 @@ const ColumnDefSchema = z.object({
   type: z.string(),
   nullable: z.string(),
   extra: z.string(),
-  defaultExpression: z.string().optional(),
-  computedExpression: z.string().optional(),
   expressionDependencies: z.array(z.object({
     reference: z.string().refine(value => value.trim().length > 0),
     sourceElementType: z.string().optional(),
@@ -143,8 +123,6 @@ const ForeignKeyInfoSchema = z.object({
   onDelete: z.string(),
 });
 
-const ExternalFileIdSchema = z.string().regex(/^\[__ext__\]\.\[(?:[0-9a-f]{8}|[0-9a-f]{64})\]$/);
-
 /**
  * Strict IPC boundary schema for lineage nodes. Declares every `LineageNode` field: Zod strips
  * undeclared keys, so a field missing here is silently dropped from every model the host sends
@@ -161,27 +139,17 @@ const LineageNodeSchema = z.object({
   hasColumns: z.boolean().optional(),
   columns: z.array(ColumnDefSchema).optional(),
   fks: z.array(ForeignKeyInfoSchema).optional(),
-  uniqueKeys: z.array(z.array(z.string())).optional(),
-  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
+  externalType: z.enum(['et', 'file', 'db']).optional(),
   externalUrl: z.string().optional(),
-  externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
   definitionUnreadable: z.boolean().optional(),
-  unsupported: z.array(z.string()).optional(),
-  notLoaded: z.array(z.string()).optional(),
-}).refine(
-  node => node.externalFileIdAliases === undefined
-    || (node.type === 'external' && node.externalType === 'file'),
-  { path: ['externalFileIdAliases'], message: 'File ID aliases require an external file node' },
-);
+});
 
 /** Zod schema of a directed dependency or execution relationship between two lineage nodes. */
-export const LineageEdgeSchema = z.object({
+const LineageEdgeSchema = z.object({
   source: z.string(),
   target: z.string(),
-  type: z.enum(['body', 'exec']),
-  deleteOnly: z.literal(true).optional(),
-  truncateOnly: z.literal(true).optional(),
+  type: z.enum(['body', 'dependency', 'exec']).optional(),
 });
 
 const SchemaInfoSchema = z.object({
@@ -190,8 +158,8 @@ const SchemaInfoSchema = z.object({
   types: z.record(ObjectTypeSchema, z.number()),
 });
 
-/** Validated phase-one metadata; checked catalog policy survives the host/UI boundary. */
-export const SchemaPreviewSchema: z.ZodType<SchemaPreview> = z.object({
+/** Validated phase-one metadata; checked catalog policy survives the host/webview boundary. */
+const SchemaPreviewSchema: z.ZodType<SchemaPreview> = z.object({
   identifierCaseSensitive: z.boolean().optional(),
   schemas: z.array(SchemaInfoSchema),
   totalObjects: z.number(),
@@ -203,22 +171,11 @@ const CatalogEntrySchema = z.object({
   schema: z.string(),
   name: z.string(),
   type: ObjectTypeSchema,
-  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
+  externalType: z.enum(['et', 'file', 'db']).optional(),
 });
 
-/** Zod schema mirroring `SpParseDetail` (`engine/types.ts`). */
-const SpParseDetailSchema: z.ZodType<SpParseDetail> = z.object({
-  name: z.string(),
-  inCount: z.number(),
-  outCount: z.number(),
-  inRefs: z.array(z.string()).optional(),
-  outRefs: z.array(z.string()).optional(),
-  unrelated: z.array(z.string()),
-  excluded: z.array(z.string()).optional(),
-});
-
-/** Strict IPC boundary schema for DatabaseModel payloads crossing between the host and UI. */
-export const DatabaseModelSchema = z.object({
+/** Strict IPC boundary schema for DatabaseModel payloads crossing between the host and webview. */
+const DatabaseModelSchema = z.object({
   identifierCaseSensitive: z.boolean().optional(),
   nodes: z.array(LineageNodeSchema),
   edges: z.array(LineageEdgeSchema),
@@ -232,9 +189,7 @@ export const DatabaseModelSchema = z.object({
     parsedRefs: z.number(),
     resolvedEdges: z.number(),
     droppedRefs: z.array(z.string()),
-    spDetails: z.array(SpParseDetailSchema),
-    unreadableDefinitions: z.array(z.string()).optional(),
-    unsupported: z.record(z.string(), z.array(z.string())).optional(),
+    spDetails: z.array(z.any()),
   }).optional(),
   warnings: z.array(z.string()).optional(),
   dbPlatform: z.string().optional(),
@@ -306,14 +261,11 @@ type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : fa
 const extensionConfigSchemaMatchesInterface: AssertExact<z.infer<typeof ExtensionConfigSchema>, Partial<ExtensionConfig>> = true;
 void extensionConfigSchemaMatchesInterface;
 
-const databaseModelSchemaMatchesInterface: AssertExact<z.infer<typeof DatabaseModelSchema>, Omit<DatabaseModel, 'sourceIdentity'>> = true;
-void databaseModelSchemaMatchesInterface;
-
 /**
  * Zod schema of the serialized visual filter configuration (inclusion/exclusion parameters for
- * graph nodes), used to restore saved views and paused turns.
+ * graph nodes), used to persist and restore view states.
  */
-export const SerializedFilterStateSchema = z.object({
+const SerializedFilterStateSchema = z.object({
   schemas: z.array(z.string()),
   types: z.array(z.string()),
   searchTerm: z.string().optional(),
@@ -358,13 +310,13 @@ export type ColumnTransformClass = typeof COLUMN_TRANSFORM_CLASSES[number];
  * both, so a renderer can key a distinct edge treatment off this map alone; a class added to
  * {@link COLUMN_TRANSFORM_CLASSES} without an entry fails to typecheck.
  */
-export const COLUMN_TRANSFORM_DIRECTION: Readonly<Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'>> = Object.freeze({
+export const COLUMN_TRANSFORM_DIRECTION: Readonly<Record<ColumnTransformClass, 'DIRECT' | 'INDIRECT'>> = {
   pass_through: 'DIRECT',
   compute:      'DIRECT',
   aggregate:    'DIRECT',
   combine:      'INDIRECT',
   filter:       'INDIRECT',
-});
+};
 
 /**
  * Whether a classified column only shaped which rows appear (every class INDIRECT). `transforms`
@@ -372,14 +324,6 @@ export const COLUMN_TRANSFORM_DIRECTION: Readonly<Record<ColumnTransformClass, '
  */
 export function isIndirectOnly(transforms: readonly ColumnTransformClass[] | undefined): boolean {
   return !!transforms?.length && transforms.every(c => COLUMN_TRANSFORM_DIRECTION[c] === 'INDIRECT');
-}
-
-/**
- * Whether a delivered column edge is indirect lineage: it lies on an indirect path, or
- * every class is INDIRECT. The one side test of every surface that reads delivered edges.
- */
-export function isIndirectEdge(edge: { readonly indirect?: true; readonly transforms?: readonly ColumnTransformClass[] }): boolean {
-  return edge.indirect === true || isIndirectOnly(edge.transforms);
 }
 
 /** Zod form of {@link COLUMN_TRANSFORM_CLASSES}, shared by every schema that carries the field. */
@@ -399,11 +343,6 @@ const ColumnAspectEdgeSchema = z.object({
    * structural description.
    */
   note: z.string().optional(),
-  /**
-   * Present only when the engine placed a value edge on the indirect side: it lies on a path that
-   * only an indirect column reaches. `transforms` stay as recorded.
-   */
-  indirect: z.literal(true).optional(),
 }).strict();
 
 export type ColumnAspectEdge = z.infer<typeof ColumnAspectEdgeSchema>;
@@ -436,7 +375,7 @@ const AIViewMetadataSchema = z.object({
    * result node can show column flow data. Only present during CT sessions.
    */
   columnAspect: ColumnAspectSchema.optional(),
-  /** Per-node CT verdict; the webview marks column lines from it. */
+  /** Per-node CT verdict so the webview marks column lines without an AI-contract change. */
   nodeVerdicts: z.array(NodeVerdictSchema).optional(),
 }).strict();
 
@@ -452,13 +391,8 @@ const ExpandedSchemaViewSchema = z.object({
  * `showExpandedSchemaClusters` are the view shape (schema clusters, individual objects, or a mix);
  * they stay optional so a profile missing them still restores.
  */
-export const FilterProfileSchema = z.object({
+const FilterProfileSchema = z.object({
   id: z.string(),
-  /**
-   * Absent on legacy views; current encoding preserves literal identifier delimiters and URL
-   * identity.
-   */
-  nodeIdEncodingVersion: z.literal(2).optional(),
   name: z.string(),
   createdAt: z.string(),
   filter: SerializedFilterStateSchema,
@@ -490,7 +424,7 @@ export const BOOKMARK_SOURCE_COLORS: Record<NonNullable<FilterProfile['source']>
 
 /** Descriptive text for bookmark-view sources. Single owner; the info card reads it. */
 export const BOOKMARK_SOURCE_DESCRIPTIONS: Record<NonNullable<FilterProfile['source']>, string> = {
-  ai: 'AI-generated',
+  ai: 'AI-generated by @lineage',
   trace: 'From trace',
   analysis: 'From analysis',
   user: 'Saved view',
@@ -501,6 +435,7 @@ export const BOOKMARK_SOURCE_DESCRIPTIONS: Record<NonNullable<FilterProfile['sou
  * to detect a project saved with the retired mssql extension connection.
  */
 const ConnectionProviderIdSchema = z.enum(['mssqlExtension', 'builtIn']);
+export type ConnectionProviderId = z.infer<typeof ConnectionProviderIdSchema>;
 
 /**
  * Stored database connection metadata. `provider` and `connectionId` identify how it is reopened: a
@@ -510,7 +445,7 @@ const ConnectionProviderIdSchema = z.enum(['mssqlExtension', 'builtIn']);
  *
  * `.strict()` is load-bearing: unknown fields (a leaked `password` above all) are rejected rather
  * than persisted or replayed to the webview. Tolerance is granted per named field only, because
- * `migrateProjectStore` discards any record that fails its read form, and Integrated, Entra and
+ * `migrateProjectStore` discards any record that fails this schema, and Integrated, Entra and
  * legacy connections omit `user`/`authenticationType`/typed `port` respectively.
  */
 export const StoredConnectionInfoSchema = z.object({
@@ -521,23 +456,12 @@ export const StoredConnectionInfoSchema = z.object({
   email: z.string().optional(),
   accountId: z.string().optional(),
   tenantId: z.string().optional(),
-  port: z.union([
-    z.number().int().min(1).max(65535),
-    z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(65535)),
-  ]).optional(),
+  port: z.coerce.number().optional(),
   encrypt: z.union([z.string(), z.boolean()]).optional(),
   trustServerCertificate: z.boolean().optional(),
   provider: ConnectionProviderIdSchema.optional(),
   connectionId: z.string().optional(),
 }).strict();
-
-/**
- * {@link StoredConnectionInfoSchema} for values an earlier release stored or another source
- * reports: a port outside 1..65535 reads as unset, since an empty port was once stored as 0.
- */
-export const LegacyConnectionInfoSchema = StoredConnectionInfoSchema.extend({
-  port: StoredConnectionInfoSchema.shape.port.catch(undefined),
-});
 
 /** Stored database connection metadata; see {@link StoredConnectionInfoSchema} for tolerance. */
 export type StoredConnectionInfo = z.infer<typeof StoredConnectionInfoSchema>;
@@ -593,7 +517,7 @@ const DacpacProjectSchema = ProjectSchema.extend({ connection: DacpacConnectionS
  * user-data loss. Rebuilt level by level from the strict schemas' shapes, so an added field needs
  * no second declaration.
  */
-const StoredConnectionInfoReadSchema = z.object(LegacyConnectionInfoSchema.shape);
+const StoredConnectionInfoReadSchema = z.object(StoredConnectionInfoSchema.shape);
 
 const ProjectConnectionReadSchema = z.discriminatedUnion('type', [
   z.object(DacpacConnectionSchema.shape),
@@ -634,19 +558,19 @@ export const ProjectReadSchema = z.object({
 });
 
 /**
- * Envelope version stamped on every host→UI frame by the `postValidated` choke point. An
+ * Envelope version stamped on every host→webview frame by the `postValidated` choke point. An
  * *envelope* field, not a schema field, so the message unions stay untouched. Bump it when a
- * message shape changes in a way an older peer bundle would misread; a stale UI then fails
+ * message shape changes in a way an older peer bundle would misread; a stale webview then fails
  * loudly at the receive site instead of silently mis-rendering.
  */
-export const BRIDGE_PROTOCOL_VERSION = 4;
+export const BRIDGE_PROTOCOL_VERSION = 2;
 
 /** Envelope shape read at receive sites before the payload union is parsed. */
 export type BridgeEnvelope = { protocolVersion?: unknown };
 
 /**
- * Validated host→UI frame: the parsed payload or a classified rejection. The single owner of
- * the receive-side seam both UIs repeat: Zod-parse the raw frame, then compare the envelope
+ * Validated host→webview frame: the parsed payload or a classified rejection. The single owner of
+ * the receive-side seam both webviews repeat: Zod-parse the raw frame, then compare the envelope
  * version. A parse failure carries its Zod issues; a version mismatch means a stale bundle.
  */
 export type ValidatedBridgeFrame<S extends z.ZodTypeAny> =
@@ -654,21 +578,18 @@ export type ValidatedBridgeFrame<S extends z.ZodTypeAny> =
   | { ok: false; reason: 'parse'; msgType: string; version: unknown; issues: z.core.$ZodIssue[] }
   | { ok: false; reason: 'version'; msgType: string; version: unknown };
 
-/** Validates one host→UI frame against `schema` plus {@link BRIDGE_PROTOCOL_VERSION}. */
+/** Validates one host→webview frame against `schema` plus {@link BRIDGE_PROTOCOL_VERSION}. */
 export function validateBridgeFrame<S extends z.ZodTypeAny>(
   schema: S,
   raw: unknown,
 ): ValidatedBridgeFrame<S> {
-  const rawType = typeof (raw as { type?: unknown } | undefined)?.type === 'string'
-    ? String((raw as { type: string }).type)
-    : '?';
-  const version = (raw as BridgeEnvelope | undefined)?.protocolVersion;
-  if (version !== undefined && version !== BRIDGE_PROTOCOL_VERSION) {
-    return { ok: false, reason: 'version', msgType: rawType, version };
-  }
   const parsed = schema.safeParse(raw);
+  const version = (raw as BridgeEnvelope | undefined)?.protocolVersion;
   if (!parsed.success) {
-    return { ok: false, reason: 'parse', msgType: rawType, version, issues: parsed.error.issues };
+    const msgType = typeof (raw as { type?: unknown } | undefined)?.type === 'string'
+      ? String((raw as { type: string }).type)
+      : '?';
+    return { ok: false, reason: 'parse', msgType, version, issues: parsed.error.issues };
   }
   const msgType = String((parsed.data as { type: string }).type);
   if (version !== BRIDGE_PROTOCOL_VERSION) {
@@ -678,19 +599,19 @@ export function validateBridgeFrame<S extends z.ZodTypeAny>(
 }
 
 /**
- * Host-log lines for a frame that failed the Zod parse, in the UI `log` message shape. The
+ * Host-log lines for a frame that failed the Zod parse, in the webview `log` message shape. The
  * warn line carries the message type and the distinct issue codes; the key paths and issue texts,
  * which name payload fields, go to the debug line only.
  */
 export function parseRejectionLogs(
-  category: LogCategory,
+  tag: string,
   frame: { msgType: string; issues: readonly z.core.$ZodIssue[] },
-): Array<{ type: 'log'; level: 'warn' | 'debug'; category: LogCategory; text: string }> {
+): Array<{ type: 'log'; level: 'warn' | 'debug'; text: string }> {
   const codes = [...new Set(frame.issues.map((issue) => issue.code))].join(',');
   const paths = frame.issues.slice(0, 5).map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`);
   return [
-    { type: 'log', level: 'warn', category, text: `Host message "${frame.msgType}" rejected — issues=${codes}` },
-    { type: 'log', level: 'debug', category, text: `Host message "${frame.msgType}" issue paths — ${paths.join('; ')}` },
+    { type: 'log', level: 'warn', text: `[${tag}] Host message "${frame.msgType}" rejected — issues=${codes}` },
+    { type: 'log', level: 'debug', text: `[${tag}] Host message "${frame.msgType}" issue paths — ${paths.join('; ')}` },
   ];
 }
 
@@ -787,9 +708,9 @@ const UiStateSnapshotSchema = z.looseObject({
 });
 
 /**
- * Host→UI message types that answer one load and so carry that load's `loadId`. The UI
+ * Host→webview message types that answer one load and so carry that load's `loadId`. The webview
  * names a load with the `loadId` on its request; the host stamps results with it and
- * `cancel-load{loadId}` stops it. The UI drops a result of a load it cancelled or replaced.
+ * `cancel-load{loadId}` stops it. The webview drops a result of a load it cancelled or replaced.
  * The id is optional on the wire: a request without one is answered unstamped, and a result the
  * host posts on its own (session restore, the external-project command) names no load and always
  * applies.
@@ -799,63 +720,37 @@ export const LOAD_RESULT_TYPES = [
   'db-progress', 'db-error', 'db-cancelled', 'last-dacpac-gone',
 ] as const;
 
-/** Scope identifying a loaded workbench revision for persistence acknowledgements. */
-export const ViewPersistenceScopeSchema = z.object({
-  sessionKey: z.string().min(1),
-  sourceId: z.string().min(1),
-  revision: z.string().min(1),
-});
-
-/** Opaque scope tuple matching a loaded workbench mount. */
-export type ViewPersistenceScope = z.infer<typeof ViewPersistenceScopeSchema>;
-
-/** Host acknowledgement for a scoped `save-view` request. @public */
-export const SaveViewResultMsgSchema = z.object({
-  type: z.literal('save-view-result'),
-  requestId: z.string().min(1),
-  ...ViewPersistenceScopeSchema.shape,
-  profileId: z.string().min(1),
-  status: z.enum(['saved', 'failed']),
-  profile: FilterProfileSchema.optional(),
-  error: z.string().optional(),
-});
-
-/** Typed result posted by the host after handling a scoped `save-view` request. @public */
-export type SaveViewResultMsg = z.infer<typeof SaveViewResultMsgSchema>;
-
 /**
- * Zod schema of the discriminated union of messages from the host to the React UI;
+ * Zod schema of the discriminated union of messages from the Extension Host to the React Webview;
  * all outgoing communication is validated against it.
  */
-export const HostToUiMsgSchema = z.discriminatedUnion('type', [
+export const ExtensionToWebviewMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('dacpac-model'), model: DatabaseModelSchema, config: ExtensionConfigSchema, sourceName: z.string(), autoVisualize: z.boolean().optional(), isDemo: z.boolean().optional(), loadId: z.string().optional(), projectId: z.string().optional() }),
   z.object({ type: z.literal('db-model'), model: DatabaseModelSchema, config: ExtensionConfigSchema, sourceName: z.string(), loadId: z.string().optional(), projectId: z.string().optional() }),
   z.object({ type: z.literal('projects-list'), projects: z.array(ProjectSchema), lastOpenedId: z.string().nullable(), lastWizardView: z.enum(['main', 'projects']).nullish() }),
   z.object({ type: z.literal('detail-closed') }),
   z.object({ type: z.literal('dacpac-schema-preview'), preview: SchemaPreviewSchema, config: ExtensionConfigSchema, sourceName: z.string(), filePath: z.string().optional(), loadId: z.string().optional() }),
   z.object({ type: z.literal('db-schema-preview'), preview: SchemaPreviewSchema, config: ExtensionConfigSchema, sourceName: z.string(), loadId: z.string().optional() }),
-  z.object({ type: z.literal('db-progress'), step: z.number().optional(), total: z.number().optional(), label: z.string(), loadId: z.string().optional() }),
+  z.object({ type: z.literal('db-progress'), step: z.number(), total: z.number(), label: z.string(), loadId: z.string().optional() }),
   z.object({ type: z.literal('db-cancelled'), loadId: z.string().optional() }),
-  z.object({ type: z.literal('db-error'), message: z.string(), loadId: z.string().optional(), transient: z.boolean().optional() }),
+  z.object({ type: z.literal('db-error'), message: z.string(), loadId: z.string().optional() }),
   z.object({ type: z.literal('last-dacpac-gone'), loadId: z.string().optional() }),
   z.object({ type: z.literal('rebuild-config'), config: ExtensionConfigSchema }),
-  z.object({ type: z.literal('focus-object'), nodeId: z.string().min(1) }),
+  z.object({ type: z.literal('focus-object'), schema: z.string(), name: z.string() }),
   z.object({ type: z.literal('reload-source') }),
   /**
    * Open Wizard while a graph is loaded: runs the toolbar Back action, with its unsaved-changes
    * bar.
    */
   z.object({ type: z.literal('request-back') }),
-  z.object({ type: z.literal('ai-view-preview'), previewId: z.string().min(1).optional(), name: z.string(), nodeIds: z.array(z.string()), aiMetadata: AIViewMetadataSchema }),
-  z.object({ type: z.literal('ai-view-clear'), previewId: z.string().min(1).optional() }),
-  SaveViewResultMsgSchema,
-  ...HostToChatMsgSchemas,
+  z.object({ type: z.literal('ai-view-preview'), name: z.string(), nodeIds: z.array(z.string()), aiMetadata: AIViewMetadataSchema }),
+  z.object({ type: z.literal('ai-view-clear') }),
 ]);
 
-export type HostToUiMsg = z.infer<typeof HostToUiMsgSchema>;
+export type ExtensionToWebviewMsg = z.infer<typeof ExtensionToWebviewMsgSchema>;
 
-/** Structured UI crash diagnostic accepted from both primary and detail panels. */
-const UiErrorMessageSchema = z.object({
+/** Structured webview crash diagnostic accepted from both primary and detail panels. */
+const WebviewErrorMessageSchema = z.object({
   type: z.literal('error'),
   error: z.string(),
   stack: z.string().optional(),
@@ -865,54 +760,21 @@ const UiErrorMessageSchema = z.object({
   timestamp: z.number().optional(),
 });
 
-/** Bounded log line accepted from both primary and detail panels. */
-const UiLogMessageSchema = z.object({
-  type: z.literal('log'),
-  level: z.enum(['info', 'warn', 'error', 'debug']).optional(),
-  category: z.enum(LOG_CATEGORIES),
-  text: z.string().max(UI_LOG_MAX_CHARS),
-});
-
 /** User warning request accepted from both primary and detail panels. */
-const UiWarningMessageSchema = z.object({
+const WebviewWarningMessageSchema = z.object({
   type: z.literal('show-warning'),
   text: z.string(),
 });
 
 /**
- * Messages the loaded workbench (`LoadedWorkbench` and its subtree) posts, so a host that mounts
- * only the workbench validates and handles exactly this set. Desktop-only messages (sources,
- * projects, wizard) are in {@link ProjectShellToHostMsgSchema}.
+ * Zod schema for messages from the primary lineage-graph webview to the host. The detail-panel
+ * webview runs in a separate process with its own schema ({@link DetailPanelToExtensionMsgSchema});
+ * separate unions let each dispatcher be exhaustive over its own variants.
  */
-export const WorkbenchToHostMsgSchema = z.discriminatedUnion('type', [
+export const MainPanelToExtensionMsgSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('show-detail'), node: LineageNodeSchema.optional(), findQuery: z.string().optional() }),
   z.object({ type: z.literal('update-detail'), node: LineageNodeSchema.optional(), findQuery: z.string().optional() }),
-  z.object({ type: z.literal('filter-changed'), uiState: UiStateSnapshotSchema }),
-  z.object({ type: z.literal('render-state'), renderState: RenderStateSnapshotSchema }),
-  z.object({
-    type: z.literal('save-view'),
-    projectId: z.string(),
-    profile: FilterProfileSchema,
-    requestId: z.string().min(1).optional(),
-    sessionKey: z.string().min(1).optional(),
-    sourceId: z.string().min(1).optional(),
-    revision: z.string().min(1).optional(),
-  }),
-  z.object({ type: z.literal('delete-view'), projectId: z.string(), profileId: z.string() }),
-  z.object({ type: z.literal('open-external'), url: z.string().url().refine(u => u.startsWith('http://') || u.startsWith('https://'), { message: 'Only HTTP/HTTPS URLs are allowed' }) }),
-  z.object({ type: z.literal('export-file'), defaultName: z.string(), data: z.string().max(EXPORT_FILE_MAX_CHARS) }),
-  z.object({ type: z.literal('ai-report'), markdown: z.string().max(AI_REPORT_MARKDOWN_MAX_CHARS) }),
-  UiLogMessageSchema,
-  UiErrorMessageSchema,
-  UiWarningMessageSchema,
-  z.object({ type: z.literal('view-render-result'), previewId: z.string().min(1).optional(), status: z.enum(['rendered', 'refused']).optional(), rendered: z.number().int().nonnegative(), of: z.number().int().nonnegative(), unresolved: z.array(z.string()) }),
-  z.object({ type: z.literal('reload') }),
-  ...ChatToHostMsgSchemas,
-]);
-
-/** Messages only the project shell (start screen, wizard, source loading) posts. */
-export const ProjectShellToHostMsgSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('ready') }),
   z.object({ type: z.literal('open-dacpac'), loadId: z.string().optional() }),
   z.object({ type: z.literal('load-project'), id: z.string(), loadId: z.string().optional() }),
   z.object({ type: z.literal('save-project'), project: DacpacProjectSchema }),
@@ -920,59 +782,55 @@ export const ProjectShellToHostMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('load-demo'), loadId: z.string().optional() }),
   z.object({ type: z.literal('dacpac-visualize'), schemas: z.array(z.string()), projectName: z.string().optional(), projectId: z.string().optional(), loadId: z.string().optional() }),
   z.object({ type: z.literal('db-visualize'), schemas: z.array(z.string()), projectName: z.string().optional(), loadId: z.string().optional() }),
+  z.object({ type: z.literal('filter-changed'), uiState: UiStateSnapshotSchema }),
+  z.object({ type: z.literal('render-state'), renderState: RenderStateSnapshotSchema }),
   z.object({ type: z.literal('db-connect'), loadId: z.string().optional() }),
   z.object({ type: z.literal('cancel-load'), loadId: z.string() }),
-  z.object({ type: z.literal('save-wizard-view'), view: z.enum(['main', 'projects']) }),
-  z.object({ type: z.literal('rebuild') }),
-  z.object({ type: z.literal('request-projects') }),
-  z.object({ type: z.literal('open-settings') }),
-]);
-
-/**
- * Zod schema for messages from the primary lineage-graph UI to the host: the workbench set plus
- * the project shell set, one discriminated parse. The detail-panel UI runs in a separate process
- * with its own schema ({@link DetailToHostMsgSchema}); separate unions let each dispatcher be
- * exhaustive over its own variants.
- */
-export const UiToHostMsgSchema = z.discriminatedUnion('type', [
-  ...WorkbenchToHostMsgSchema.options,
-  ...ProjectShellToHostMsgSchema.options,
-]);
-
-/** The messages the loaded workbench posts. @public */
-export type WorkbenchToHostMsg = z.infer<typeof WorkbenchToHostMsgSchema>;
-
-/** Messages sent from the main lineage-graph UI to the host. */
-export type UiToHostMsg = z.infer<typeof UiToHostMsgSchema>;
-
-/** Zod schema for messages from the detail-panel UI to the host. */
-export const DetailToHostMsgSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('detail-ready'), findQuery: z.string().optional() }),
   z.object({
-    type: z.literal('table-stats-request'),
-    schema: z.string().min(1),
-    objectName: z.string().min(1),
-    mode: z.enum(['quick', 'standard']),
+    type: z.literal('save-view'),
+    projectId: z.string(),
+    profile: FilterProfileSchema,
   }),
-  z.object({ type: z.literal('close-detail') }),
-  UiLogMessageSchema,
-  UiErrorMessageSchema,
-  UiWarningMessageSchema,
+  z.object({ type: z.literal('save-wizard-view'), view: z.enum(['main', 'projects']) }),
+  z.object({ type: z.literal('delete-view'), projectId: z.string(), profileId: z.string() }),
+  z.object({ type: z.literal('rebuild') }),
+  z.object({ type: z.literal('reload') }),
+  z.object({ type: z.literal('request-projects') }),
+  z.object({ type: z.literal('open-external'), url: z.string().url().refine(u => u.startsWith('http://') || u.startsWith('https://'), { message: 'Only HTTP/HTTPS URLs are allowed' }) }),
+  z.object({ type: z.literal('open-settings') }),
+  z.object({ type: z.literal('export-file'), defaultName: z.string(), data: z.string().max(EXPORT_FILE_MAX_CHARS) }),
+  z.object({ type: z.literal('ai-open-in-editor'), markdown: z.string().max(AI_REPORT_MARKDOWN_MAX_CHARS) }),
+  z.object({ type: z.literal('log'), level: z.enum(['info', 'warn', 'debug']).optional(), text: z.string().max(WEBVIEW_LOG_MAX_CHARS) }),
+  WebviewErrorMessageSchema,
+  WebviewWarningMessageSchema,
+  z.object({ type: z.literal('view-render-result'), rendered: z.number(), of: z.number(), unresolved: z.array(z.string()) }),
 ]);
 
-/** Messages sent from the detail-panel UI to the host. @public */
-export type DetailToHostMsg = z.infer<typeof DetailToHostMsgSchema>;
+/** Messages sent from the main lineage-graph webview to the extension host. */
+export type MainPanelToExtensionMsg = z.infer<typeof MainPanelToExtensionMsgSchema>;
+
+/** Zod schema for messages from the detail-panel webview to the host. */
+export const DetailPanelToExtensionMsgSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('detail-ready'), findQuery: z.string().optional() }),
+  z.object({ type: z.literal('table-stats-request'), schema: z.string(), objectName: z.string(), mode: z.enum(['quick', 'standard']), columns: z.array(ColumnDefSchema) }),
+  z.object({ type: z.literal('close-detail') }),
+  WebviewErrorMessageSchema,
+  WebviewWarningMessageSchema,
+]);
+
+/** Messages sent from the detail-panel webview to the extension host. @public */
+export type DetailPanelToExtensionMsg = z.infer<typeof DetailPanelToExtensionMsgSchema>;
 
 /**
- * Every message either UI may post to the host. The two panels keep separate dispatch unions
- * so each dispatcher stays exhaustive. One `HostTransport` type serves both bundles, so `post` is
- * typed with this union: a shape neither dispatcher can receive fails to compile instead of being
- * dropped at the Zod seam.
+ * Every message either webview may post to the host. The two panels keep separate dispatch unions
+ * so each dispatcher stays exhaustive. One `acquireVsCodeApi()` handle type serves both bundles, so
+ * `postMessage` is typed with this union: a shape neither dispatcher can receive fails to compile
+ * instead of being dropped at the Zod seam.
  * @public
  */
-export type UiOrDetailToHostMsg = UiToHostMsg | DetailToHostMsg;
+export type WebviewToExtensionMsg = MainPanelToExtensionMsg | DetailPanelToExtensionMsg;
 
-/** Settings the detail panel reads, synchronized from host settings and the active session. */
+/** Settings the detail panel reads, synchronized from VS Code settings and the active session. */
 const DetailConfigSchema = z.object({
   isDbMode: z.boolean(),
   statsEnabled: z.boolean(),
@@ -985,6 +843,7 @@ export type DetailConfig = z.infer<typeof DetailConfigSchema>;
 
 /** Statistical profile for a single column. */
 const ColumnStatsSchema = z.object({
+  /** The original column name. */
   name: z.string(),
   /** The SQL data type (e.g., 'nvarchar(50)'). */
   type: z.string(),
@@ -1019,33 +878,15 @@ export type ColumnStats = z.infer<typeof ColumnStatsSchema>;
 
 /** Comprehensive statistical profile for a database table. */
 const TableStatsSchema = z.object({
-  /** Exact rows read by the aggregate query, including when it reads a sample. */
-  rowCount: z.int().nonnegative(),
+  /** Total rows evaluated (or sampled). */
+  rowCount: z.number(),
   columns: z.array(ColumnStatsSchema),
+  /** Whether the data was sampled or fully scanned. */
+  sampled: z.boolean(),
+  /** The percentage of the table that was sampled. */
+  samplePercent: z.number().optional(),
   warnings: z.array(z.string()).optional(),
-}).and(z.union([
-  z.object({
-    sampled: z.literal(false),
-    sampleLimit: z.never().optional(),
-    estimatedRowCount: z.never().optional(),
-    samplePercent: z.never().optional(),
-  }),
-  z.object({
-    sampled: z.literal(true),
-    sampleLimit: z.never().optional(),
-    /** Estimated table size from partition metadata. */
-    estimatedRowCount: z.int().nonnegative(),
-    /** Target percentage used by the sampling plan. */
-    samplePercent: z.int().min(1).max(100),
-  }),
-  z.object({
-    sampled: z.literal(true),
-    /** A bounded read without a catalog estimate or percentage. */
-    sampleLimit: z.int().positive(),
-    estimatedRowCount: z.never().optional(),
-    samplePercent: z.never().optional(),
-  }),
-]));
+});
 
 export type TableStats = z.infer<typeof TableStatsSchema>;
 
@@ -1053,17 +894,17 @@ export type TableStats = z.infer<typeof TableStatsSchema>;
 const TableStatsObjectRefSchema = z.object({ schema: z.string(), objectName: z.string() });
 
 /**
- * Zod schema for messages from the host **to the detail-panel UI**, mirroring
- * {@link DetailToHostMsgSchema} for the reverse direction. Sends go through the
+ * Zod schema for messages from the host **to the detail-panel webview**, mirroring
+ * {@link DetailPanelToExtensionMsgSchema} for the reverse direction. Sends go through the
  * `postToDetail` sink so they are validated like the main panel's `postToWebview`; never a raw
  * `detailPanel.webview.postMessage`.
  */
-export const HostToDetailMsgSchema = z.discriminatedUnion('type', [
+export const ExtensionToDetailMsgSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('detail-update'), node: LineageNodeSchema, findQuery: z.string().optional(), config: DetailConfigSchema }),
   z.object({ type: z.literal('detail-clear') }),
   z.object({ type: z.literal('table-stats-result'), objectRef: TableStatsObjectRefSchema, stats: TableStatsSchema, mode: z.enum(['quick', 'standard']) }),
   z.object({ type: z.literal('table-stats-error'), objectRef: TableStatsObjectRefSchema, message: z.string() }),
 ]);
 
-/** Messages sent from the host to the detail-panel UI. */
-export type HostToDetailMsg = z.infer<typeof HostToDetailMsgSchema>;
+/** Messages sent from the extension host to the detail-panel webview. */
+export type ExtensionToDetailMsg = z.infer<typeof ExtensionToDetailMsgSchema>;

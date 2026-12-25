@@ -9,12 +9,29 @@
  * `[a]]b]` is the single identifier `a]b`; ending the name at the first `]` truncates it and leaves
  * the rest of the statement misread.
  */
-export const BRACKET_IDENT = /\[(?:[^\]]|\]\])+\]/;
+const BRACKET_IDENT = /\[(?:[^\]]|\]\])+\]/;
 
-/** Matches a regular SQL identifier: Unicode letters, then letters/digits or _/\@/#/$. */
+/** Matches a regular SQL identifier: Unicode letters, then letters/digits or _/@/#/$. */
 const WORD_IDENT = /[\p{L}_@#][\p{L}\p{Nd}_@$#]*/u;
 
 export const ANY_IDENT = new RegExp(`(?:${BRACKET_IDENT.source}|${WORD_IDENT.source})`, 'u');
+
+/** Matches a schema-qualified name like `[s].[t]`, `s.t`, `[s].t`, or `s.[t]`. */
+export const QUALIFIED_NAME = new RegExp(
+  `(?:${ANY_IDENT.source}\\.)+${ANY_IDENT.source}`, 'u'
+);
+
+/**
+ * Matches a bracketed identifier (group 1, kept as is) or whitespace around the period between two
+ * identifier parts, as in `dbo . T` or `[dbo] .[T]`. The part before the period must be a whole
+ * regular identifier or a closing bracket and the part after must start an identifier, so numbers
+ * (`1. AS`) and text inside brackets are left unchanged. A match starts at the first character
+ * after the name part, so the leading lookbehind rejects every later position of a whitespace run
+ * before the run is scanned again.
+ */
+export const NAME_PERIOD_SPACING_RE = new RegExp(
+  `(${BRACKET_IDENT.source})|(?<!\\s)(?=\\s+\\.|\\.\\s)(?<=(?:^|[^\\p{L}\\p{Nd}_@$#])${WORD_IDENT.source}|\\])(?:\\s+\\.\\s*|\\.\\s+)(?=[\\p{L}_@#\\[])`, 'gu'
+);
 
 /**
  * Reserved keywords of Transact-SQL, which never name an object, alias or CTE unless delimited.
@@ -43,13 +60,14 @@ const RESERVED_KEYWORDS = `add all alter and any as asc authorization backup beg
 export const KEYWORDS_RE = new RegExp(`^(?:${RESERVED_KEYWORDS.join('|')})$`, 'i');
 
 /**
- * Leftmost-match pattern for the spans of a SQL text that hold no column name of their own,
- * identifying:
- * 1. Brackets: the `]]` escape is honoured as in {@link BRACKET_IDENT}, and an unterminated `[`
- *   consumes to the end of input once, so a run of unbalanced `[` scans in linear time.
- * 2. Double-quoted identifiers; `""` is an escaped quote.
- * 3. Single-quoted strings; `''` is an escaped quote.
- * 4. Line comments.
+ * Pass 1 cleansing: leftmost-match pattern that neutralizes strings and comments before extraction
+ * rules run, identifying:
+ * 1. Brackets: preserved (YAML rules need them); the `]]` escape is honoured as in
+ *   {@link BRACKET_IDENT}, and an unterminated `[` consumes to the end of input once, so a run of
+ *   unbalanced `[` scans in linear time.
+ * 2. Double-quoted identifiers, for bracket conversion; `""` is an escaped quote.
+ * 3. Single-quoted strings, for neutralization; `''` is an escaped quote.
+ * 4. Comments, for removal.
  */
 export const PASS1_CLEANSE_RE = new RegExp(
   `\\[(?:[^\\]]|\\]\\])*(?:\\]|$)|"(?:""|[^"])*"|'(?:''|[^'])*'|--[^\\r\\n]*`, 'g'
