@@ -42,6 +42,14 @@ const inlineRule = new RegExp(mathInlineRegExp.source, 'y');
  */
 const blockRule = /^(\$\$|\$(?=\n))(?![^\n]*\1[ \t]*(?:\n|$))[ \t]*\n?((?:\\[^]|(?!\1)[^\\])+?)\n?[ \t]*\1[ \t]*(?:\n|$)/;
 
+/**
+ * KaTeX macro for `_` in a refused formula: a literal underscore in text mode, where KaTeX accepts
+ * no bare one, and the subscript everywhere else.
+ */
+const literalUnderscoreInText = (expander: { mode: string }) => (
+  expander.mode === 'text' ? '\\_' : { tokens: [{ text: '_', noexpand: true }], numArgs: 0 }
+);
+
 interface MarkedKatexOptions extends KatexOptions { }
 
 function htmlAttributeEncodeValue(value: string): string {
@@ -65,16 +73,20 @@ function createRenderer(
   return (token: Tokens.Generic) => {
     let out: string;
     try {
-      const render = (tex: string) => katexInstance.renderToString(tex, {
+      const render = (tex: string, macros = options.macros) => katexInstance.renderToString(tex, {
         ...options,
+        macros,
         throwOnError: true,
         displayMode: token.displayMode,
       });
       let html: string;
-      // A SQL JSON path (`'$.amount'`) is a bare dollar that math mode refuses. Display math only:
-      // in mismatched prose delimiters (`$$ x $`) the dollar stays raw.
+      // KaTeX refuses a column name (`\text{unit_price}`) and a SQL JSON path (`'$.amount'`).
+      // Dollars in display math only: in mismatched prose delimiters (`$$ x $`) they stay raw.
       const dollarsEscaped = () => token.text.replace(/\\[^]|\$/g, (m: string) => (m === '$' ? '\\$' : m));
-      try { html = render(token.text); } catch { html = render(token.displayMode ? dollarsEscaped() : token.text); }
+      try { html = render(token.text); } catch {
+        html = render(token.displayMode ? dollarsEscaped() : token.text,
+          { ...options.macros, _: literalUnderscoreInText });
+      }
 
       out = `<span class="${katexContainerClassName}" ${katexContainerLatexAttributeName}="${htmlAttributeEncodeValue(token.text)}">${html}</span>`;
     } catch {
