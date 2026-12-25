@@ -86,7 +86,7 @@ describe('module with an unreadable definition', () => {
     expect(model.parseStats?.unreadableDefinitions).toEqual([name]);
   });
 
-  it('ignores a hidden procedure’s qualified dependencies but keeps callers and visible reads', () => {
+  it('keeps the dependencies of a hidden procedure that name a database', () => {
     const hidden = '[dbo].[Hidden]';
     const caller = '[dbo].[Caller]';
     const view = '[dbo].[Report]';
@@ -100,9 +100,10 @@ describe('module with an unreadable definition', () => {
       { sourceName: hidden, targetName: '[Remote].[dbo].[Private]' },
       { sourceName: view, targetName: '[Remote].[dbo].[Public]' },
     ], objects, 'Local');
-    expect(model.nodes.some(n => n.id === '[remote].[dbo].[private]')).toBe(false);
     expect(model.edges.map(e => [e.source, e.target]).sort()).toEqual([
       ['[dbo].[caller]', '[dbo].[hidden]'],
+      ['[dbo].[orders]', '[dbo].[hidden]'],
+      ['[remote].[dbo].[private]', '[dbo].[hidden]'],
       ['[remote].[dbo].[public]', '[dbo].[report]'],
     ]);
   });

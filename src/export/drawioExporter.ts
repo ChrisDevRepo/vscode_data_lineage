@@ -1,6 +1,6 @@
 import XMLBuilder from 'fast-xml-builder';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
-import type { CustomNodeData, SchemaNodeData } from '../engine/types';
+import { EXTERNAL_KINDS, isVirtual, type CustomNodeData, type SchemaNodeData } from '../engine/types';
 import {
   TYPE_COLORS, createSchemaColorMap, getSchemaColorFromMap, getExternalNodeColor, isExternalOnlyTypeBreakdown,
 } from '../utils/schemaColors';
@@ -32,9 +32,8 @@ function cell(values: Record<string, string | number>, geometry?: { x: number; y
 }
 
 function objectLabel(d: CustomNodeData, identifierCaseSensitive: boolean): string {
-  const schema = d.externalType === 'file' ? 'FILE SOURCE'
-    : d.externalType === 'db' ? 'CROSS-DATABASE'
-      : identifierCaseSensitive ? d.schema : d.schema.toUpperCase();
+  const schema = d.externalType && isVirtual(d.externalType) ? EXTERNAL_KINDS[d.externalType].label.toUpperCase()
+    : identifierCaseSensitive ? d.schema : d.schema.toUpperCase();
   return `${TYPE_COLORS[d.objectType]?.icon ?? '■'} ${CAPTION}${d.inDegree}↓ ${d.outDegree}↑</span><br>`
     + `<b>${escHtml(graphObjectLabel(d))}</b><br>${CAPTION}${escHtml(schema)}</span>`;
 }

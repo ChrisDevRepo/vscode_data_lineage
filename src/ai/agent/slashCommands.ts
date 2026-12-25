@@ -3,6 +3,7 @@
  * so no model picks their route; whatever follows the command goes to the AI as written. The
  * structured entry detector routes all free prose. Keyword matching never selects a route.
  */
+import { BRACKET_IDENT } from '../../engine/shared/sqlRegex';
 import { stripBrackets } from '../../utils/sql';
 import type { AgentExecutionTrigger } from './state';
 
@@ -20,13 +21,12 @@ const SLASH_RE = /^\s*\/(trace|search)\b[ \t]*/i;
 /** `/clear` and its alias `/new`, as the whole message. */
 const CLEAR_RE = /^\s*\/(?:clear|new)\s*$/i;
 /** One bracketed identifier; `]]` inside is an escaped `]`. */
-const BRACKET_IDENTIFIER = String.raw`\[(?:[^\]]|\]\])+\]`;
-const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENTIFIER, 'g');
+const BRACKET_TOKEN_RE = new RegExp(BRACKET_IDENT.source, 'g');
 /**
  * One contiguous dot-joined bracket chain of 2+ parts, e.g. `[schema].[table]` or
  * `[schema].[table].[column]`.
  */
-const BRACKET_CHAIN_RE = new RegExp(`(?:${BRACKET_IDENTIFIER}\\.)+${BRACKET_IDENTIFIER}`, 'g');
+const BRACKET_CHAIN_RE = new RegExp(`(?:${BRACKET_IDENT.source}\\.)+${BRACKET_IDENT.source}`, 'g');
 
 /**
  * Whether the message is the host `/clear` (alias `/new`). The host handles it with no model call,

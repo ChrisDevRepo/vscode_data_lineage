@@ -102,7 +102,7 @@ it('CS resolver preserves emitted canonical identities with literal closing brac
  expect(resolveModelNodeId(canonical,nodes,true)).toBe(canonical);
  expect(resolveModelNodeId('[we]]ird].[t]]x]',nodes,true)).toBe(canonical);
 });
-import { parseSqlBody } from '../../../src/engine/sqlBodyParser';
+import { parseSqlBody } from '../helpers/bodyNames';
 import { normalizeColName } from '../../../src/utils/sql';
 it('checked CS CTE aliases keep distinct update targets while SQL keywords remain case insensitive',()=>{
  const sql='with c as (select * from dbo.CaseTab), C as (select * from dbo.casetab) update c set x=1';
@@ -320,16 +320,19 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([[key(objects[0].fullName), key('dbo.Reader')]]);
   });
 
-  it.each(['Sys', 'tempdb'])('uses a checked CS catalog identity for system-looking user schema %s', (schema) => {
-    const objects: ExtractedObject[] = [
-      { fullName: `${schema}.Source`, type: 'table' },
-      { fullName: 'dbo.Reader', type: 'view', bodyScript: `SELECT * FROM ${schema}.Source` },
-    ];
-    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
-    expect(model.edges.map(edge => [edge.source, edge.target])).toEqual(cs ? [[key(objects[0].fullName), key('dbo.Reader')]] : []);
-    const filtered = buildModel(PARSE_RULES, objects.slice(1), [], objects, undefined, false, undefined, cs);
-    expect(filtered.neighborIndex[key('dbo.Reader')]?.in ?? []).toEqual(cs ? [key(objects[0].fullName)] : []);
-  });
+  // A CS catalog that lists such a user schema keeps it; else the name stands for the system one.
+  it.each([['Sys', cs], ['tempdb', cs], ['master', cs], ['msdb', cs]] as const)(
+    'uses a checked CS catalog identity for system-looking user schema %s', (schema, linked) => {
+      const objects: ExtractedObject[] = [
+        { fullName: `${schema}.Source`, type: 'table' },
+        { fullName: 'dbo.Reader', type: 'view', bodyScript: `SELECT * FROM ${schema}.Source` },
+      ];
+      const model = buildModel(PARSE_RULES, objects, [], objects, undefined, false, undefined, cs);
+      expect(model.edges.map(edge => [edge.source, edge.target]))
+        .toEqual(linked ? [[key(objects[0].fullName), key('dbo.Reader')]] : []);
+      const filtered = buildModel(PARSE_RULES, objects.slice(1), [], objects, undefined, false, undefined, cs);
+      expect(filtered.neighborIndex[key('dbo.Reader')]?.in ?? []).toEqual(linked ? [key(objects[0].fullName)] : []);
+    });
 });
 
 it('CS SQL escapes prevent a literal closing bracket from selecting a differently named object', () => {

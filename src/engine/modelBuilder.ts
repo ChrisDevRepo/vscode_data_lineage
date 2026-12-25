@@ -10,43 +10,25 @@ import {
   LineageNode,
   LineageEdge,
   ObjectType,
+  SCRIPT_TYPES,
   ParseStats,
   ExtractedObject,
   ExtractedDependency,
+  ExternalRef,
   CatalogEntry,
   NeighborIndex,
 } from './types';
-import { parseSqlBody, extractExternalRefs, type CompiledParseRules } from './sqlBodyParser';
-import { quoteIdentifier, stripBrackets, splitSqlName, schemaKey } from '../utils/sql';
-import { Logger, trunc, sanitizeForLog } from '../utils/log';
+import { parseSqlBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
+import { stripBrackets, schemaKey } from '../utils/sql';
+import { sanitizeForLog, type Logger } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
-import { SYSTEM_SCHEMAS, CLR_TYPE_METHODS } from './shared/sqlMetadata';
-import { normalizeName } from './shared/sqlIdentifier';
+import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
+import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
+import type { NameUse } from './shared/sqlReader';
 import { computeSchemas } from './shared/modelSchemas';
 import { legacyExternalFileId } from './shared/nodeIdResolution';
 
 export { normalizeName };
-
-/** Number of scripted bodies to per-rule trace before falling back to aggregate stats only. */
-const PARSE_TRACE_BUDGET = 5;
-
-/**
- * Per-rule trace callback for the next sampled body, or `undefined` once the budget is spent. Logs
- * under `[Parse]` so DBAs can verify YAML rule firing.
- */
-function makeParseTraceCallback(
-  node: LineageNode,
-  ctx: EdgeContext,
-): ((ruleName: string, category: string, added: number) => void) | undefined {
-  if (!ctx.parseTrace || ctx.parseTrace.budget <= 0) return undefined;
-  ctx.parseTrace.budget--;
-  const label = `${node.schema}.${node.name}`;
-  const sqlPreview = trunc(sanitizeForLog((node.bodyScript ?? '').trim()), 200);
-  ctx.parseTrace.logger.debug(`Trace [${label}] sql=${sqlPreview}`);
-  return (ruleName, category, added) => {
-    ctx.parseTrace!.logger.debug(`Trace [${label}]   rule=${ruleName} cat=${category} +${added} refs`);
-  };
-}
 
 /** Builds a complete DatabaseModel from extracted objects and dependencies. */
 export function buildModel(
@@ -58,8 +40,9 @@ export function buildModel(
   externalRefsEnabled = true,
   logger?: Logger,
   identifierCaseSensitive = false,
+  fromPackage = false,
 ): DatabaseModel {
-  const { nodes, edges, stats, neighborPairs } = buildNodesAndEdges(parseRules, objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive);
+  const { nodes, edges, stats, neighborPairs } = buildNodesAndEdges(parseRules, objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger, identifierCaseSensitive, fromPackage);
 
   const schemaCanonical = new Map<string, string>();
   for (const node of nodes) {
@@ -73,10 +56,10 @@ export function buildModel(
   const schemas = computeSchemas(nodes, identifierCaseSensitive);
   const catalog = buildCatalog(allObjects ?? objects, schemaCanonical, identifierCaseSensitive);
 
-  for (const node of nodes) {
-    if (node.type === 'external' || node.externalType === 'file' || node.externalType === 'db') {
-      catalog[node.id] = externalCatalogEntry(node.name, node.externalType, node.externalType === 'db' ? node.schema : '');
-    }
+  for (const { id, name, type, externalType, schema } of nodes) {
+    if (type !== 'external') continue;
+    const named = externalType === 'db' || externalType === 'unverified';
+    catalog[id] = { schema: named ? schema : '', name, type, externalType };
   }
 
   const neighborIndex = buildNeighborIndex(edges, neighborPairs);
@@ -97,29 +80,13 @@ function buildCatalog(
   const catalog: Record<string, CatalogEntry> = {};
   for (const obj of allObjects) {
     const { schema, objectName } = parseName(obj.fullName);
-    const id = normalizeName(obj.fullName, identifierCaseSensitive);
-    if (obj.type === 'external') {
-      // A catalog external table is listed like a rendered external node (see buildModel), in or
-      // out of the schema filter.
-      catalog[id] = externalCatalogEntry(objectName, obj.externalType ?? 'et');
-      continue;
-    }
     const displaySchema = schemaCanonical.get(schemaKey(schema, identifierCaseSensitive)) ?? schema;
-    catalog[id] = {
+    catalog[normalizeName(obj.fullName, identifierCaseSensitive)] = {
       schema: displaySchema, name: objectName, type: obj.type,
       ...(obj.externalType && { externalType: obj.externalType }),
     };
   }
   return catalog;
-}
-
-/** Catalog entry of an external object. A cross-database reference retains its remote schema. */
-function externalCatalogEntry(
-  name: string,
-  externalType: CatalogEntry['externalType'],
-  schema = '',
-): CatalogEntry {
-  return { schema, name, type: 'external', externalType };
 }
 
 /** Builds an O(1) neighbor index for graph traversal and UI interaction. */
@@ -151,105 +118,353 @@ function buildNeighborIndex(
 
 /** Parses a full SQL name into schema and object, honoring brackets; unqualified means `dbo`. */
 export function parseName(fullName: string): { schema: string; objectName: string } {
-  const parts = splitSqlName(fullName).map(p => stripBrackets(p));
+  const parts = nameParts(fullName);
   if (parts.length >= 2) {
     return { schema: parts[0], objectName: parts[1] };
   }
   return { schema: 'dbo', objectName: parts[0] };
 }
 
-/** Whether a name has a schema qualifier ('dbo.Table' vs 'Table' or '[obj.with.dot]'). */
-function isSchemaQualified(name: string): boolean {
-  return splitSqlName(name).length >= 2;
-}
+/** The SQLCMD variable a database project writes for its own database. */
+const OWN_DATABASE_VARIABLE = '$(databasename)';
 
-/** Whether a reference points to a known system schema (e.g. sys, INFORMATION_SCHEMA). */
-function isSystemRef(name: string, ctx?: EdgeContext): boolean {
-  if (ctx?.identifierCaseSensitive && (ctx.nodeIds.has(name) || ctx.allObjectTypes.has(name))) return false;
-  const schema = stripBrackets(splitSqlName(name)[0] ?? '').toLowerCase();
-  return SYSTEM_SCHEMAS.has(schema);
-}
+/**
+ * Schemas that stand for a system database in a two-part name, unless the database itself reports
+ * the object. `model` is left out: SQL Server reads `model.T` from the user schema.
+ */
+const SYSTEM_DATABASE_SCHEMAS: ReadonlySet<string> = new Set(['master', 'msdb', 'tempdb']);
 
-type ParsedBody = ReturnType<typeof parseSqlBody>;
-type MutationKind = ParsedBody['mutations'][number]['kind'] | 'exec';
-
-/** An explicit current-database qualifier names the same object as its two-part name. */
-function referenceId(parts: string[], ctx: EdgeContext): string {
-  const { currentDatabase, identifierCaseSensitive } = ctx;
-  const current = parts.length === 3 && currentDatabase
-    && parts[0].toLowerCase() === stripBrackets(currentDatabase).toLowerCase();
-  return normalizeName(
-    (current ? parts.slice(1) : parts).map(part => part && quoteIdentifier(part)).join('.'),
-    identifierCaseSensitive,
-  );
-}
-
-/** SQL Server looks for a name without schema in the schema of the module, then in dbo. */
-function bindLocalName(name: string, dependencies: ReadonlySet<string>, ownSchema: string, ctx: EdgeContext): string | undefined {
-  const candidates = ctx.mutationCandidates.get(schemaKey(name, ctx.identifierCaseSensitive)) ?? [];
-  const bound = [ownSchema, 'dbo'].map(schema => referenceId([schema, name], ctx)).find(id => candidates.includes(id));
-  return bound && dependencies.has(bound) ? bound : undefined;
-}
-
-/** Binds each mutation once and combines the verbs before any edge can be deduplicated. */
-function bindMutations(
-  parsed: ParsedBody,
-  dependencies: ReadonlySet<string>,
-  ownSchema: string,
-  ctx: EdgeContext,
-): Map<string, MutationKind> {
-  const mutations = new Map<string, MutationKind>();
-  const record = (id: string, kind: MutationKind): void => {
-    const known = mutations.get(id);
-    if (known !== 'write' && !(known === 'delete' && kind === 'truncate')) mutations.set(id, kind);
-  };
-  for (const { parts, kind, noRule } of parsed.mutations) {
-    const id = referenceId(parts, ctx);
-    if (parts.length > 1 && (!noRule || dependencies.has(id))) record(id, kind);
-  }
-  for (const ref of [...parsed.targets, ...parsed.crossDbTargets]) {
-    const id = referenceId(splitSqlName(ref).map(stripBrackets), ctx);
-    if (!mutations.has(id)) mutations.set(id, 'write');
-  }
-  for (const ref of parsed.crossDbExecCalls) mutations.set(referenceId(splitSqlName(ref).map(stripBrackets), ctx), 'exec');
-  for (const { parts: [name, ...qualified], kind } of parsed.mutations) {
-    const bound = qualified.length > 0 ? undefined : bindLocalName(name, dependencies, ownSchema, ctx);
-    if (bound) record(bound, kind);
-  }
-  return mutations;
+/** The catalog a name is looked up in and the model its links go to. */
+interface LinkContext {
+  parseRules: CompiledParseRules;
+  identifierCaseSensitive: boolean;
+  externalRefsEnabled: boolean;
+  /** Lower-case name of the own database, when the package or connection gives it. */
+  database?: string;
+  /** The objects come from a `.dacpac`, not from the database itself. */
+  fromPackage: boolean;
+  /** IDs of the loaded objects. */
+  loaded: ReadonlySet<string>;
+  /** Type of every object the catalog lists, loaded or not. */
+  types: ReadonlyMap<string, ObjectType>;
+  /** Canonical schemas of the loaded objects. */
+  schemas: ReadonlySet<string>;
+  /** Names the database reports per loaded object, as written there. */
+  reported: ReadonlyMap<string, string[]>;
+  /** Loaded objects, then the files and remote objects found. */
+  nodes: Map<string, LineageNode>;
+  edges: Map<string, LineageEdge>;
+  neighborPairs: Array<{ source: string; target: string }>;
+  stats: ParseStats;
+  logger?: Logger;
 }
 
 /**
- * Adds a directed edge, deduplicated by source→target. `deleteOnly` marks a write whose every
- * mutation is a DELETE or TRUNCATE, `truncateOnly` one whose every mutation is a TRUNCATE.
+ * An object a name stands for, and where it lies: `unknown` is in no catalog, `unverified` neither,
+ * but a rule of the user draws it.
  */
-function addEdge(
-  edges: LineageEdge[],
-  edgeKeys: Set<string>,
-  source: string,
-  target: string,
-  type: 'body' | 'exec',
-  mutation?: MutationKind,
-) {
+interface FoundObject {
+  id: string;
+  parts: readonly string[];
+  place: 'loaded' | 'known' | 'remote' | 'unverified' | 'unknown';
+  type?: ObjectType;
+}
+
+/**
+ * The table a name without schema stands for, among those the database reports for this module. SQL
+ * Server looks in the schema of the module, then in dbo; the database may also report the only
+ * table of that name in another schema.
+ *
+ * @param named - IDs the SQL names with their schema. Such a name explains its report, which then
+ *   says nothing about the bare name if the module's schema holds a table of that name too.
+ */
+function reportedTable(
+  name: string, module: LineageNode, reported: readonly FoundObject[], named: ReadonlySet<string>, ctx: LinkContext,
+): FoundObject | undefined {
+  const cs = ctx.identifierCaseSensitive;
+  const tables = reported.filter(({ type, parts }) =>
+    (type === 'table' || type === 'view' || type === 'external') && schemaKey(parts[1], cs) === schemaKey(name, cs));
+  const [own, dbo] = [module.schema, 'dbo'].map(schema => nodeId([schema, name], cs));
+  if (!ctx.types.has(own) && !ctx.types.has(dbo)) return tables.length === 1 ? tables[0] : undefined;
+  const table = (wanted: string) => tables.find(({ id }) => id === wanted);
+  return table(own) ?? (ctx.types.has(own) && named.has(dbo) ? undefined : table(dbo));
+}
+
+/**
+ * Whether the database part of a three-part name stands for the own database. Without a known
+ * database name, so does any other whose object the model holds. A package keeps a name that is
+ * none of its objects as written.
+ */
+function isOwnDatabase([database, ...object]: readonly string[], ctx: LinkContext): boolean {
+  const written = database.toLowerCase();
+  const id = nodeId(object, ctx.identifierCaseSensitive);
+  if (written !== OWN_DATABASE_VARIABLE && written !== ctx.database) {
+    return ctx.database === undefined && !SYSTEM_DATABASES.has(written) && ctx.loaded.has(id);
+  }
+  return !ctx.fromPackage || !object[0] || ctx.types.has(id);
+}
+
+/**
+ * The one place that normalizes a name and looks it up. An equal local name makes no other database
+ * the own one, as long as the own one has a name.
+ *
+ * @param reported - What the database reports for the module; only that gives a name without
+ *   schema its table, as the schema depends on the user. Absent for such a report itself.
+ * @param named - See {@link reportedTable}.
+ * @returns Nothing for such a name otherwise or from a rule, for an omitted schema as in `db..T`,
+ *   for a system object, for a method of a type, which reads like a call, and for a name of the own
+ *   database that no catalog lists, unless a rule gives it.
+ */
+function lookUp(
+  { parts: name, use, rule }: BodyName, module: LineageNode, reported: readonly FoundObject[] | undefined, ctx: LinkContext,
+  named: ReadonlySet<string> = new Set(),
+): FoundObject | undefined {
+  // The schema of `db..T` depends on the user, so any one would be a guess.
+  if (name.length > 1 && !name.at(-2)) return undefined;
+  const own = name.length === 3 && isOwnDatabase(name, ctx);
+  const parts = own ? name.slice(1) : name;
+  if (parts.length === 1) {
+    return rule ? undefined : reportedTable(parts[0], module, reported ?? [], named, ctx);
+  }
+  // Only a listed dependency names a linked server without its database.
+  const noDatabase = !reported && parts.length === 4 && !parts[1];
+  if (parts.length < 2 || parts.length > 4 || parts.some((part, at) => !part && !(noDatabase && at === 1))) return undefined;
+  const id = nodeId(parts, ctx.identifierCaseSensitive);
+  const type = ctx.types.get(id);
+  const [, schema, database = ''] = parts.map(part => part.toLowerCase()).reverse();
+  const byDatabase = type !== undefined && (!reported || reported.some(other => other.id === id));
+  const system = SYSTEM_SCHEMAS.has(schema)
+    || (parts.length === 2 && !byDatabase && SYSTEM_DATABASE_SCHEMAS.has(schema))
+    // `dbo.sysobjects` is a view SQL Server owns, unless the database lists an own object so named.
+    || (parts.length === 2 && type === undefined && schema === 'dbo' && COMPATIBILITY_VIEWS.has(parts[1].toLowerCase()));
+  // A case-sensitive catalog may list a user schema such as `Sys`.
+  const listed = ctx.identifierCaseSensitive && type !== undefined;
+  if (SYSTEM_DATABASES.has(database) || (system && !listed)) return undefined;
+  // In two parts, only the SQL can mean a method: a column of that name is no schema of the model.
+  if (readsAsTypeMethod({ use, parts }) && type === undefined
+    && (name.length > 2 || (reported && !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive))))) return undefined;
+  if (parts.length > 2) {
+    // A listed name keeps its spelling; one the SQL writes folds as the database compares names.
+    const spelled = reported ? parts.map(part => schemaKey(part, ctx.identifierCaseSensitive)) : parts;
+    return { id, parts: spelled, place: 'remote' };
+  }
+  if (own && !rule && !type) return undefined;
+  const place = type ? (ctx.nodes.has(id) ? 'loaded' : 'known') : rule?.verify === false ? 'unverified' : 'unknown';
+  return { id, parts, type, place };
+}
+
+/**
+ * What one module does with an object: it can read it and also change or call it. `readNamed` and
+ * `changeNamed` mark what the parse log counts: a name the SQL writes with its schema; of a listed
+ * local object, only a change that writes rows or calls.
+ */
+interface ObjectUse {
+  object: FoundObject;
+  read: boolean;
+  readNamed?: boolean;
+  change?: Change;
+  changeNamed?: boolean;
+  changesRows?: boolean;
+}
+
+/** Uses by weight: the heaviest change of an object names its link, a read is a link of its own. */
+const USES: readonly NameUse[] = ['read', 'call', 'truncate', 'delete', 'write', 'exec'];
+type Change = Exclude<NameUse, 'read' | 'call'>;
+const isChange = (use: NameUse): use is Change => use !== 'read' && use !== 'call';
+
+/** Every object a module uses, once: as the database reports it and as its SQL uses it. */
+function usesOf(
+  node: LineageNode, body: ParsedBody | undefined, ctx: LinkContext,
+): { uses: ObjectUse[]; changes: ObjectUse[]; listed: ReadonlySet<string>; missing: ReadonlySet<BodyName> } {
+  const uses = new Map<string, ObjectUse>(), written = new Set<ObjectUse>();
+  const useOf = (object: FoundObject): ObjectUse => {
+    const known = uses.get(object.id) ?? { object, read: false };
+    uses.set(object.id, known);
+    return known;
+  };
+  const record = (object: FoundObject | undefined, use: NameUse, named = false, listed = false): void => {
+    if (!object) return;
+    const known = useOf(object);
+    // The SQL gives the object its spelling; a name one rule accepts unchecked stays accepted.
+    if (known.object.place !== 'unverified') known.object = object;
+    if (isChange(use)) {
+      known.change = known.object.type === 'procedure' ? 'exec' : use;
+      if (use === 'write' || use === 'exec') written.add(known);
+      known.changeNamed ||= named && (!listed || use === 'write' || use === 'exec' || object.place === 'remote');
+    } else {
+      known.read = true;
+      known.readNamed ||= named;
+    }
+  };
+  const withDatabase = new Set<string>();
+  for (const name of body?.replaced ? [] : ctx.reported.get(node.id) ?? []) {
+    const parts = nameParts(name);
+    const object = lookUp({ use: 'call', parts }, node, undefined, ctx);
+    if (!object) continue;
+    useOf(object);
+    if (parts.length > 2) withDatabase.add(object.id);
+  }
+  const reported = [...uses.values()].map(({ object }) => object);
+
+  const listed = new Set(reported.map(({ id }) => id));
+  // SQL Server refuses a change in a function or view; a rule of the user may still state one.
+  // The heaviest use comes last, so it is the one that stays.
+  const names = (body?.names ?? [])
+    .filter(({ use, rule }) => rule || node.type === 'procedure' || use === 'read' || use === 'call')
+    .sort((a, b) => USES.indexOf(a.use) - USES.indexOf(b.use));
+  const missing = new Set<BodyName>();
+  const named = new Set(names.flatMap(name => (name.parts.at(-2) ? lookUp(name, node, reported, ctx)?.id ?? [] : [])));
+  for (const name of names) {
+    const object = lookUp(name, node, reported, ctx, named);
+    record(object, name.use, Boolean(name.parts.at(-2)), listed.has(object?.id ?? ''));
+    if (object && name.changesRows) useOf(object).changesRows = true;
+    if (object?.place === 'unknown' || object?.place === 'unverified') missing.add(name);
+  }
+
+  // A change that a dynamic string of a procedure states weighs like one of the body, for a table
+  // that the body changes itself or, named without a database, that the database lists. A string
+  // resolves a bare name by the default schema of the caller, so not by the one of the module.
+  const caller = { ...node, schema: 'dbo' };
+  for (const name of node.type === 'procedure' ? body?.dynamicNames ?? [] : []) {
+    if (!isChange(name.use) || name.use === 'exec') continue;
+    const use = uses.get(lookUp(name, caller, reported, ctx, named)?.id ?? '');
+    if (!use || !(use.change || (name.parts.length < 3 && listed.has(use.object.id)))) continue;
+    if (!use.change || USES.indexOf(name.use) > USES.indexOf(use.change)) use.change = name.use;
+  }
+
+  // The database reports no direction: what the SQL does not change is read, a procedure is called.
+  // A table listed with its database, loaded or of another one, stays read where the SQL changes
+  // rows of it that are there.
+  for (const object of reported) {
+    const use = uses.get(object.id)!;
+    // Recording the object of the use keeps the spelling of the SQL.
+    if (!use.change) record(use.object, object.type === 'procedure' ? 'exec' : 'read');
+    else if (use.changesRows && object.place !== 'known' && withDatabase.has(object.id)) use.read = true;
+  }
+  const changes = [...new Set([...written, ...uses.values()])].filter(({ change }) => change);
+  return { uses: [...uses.values()], changes, listed, missing };
+}
+
+/**
+ * The one place that makes a link: into the module for a read, out of it for a change or call. A
+ * module has none with itself.
+ */
+function link(module: LineageNode, { id, parts, place }: FoundObject, ctx: LinkContext, change?: Change): void {
+  if (id === module.id || place === 'unknown' || (place === 'remote' && !ctx.externalRefsEnabled)) return;
+  const [source, target] = change ? [module.id, id] : [id, module.id];
+  if (place === 'known') {
+    ctx.neighborPairs.push({ source, target });
+    return;
+  }
+  if (!ctx.nodes.has(id)) {
+    const [schema, name] = parts.slice(-2);
+    ctx.nodes.set(id, {
+      id, schema, name, fullName: id, type: 'external',
+      ...(place === 'remote'
+        ? { externalType: 'db', externalDatabase: parts.slice(0, -2).filter(Boolean).join('.') } : { externalType: 'unverified' }),
+    });
+  }
+  addEdge(ctx, source, target, change);
+}
+
+/**
+ * Adds a directed edge once. `deleteOnly` marks a write whose every change is a DELETE or TRUNCATE,
+ * `truncateOnly` one whose every change is a TRUNCATE.
+ */
+function addEdge({ edges }: LinkContext, source: string, target: string, change?: Change): void {
   const key = `${source}→${target}`;
-  if (!edgeKeys.has(key)) {
-    edgeKeys.add(key);
-    edges.push({ source, target, type, ...(mutation && mutation !== 'write' ? { deleteOnly: true } : {}), ...(mutation === 'truncate' ? { truncateOnly: true } : {}) });
+  if (edges.has(key)) return;
+  edges.set(key, {
+    source, target, type: change === 'exec' ? 'exec' : 'body',
+    ...((change === 'delete' || change === 'truncate') && { deleteOnly: true }),
+    ...(change === 'truncate' && { truncateOnly: true }),
+  });
+}
+
+/** One line per rule of the user that holds for a module: what it found and what gives no link. */
+function logRules(module: LineageNode, { rules, names }: ParsedBody, missing: ReadonlySet<BodyName>, ctx: LinkContext): void {
+  for (const rule of rules) {
+    const found = names.filter(name => name.rule === rule);
+    const listed = (some: readonly BodyName[]): string => [...new Set(some.map(({ parts }) => parts.join('.')))].join(', ');
+    const lists = [
+      ['source', found.filter(({ use }) => use === 'read')],
+      ['target', found.filter(({ use }) => use === 'write')],
+      ['not in the model', found.filter(name => missing.has(name))],
+      ['without schema', found.filter(({ parts }) => !parts.at(-2))],
+    ] as const;
+    const effect = rule.replace ? 'replaced' : 'added';
+    ctx.logger?.debug(sanitizeForLog(`Parse rule ${rule.name} on ${module.schema}.${module.name}: ${
+      found.length === 0 ? 'found nothing' : [effect, ...lists
+        .filter(([, some]) => some.length > 0).map(([title, some]) => `${title}: ${listed(some)}`)].join('; ')}`));
   }
 }
 
-function buildNodeList(objects: ExtractedObject[], identifierCaseSensitive: boolean): { nodes: LineageNode[]; nodeIds: Set<string> } {
-  const nodes: LineageNode[] = [];
-  const nodeIds = new Set<string>();
+/** Links a module to all it uses, lists what is not loaded and logs what its SQL names. */
+function linkModule(node: LineageNode, ctx: LinkContext): void {
+  const body = node.bodyScript
+    ? parseSqlBody(ctx.parseRules, node.bodyScript, `${node.schema}.${node.name}`, ctx.identifierCaseSensitive)
+    : undefined;
+  if (ctx.externalRefsEnabled) for (const file of body?.files ?? []) linkFile(node, file, ctx);
+  const scripted = body && SCRIPT_TYPES.has(node.type);
+  const { uses, changes, listed, missing } = usesOf(node, scripted ? body : undefined, ctx);
+  const reads = uses.filter(({ read }) => read);
+  // The AI reads lists in the order of the links: first what only the database lists, then what the
+  // SQL names as read, as changed and as called.
+  for (const { object, read, readNamed, change, changeNamed } of uses) {
+    if (!listed.has(object.id) || changeNamed) continue;
+    if (read && !(change && readNamed)) link(node, object, ctx);
+    if (change) link(node, object, ctx, change);
+  }
+  for (const { object } of reads) link(node, object, ctx);
+  for (const { object, change } of changes) link(node, object, ctx, change);
+  if (!scripted) return;
 
+  logRules(node, body, missing, ctx);
+  if (body.unsupported.length > 0) node.unsupported = body.unsupported;
+  for (const label of body.unsupported) ((ctx.stats.unsupported ??= {})[label] ??= []).push(node.fullName);
+  const label = `${node.schema}.${node.name}`;
+  // A listed name that no catalog holds shows as the database wrote it.
+  let spelled: Map<string, string> | undefined;
+  const written = (id: string): string => (spelled ??= new Map(ctx.reported.get(node.id)
+    ?.map(name => [normalizeName(name, ctx.identifierCaseSensitive), name]))).get(id) ?? id;
+  const shown = ({ id, parts, place }: FoundObject, change?: Change): string => {
+    const loaded = place === 'loaded' ? ctx.nodes.get(id)! : undefined;
+    const name = loaded ? `${loaded.schema}.${loaded.name}` : place === 'unknown' ? written(id) : parts.join('.');
+    return change === 'exec' ? `${name} (exec)` : name;
+  };
+  // Of a local object the database reports too, a view or function counts nothing.
+  const isProcedure = node.type === 'procedure';
+  const counts = ({ id, place }: FoundObject): boolean =>
+    isProcedure || place === 'remote' || !listed.has(id);
+  const namedReads = reads.filter(({ object, readNamed }) => readNamed && counts(object));
+  const namedChanges = changes.filter(({ object, changeNamed }) => changeNamed && counts(object));
+  const local = [...namedReads, ...namedChanges].filter(({ object }) => object.place !== 'remote');
+  // A module that calls or reads itself is counted as found, but has no link.
+  const inModel = ({ object: { id, place } }: ObjectUse): boolean =>
+    id !== node.id && place !== 'known' && place !== 'unknown';
+  const inRefs = namedReads.filter(inModel).map(({ object }) => shown(object));
+  const outRefs = namedChanges.filter(inModel).map(({ object, change }) => shown(object, change));
+  const unrelated = uses.filter(({ object }) => object.place === 'unknown')
+    .map(({ object, change }) => shown(object, change));
+
+  if (unrelated.length > 0) node.notLoaded = unrelated;
+  ctx.stats.droppedRefs.push(...unrelated.map(name => `${label} → ${name}`));
+  ctx.stats.parsedRefs += local.length;
+  ctx.stats.resolvedEdges += local.filter(inModel).length;
+  if (!isProcedure && inRefs.length === 0 && unrelated.length === 0) return;
+  ctx.stats.spDetails.push({
+    name: label, inCount: inRefs.length, outCount: outRefs.length,
+    ...(inRefs.length > 0 && { inRefs }), ...(outRefs.length > 0 && { outRefs }), unrelated,
+  });
+}
+
+function buildNodeList(objects: ExtractedObject[], identifierCaseSensitive: boolean): Map<string, LineageNode> {
+  const nodes = new Map<string, LineageNode>();
   for (const obj of objects) {
     const { schema, objectName } = parseName(obj.fullName);
     const id = normalizeName(obj.fullName, identifierCaseSensitive);
-
-    if (nodeIds.has(id)) continue;
-    nodeIds.add(id);
-
-    nodes.push({
+    if (nodes.has(id)) continue;
+    nodes.set(id, {
       id, schema, name: objectName, fullName: obj.fullName, type: obj.type,
       ...(obj.bodyScript && { bodyScript: obj.bodyScript }),
       ...(obj.columns && obj.columns.length > 0 && { columns: obj.columns }),
@@ -258,324 +473,7 @@ function buildNodeList(objects: ExtractedObject[], identifierCaseSensitive: bool
       ...(obj.externalType && { externalType: obj.externalType }),
     });
   }
-
-  return { nodes, nodeIds };
-}
-
-/** Dependencies grouped by visibility and resolution status. */
-interface GroupedDeps {
-  depsPerSource: Map<string, string[]>;
-  /** Exist in the catalog but outside the active schema filter. */
-  crossSchemaDepsForNode: Map<string, string[]>;
-  /** Schema-qualified but found in no catalog. */
-  unresolvableDepsForNode: Map<string, string[]>;
-  inboundNeighborPairs: Array<{ source: string; target: string }>;
-  crossDbMetaDeps: Map<string, string[]>;
-}
-
-/** Categorizes dependencies by visibility and resolution status in the current catalog. */
-function groupDependencies(
-  deps: ExtractedDependency[],
-  nodeIds: Set<string>,
-  allObjectTypes: ReadonlyMap<string, ObjectType>,
-  identifierCaseSensitive: boolean,
-): GroupedDeps {
-  const depsPerSource = new Map<string, string[]>();
-  const crossSchemaDepsForNode = new Map<string, string[]>();
-  const unresolvableDepsForNode = new Map<string, string[]>();
-  const inboundNeighborPairs: Array<{ source: string; target: string }> = [];
-  const crossDbMetaDeps = new Map<string, string[]>();
-
-  for (const dep of deps) {
-    const targetParts = splitSqlName(dep.targetName);
-    if (targetParts.length >= 3) {
-      const sourceId = normalizeName(dep.sourceName, identifierCaseSensitive);
-      if (nodeIds.has(sourceId)) {
-        if (!crossDbMetaDeps.has(sourceId)) crossDbMetaDeps.set(sourceId, []);
-        crossDbMetaDeps.get(sourceId)!.push(dep.targetName);
-      }
-      continue;
-    }
-
-    const sourceId = normalizeName(dep.sourceName, identifierCaseSensitive);
-    const targetId = normalizeName(dep.targetName, identifierCaseSensitive);
-
-    if (sourceId === targetId) continue;
-
-    if (!nodeIds.has(sourceId)) {
-      if (allObjectTypes.has(sourceId) && nodeIds.has(targetId)) {
-        inboundNeighborPairs.push({ source: targetId, target: sourceId });
-      }
-      continue;
-    }
-
-    if (nodeIds.has(targetId)) {
-      if (!depsPerSource.has(sourceId)) depsPerSource.set(sourceId, []);
-      depsPerSource.get(sourceId)!.push(targetId);
-    } else if (allObjectTypes.has(targetId)) {
-      if (!crossSchemaDepsForNode.has(sourceId)) crossSchemaDepsForNode.set(sourceId, []);
-      crossSchemaDepsForNode.get(sourceId)!.push(targetId);
-    } else {
-      if (isSchemaQualified(dep.targetName) && !isSystemRef(dep.targetName)) {
-        if (!unresolvableDepsForNode.has(sourceId)) unresolvableDepsForNode.set(sourceId, []);
-        unresolvableDepsForNode.get(sourceId)!.push(dep.targetName);
-      }
-    }
-  }
-
-  return { depsPerSource, crossSchemaDepsForNode, unresolvableDepsForNode, inboundNeighborPairs, crossDbMetaDeps };
-}
-
-/** Shared context for processing dependency edges per node. */
-interface EdgeContext {
-  parseRules: CompiledParseRules;
-  identifierCaseSensitive: boolean;
-  currentDatabase?: string;
-  /** Bound mutations of every procedure body, by node id. */
-  mutationsByNode: Map<string, Map<string, MutationKind>>;
-  /** Catalog objects eligible to bind an unqualified mutation, indexed by object name. */
-  mutationCandidates: Map<string, string[]>;
-  /** IDs of all nodes in the current filtered scope. */
-  nodeIds: Set<string>;
-  /** Type lookup for nodes in the full catalog. */
-  allObjectTypes: Map<string, ObjectType>;
-  /** Lookup map for nodes in the current filtered scope. */
-  nodeMap: Map<string, LineageNode>;
-  edges: LineageEdge[];
-  /** Set used to deduplicate edges. */
-  edgeKeys: Set<string>;
-  stats: ParseStats;
-  /** Pairs to be added to the O(1) neighbor index. */
-  neighborPairs: Array<{ source: string; target: string }>;
-  grouped: GroupedDeps;
-  /** Tracked cross-DB references discovered during regex analysis. */
-  crossDbSources: Map<string, string[]>;
-  /** Optional sample-mode parse-rule trace; bounded by `budget` to avoid log flood. */
-  parseTrace?: ParseTraceCtx;
-}
-
-/** Sample-mode parse-rule trace state; `budget` caps traced bodies to avoid a log flood. */
-interface ParseTraceCtx {
-  budget: number;
-  logger: Logger;
-}
-
-/**
- * One module's unresolved references, one entry per canonical id. The catalog spelling wins, and a
- * call from the body marks the entry ` (exec)`. Each entry counts as one dropped reference.
- */
-class UnresolvedRefs {
-  private readonly entries = new Map<
-    string,
-    { display: string; exec: boolean; fromCatalog: boolean }
-  >();
-
-  add(id: string, display: string, exec: boolean, fromCatalog: boolean): void {
-    const entry = this.entries.get(id);
-    if (!entry) {
-      this.entries.set(id, { display, exec, fromCatalog });
-      return;
-    }
-    if (exec) entry.exec = true;
-    if (fromCatalog && !entry.fromCatalog) {
-      entry.display = display;
-      entry.fromCatalog = true;
-    }
-  }
-
-  /** Lists the entries in first-seen order, on the node and as dropped references. */
-  flush(node: LineageNode, label: string, stats: ParseStats): string[] {
-    const list = [...this.entries.values()].map(entry =>
-      entry.exec ? `${entry.display} (exec)` : entry.display,
-    );
-    for (const ref of list) stats.droppedRefs.push(`${label} → ${ref}`);
-    if (list.length > 0) node.notLoaded = list;
-    return list;
-  }
-}
-
-/**
- * Resolves local body references into graph edges or neighbor index pairs. Returns the edge count.
- */
-function processBodyRefs(
-  refs: string[],
-  sourceId: string,
-  direction: 'in' | 'out',
-  edgeType: 'body' | 'exec',
-  ctx: EdgeContext,
-  outRefs: string[],
-  unrelated: UnresolvedRefs,
-  mutations?: ReadonlyMap<string, MutationKind>,
-): number {
-  let count = 0;
-  for (const dep of refs) {
-    if (!isSchemaQualified(dep)) continue;
-    if (isSystemRef(dep, ctx)) continue;
-    ctx.stats.parsedRefs++;
-    if (dep !== sourceId) {
-      if (ctx.nodeIds.has(dep)) {
-        if (direction === 'in') {
-          addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, edgeType);
-        } else {
-          addEdge(ctx.edges, ctx.edgeKeys, sourceId, dep, edgeType, mutations?.get(dep));
-        }
-        ctx.stats.resolvedEdges++;
-        count++;
-        const n = ctx.nodeMap.get(dep);
-        const label = n ? `${n.schema}.${n.name}` : dep;
-        outRefs.push(edgeType === 'exec' ? label + ' (exec)' : label);
-      } else if (ctx.allObjectTypes.has(dep)) {
-        if (direction === 'in') {
-          ctx.neighborPairs.push({ source: dep, target: sourceId });
-        } else {
-          ctx.neighborPairs.push({ source: sourceId, target: dep });
-        }
-      } else {
-        unrelated.add(dep, dep, edgeType === 'exec', false);
-      }
-    }
-  }
-  return count;
-}
-
-/** Parses a module body and records each construct that is not fully supported. */
-function parseNode(node: LineageNode, ctx: EdgeContext): ParsedBody {
-  const parsed = parseSqlBody(ctx.parseRules, node.bodyScript!, makeParseTraceCallback(node, ctx), ctx.identifierCaseSensitive);
-  for (const label of parsed.unsupported) ((ctx.stats.unsupported ??= {})[label] ??= []).push(node.fullName);
-  if (parsed.unsupported.length > 0) node.unsupported = parsed.unsupported;
-  // `column.method(...)` reads like a function call; keep catalog names and loaded schemas.
-  parsed.sources = parsed.sources.filter(id => !parsed.methodCalls.includes(id) || ctx.allObjectTypes.has(id)
-    || [...ctx.nodeIds].some(nodeId => nodeId.startsWith(`${splitSqlName(id)[0]}.`)));
-  return parsed;
-}
-
-/** Edges for non-procedural nodes (tables, views, functions); `xmlDeps` from the DACPAC XML. */
-function processNonSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext): void {
-  const sourceId = node.id;
-
-  for (const depId of xmlDeps) {
-    addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
-  }
-  for (const csDepId of ctx.grouped.crossSchemaDepsForNode.get(sourceId) ?? []) {
-    ctx.neighborPairs.push({ source: csDepId, target: sourceId });
-  }
-
-  if (node.bodyScript && (node.type === 'view' || node.type === 'function')) {
-    const parsed = parseNode(node, ctx);
-    const spLabel = `${node.schema}.${node.name}`;
-    const spInRefs: string[] = [];
-    const unrelated = new UnresolvedRefs();
-
-    spInRefs.push(...parsed.crossDbSources);
-
-    if (parsed.crossDbSources.length > 0) ctx.crossDbSources.set(sourceId, parsed.crossDbSources);
-    const xmlDepIds = new Set(xmlDeps);
-
-    for (const dep of parsed.sources) {
-      if (!isSchemaQualified(dep)) continue;
-      if (isSystemRef(dep, ctx)) continue;
-      if (dep === sourceId || xmlDepIds.has(dep)) continue;
-      ctx.stats.parsedRefs++;
-      if (ctx.nodeIds.has(dep)) {
-        addEdge(ctx.edges, ctx.edgeKeys, dep, sourceId, 'body');
-        ctx.stats.resolvedEdges++;
-        const n = ctx.nodeMap.get(dep);
-        spInRefs.push(n ? `${n.schema}.${n.name}` : dep);
-      } else if (ctx.allObjectTypes.has(dep)) {
-        ctx.neighborPairs.push({ source: dep, target: sourceId });
-      } else {
-        unrelated.add(dep, dep, false, false);
-      }
-    }
-
-    for (const rawName of ctx.grouped.unresolvableDepsForNode.get(sourceId) ?? []) {
-      unrelated.add(normalizeName(rawName, ctx.identifierCaseSensitive), rawName, false, true);
-    }
-    const spUnrelated = unrelated.flush(node, spLabel, ctx.stats);
-
-    if (spInRefs.length > 0 || spUnrelated.length > 0) {
-      ctx.stats.spDetails.push({
-        name: spLabel, inCount: spInRefs.length, outCount: 0,
-        ...(spInRefs.length > 0 && { inRefs: spInRefs }),
-        unrelated: spUnrelated,
-      });
-    }
-  }
-}
-
-/** Edges for stored procedures from regex script analysis plus XML-declared dependencies. */
-function processSpEdges(node: LineageNode, xmlDeps: string[], ctx: EdgeContext): void {
-  const sourceId = node.id;
-  const parsed = parseNode(node, ctx);
-  const crossSchemaDeps = ctx.grouped.crossSchemaDepsForNode.get(sourceId) ?? [];
-  const qualifiedDeps = ctx.grouped.crossDbMetaDeps.get(sourceId) ?? [];
-  const dependencies = new Set([
-    ...xmlDeps, ...crossSchemaDeps,
-    ...qualifiedDeps.map(ref => referenceId(splitSqlName(ref).map(stripBrackets), ctx)),
-  ]);
-  const mutations = bindMutations(parsed, dependencies, node.schema, ctx);
-  ctx.mutationsByNode.set(sourceId, mutations);
-  // The catalog reports one reference for a table that is changed and read; both links are shown.
-  const readBack = parsed.localReads.map(name => bindLocalName(name, dependencies, node.schema, ctx)).filter(id => id !== undefined);
-  for (const id of readBack) {
-    if (ctx.nodeIds.has(id)) addEdge(ctx.edges, ctx.edgeKeys, id, sourceId, 'body');
-    else ctx.neighborPairs.push({ source: id, target: sourceId });
-  }
-  const spLabel = `${node.schema}.${node.name}`;
-  const spInRefs: string[] = [];
-  const spOutRefs: string[] = [];
-  const unrelated = new UnresolvedRefs();
-
-  if (parsed.crossDbSources.length > 0) ctx.crossDbSources.set(sourceId, parsed.crossDbSources);
-
-  const targets = new Set([...parsed.targets, ...mutations.keys()]
-    .filter(id => splitSqlName(id).length === 2 && mutations.get(id) !== 'exec'));
-  // A call that names the loaded database is a local call.
-  const execCalls = [...new Set([...parsed.execCalls, ...[...mutations.keys()].filter(id => mutations.get(id) === 'exec' && splitSqlName(id).length === 2)])];
-  const outboundIds = new Set([...parsed.targets, ...execCalls].filter(dep =>
-    isSchemaQualified(dep) && !isSystemRef(dep, ctx)));
-
-  for (const depId of xmlDeps) {
-    if (outboundIds.has(depId)) continue;
-    const mutation = mutations.get(depId);
-    if (ctx.nodeMap.get(depId)?.type === 'procedure') {
-      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'exec');
-    } else if (mutation) {
-      addEdge(ctx.edges, ctx.edgeKeys, sourceId, depId, 'body', mutation);
-    } else {
-      addEdge(ctx.edges, ctx.edgeKeys, depId, sourceId, 'body');
-    }
-    targets.delete(depId);
-  }
-  for (const depId of crossSchemaDeps) {
-    if (outboundIds.has(depId)) continue;
-    if (ctx.allObjectTypes.get(depId) === 'procedure' || mutations.has(depId)) {
-      ctx.neighborPairs.push({ source: sourceId, target: depId });
-    } else ctx.neighborPairs.push({ source: depId, target: sourceId });
-    targets.delete(depId);
-  }
-
-  for (const rawName of ctx.grouped.unresolvableDepsForNode.get(sourceId) ?? []) {
-    unrelated.add(normalizeName(rawName, ctx.identifierCaseSensitive), rawName, false, true);
-  }
-
-  const spIn = processBodyRefs(parsed.sources, sourceId, 'in', 'body', ctx, spInRefs, unrelated) + parsed.crossDbSources.length;
-  const qualifiedTargets = [...mutations.keys()].filter(id => splitSqlName(id).length >= 3);
-  const spOut =
-    processBodyRefs([...targets], sourceId, 'out', 'body', ctx, spOutRefs, unrelated, mutations) +
-    processBodyRefs(execCalls, sourceId, 'out', 'exec', ctx, spOutRefs, unrelated) +
-    qualifiedTargets.length;
-
-  for (const r of parsed.crossDbSources) spInRefs.push(r);
-  for (const r of qualifiedTargets) spOutRefs.push(r);
-  const spUnrelated = unrelated.flush(node, spLabel, ctx.stats);
-
-  ctx.stats.spDetails.push({
-    name: spLabel, inCount: spIn, outCount: spOut,
-    ...(spInRefs.length > 0 && { inRefs: spInRefs }),
-    ...(spOutRefs.length > 0 && { outRefs: spOutRefs }),
-    unrelated: spUnrelated,
-  });
+  return nodes;
 }
 
 /** Internal builder for the node and edge lists. */
@@ -588,69 +486,50 @@ function buildNodesAndEdges(
   externalRefsEnabled = true,
   logger?: Logger,
   identifierCaseSensitive: boolean = false,
+  fromPackage = false,
 ): { nodes: LineageNode[]; edges: LineageEdge[]; stats: ParseStats; neighborPairs: Array<{ source: string; target: string }> } {
-  const { nodes, nodeIds } = buildNodeList(objects, identifierCaseSensitive);
-  const allObjectTypes = new Map((allObjects ?? []).map(obj => [
-    normalizeName(obj.fullName, identifierCaseSensitive), obj.type,
-  ]));
-  const grouped = groupDependencies(deps, nodeIds, allObjectTypes, identifierCaseSensitive);
-
-  const edges: LineageEdge[] = [];
-  const edgeKeys = new Set<string>();
-  const stats: ParseStats = { parsedRefs: 0, resolvedEdges: 0, droppedRefs: [], spDetails: [] };
-  const neighborPairs: Array<{ source: string; target: string }> = [...grouped.inboundNeighborPairs];
-  const nodeMap = new Map(nodes.map(n => [n.id, n]));
-  const mutationCandidates = new Map<string, string[]>();
-  const objectTypes = new Map([...allObjectTypes, ...nodes.map(node => [node.id, node.type] as const)]);
-  for (const [id, type] of objectTypes) {
-    if (type !== 'table' && type !== 'external' && type !== 'view') continue;
-    const parts = splitSqlName(id);
-    if (parts.length !== 2) continue;
-    const name = stripBrackets(parts[1]);
-    const candidates = mutationCandidates.get(name);
-    if (candidates) candidates.push(id);
-    else mutationCandidates.set(name, [id]);
+  const nodes = buildNodeList(objects, identifierCaseSensitive);
+  const loaded = [...nodes.values()];
+  const types = new Map([...allObjects ?? [], ...loaded].map(({ fullName, type }) =>
+    [normalizeName(fullName, identifierCaseSensitive), type]));
+  const reported = new Map<string, string[]>();
+  const neighborPairs: LinkContext['neighborPairs'] = [];
+  for (const { sourceName, targetName } of deps) {
+    const source = normalizeName(sourceName, identifierCaseSensitive);
+    const target = normalizeName(targetName, identifierCaseSensitive);
+    if (nodes.has(source)) {
+      const names = reported.get(source);
+      if (names) names.push(targetName);
+      else reported.set(source, [targetName]);
+    } else if (types.has(source) && nodes.has(target)) neighborPairs.push({ source: target, target: source });
   }
-
-  const parseTrace: ParseTraceCtx | undefined = logger
-    ? { budget: PARSE_TRACE_BUDGET, logger }
-    : undefined;
-  const traceStartBudget = parseTrace?.budget ?? 0;
-
-  const ctx: EdgeContext = {
-    parseRules, identifierCaseSensitive, currentDatabase, mutationsByNode: new Map(), mutationCandidates,
-    nodeIds, allObjectTypes, nodeMap, edges, edgeKeys, stats, neighborPairs, grouped,
-    crossDbSources: new Map(), parseTrace,
+  const ctx: LinkContext = {
+    parseRules, identifierCaseSensitive, externalRefsEnabled, types, reported, nodes, neighborPairs,
+    database: currentDatabase && stripBrackets(currentDatabase).toLowerCase(),
+    fromPackage,
+    loaded: new Set(nodes.keys()),
+    schemas: new Set(loaded.map(({ schema }) => schemaKey(schema, identifierCaseSensitive))),
+    edges: new Map(),
+    stats: { parsedRefs: 0, resolvedEdges: 0, droppedRefs: [], spDetails: [] },
+    logger,
   };
 
-  let scriptedCount = 0;
-
-  for (const node of nodes) {
-    const xmlDeps = grouped.depsPerSource.get(node.id) ?? [];
-    if (!node.bodyScript && node.type === 'procedure') {
+  for (const node of loaded) {
+    if (node.bodyScript || node.type !== 'procedure') linkModule(node, ctx);
+    else {
       node.definitionUnreadable = true;
-      (stats.unreadableDefinitions ??= []).push(node.fullName);
-      continue;
-    }
-    if (node.bodyScript && node.type === 'procedure') {
-      scriptedCount++;
-      processSpEdges(node, xmlDeps, ctx);
-    } else {
-      if (node.bodyScript && (node.type === 'view' || node.type === 'function')) {
-        scriptedCount++;
+      (ctx.stats.unreadableDefinitions ??= []).push(node.fullName);
+      // The database still reports what it names with a database, its own one included.
+      for (const parts of (ctx.reported.get(node.id) ?? []).map(nameParts).filter(({ length }) => length > 2)) {
+        const object = lookUp({ use: 'read', parts }, node, undefined, ctx);
+        if (object) link(node, object, ctx, object.type === 'procedure' ? 'exec' : undefined);
       }
-      processNonSpEdges(node, xmlDeps, ctx);
     }
   }
 
-  logger?.debug(`Finished processing. Scripted objects found: ${scriptedCount}`);
-  if (parseTrace && traceStartBudget > 0 && parseTrace.budget === 0) {
-    logger!.debug(`Parse trace sample limit reached (${traceStartBudget} bodies) — see [Parse] aggregate stats for full counts`);
-  }
+  logger?.debug(`Finished processing. Scripted objects found: ${loaded.filter(({ bodyScript, type }) => bodyScript && SCRIPT_TYPES.has(type)).length}`);
 
-  createVirtualNodes(nodes, ctx, externalRefsEnabled);
-
-  return { nodes, edges, stats, neighborPairs };
+  return { nodes: [...nodes.values()], edges: [...ctx.edges.values()], stats: ctx.stats, neighborPairs };
 }
 
 /**
@@ -724,7 +603,9 @@ function sanitizeExternalUrl(url: string): string {
     const authority = serialized.slice(0, serialized.length - tail.length);
     const safePath = parsed.pathname.split('/').map(redactUrlText).join('/');
     const safeHash = parsed.hash ? redactFragment(parsed.hash) : '';
-    return `${authority}${safePath}${parsed.search}${safeHash}`;
+    const safe = `${authority}${safePath}${parsed.search}${safeHash}`;
+    // With nothing cut, the text stays as the SQL writes it, not as the URL type spells it.
+    return safe === new URL(url).toString() && redactSecrets(url) === url ? url : safe;
   }
   const containerMatch = AZURE_STORAGE_CONTAINER_PREFIX.exec(url);
   if (containerMatch) {
@@ -742,88 +623,19 @@ function lastUrlSegment(url: string, maxLen = 40): string {
 }
 
 /**
- * Creates virtual nodes for external files and remote databases. There is no admission budget here;
- * `maxNodes` is checked afterwards by {@link checkObjectLimit} in `modelFilters.ts`.
+ * Links a file or URL into the module that reads it. There is no admission budget here; `maxNodes`
+ * is checked afterwards by {@link checkObjectLimit} in `modelFilters.ts`.
  */
-function createVirtualNodes(
-  nodes: LineageNode[],
-  ctx: EdgeContext,
-  externalRefsEnabled: boolean,
-): void {
-  const { nodeIds, nodeMap, edges, edgeKeys, currentDatabase, mutationsByNode } = ctx;
-
-  const files = new Map<string, { id: string; aliases?: Set<string> }>();
-  for (const node of nodes) {
-    if (!externalRefsEnabled || !node.bodyScript) continue;
-    const refs = extractExternalRefs(ctx.parseRules, node.bodyScript);
-    for (const ref of refs) {
-      const safeUrl = sanitizeExternalUrl(ref.url);
-      let file = files.get(safeUrl);
-      if (!file) {
-        file = { id: externalFileId(safeUrl) };
-        files.set(safeUrl, file);
-      }
-      if (safeUrl !== ref.url) {
-        const aliases = (file.aliases ??= new Set());
-        aliases.add(externalFileId(ref.url));
-        aliases.add(legacyExternalFileId(ref.url));
-      }
-      addEdge(edges, edgeKeys, file.id, node.id, 'body');
-    }
-  }
-  for (const [url, { id, aliases }] of files) {
-    if (nodeIds.has(id)) continue;
-    nodeIds.add(id);
-    nodes.push({
-      id, schema: '', name: lastUrlSegment(url),
-      fullName: id, type: 'external', externalType: 'file',
-      externalUrl: url,
-      ...(aliases && { externalFileIdAliases: [...aliases] }),
-    });
-  }
-
-  const link = (sourceId: string, ref: string, useMutation: boolean): void => {
-    const parts = splitSqlName(ref).map(stripBrackets);
-    if (parts.length !== 3 && parts.length !== 4) return;
-    const [schema, object] = parts.slice(-2);
-    const id = referenceId(parts, ctx);
-    const current = splitSqlName(id).length === 2;
-    const localId = referenceId([schema, object], ctx);
-    const local = current || (parts.length === 3 && currentDatabase === undefined && nodeIds.has(localId));
-    const targetId = local ? localId : id;
-    if (local) {
-      if (!nodeIds.has(targetId) || targetId === sourceId) return;
-    } else {
-      if (!externalRefsEnabled) return;
-      if (SYSTEM_SCHEMAS.has(parts[parts.length - 3].toLowerCase()) || /^(?:sys|information_schema)$/i.test(schema)) return;
-      if (!nodeIds.has(targetId)) {
-        nodeIds.add(targetId);
-        nodes.push({
-          id: targetId, schema, name: object,
-          fullName: targetId, type: 'external', externalType: 'db',
-          externalDatabase: parts.slice(0, -2).join('.'),
-        });
-      }
-    }
-    const mutation = useMutation ? mutationsByNode.get(sourceId)?.get(id) : undefined;
-    if (mutation === 'exec') addEdge(edges, edgeKeys, sourceId, targetId, 'exec');
-    else if (mutation) addEdge(edges, edgeKeys, sourceId, targetId, 'body', mutation);
-    else addEdge(edges, edgeKeys, targetId, sourceId, 'body');
+function linkFile(module: LineageNode, { url }: ExternalRef, ctx: LinkContext): void {
+  const safeUrl = sanitizeExternalUrl(url), id = externalFileId(safeUrl);
+  const file: LineageNode = ctx.nodes.get(id) ?? {
+    id, schema: '', name: lastUrlSegment(safeUrl), fullName: id, type: 'external',
+    externalType: 'file', externalUrl: safeUrl,
   };
-
-  for (const [sourceId, sources] of ctx.crossDbSources) {
-    for (const ref of sources) link(sourceId, ref, false);
+  ctx.nodes.set(id, file);
+  if (safeUrl !== url) {
+    const aliases = [externalFileId(url), legacyExternalFileId(url)];
+    file.externalFileIdAliases = [...new Set([...file.externalFileIdAliases ?? [], ...aliases])];
   }
-  for (const [sourceId, mutations] of mutationsByNode) {
-    for (const id of mutations.keys()) {
-      if (splitSqlName(id).length >= 3) link(sourceId, id, true);
-    }
-  }
-  for (const [sourceId, refs] of ctx.grouped.crossDbMetaDeps) {
-    // Without a procedure body the catalog cannot tell a read from a write.
-    if (nodeMap.get(sourceId)?.definitionUnreadable) continue;
-    // The catalog also lists `alias.column.method(...)` as a three-part name.
-    const objects = refs.filter(ref => !CLR_TYPE_METHODS.has(stripBrackets(splitSqlName(ref).at(-1)!).toLowerCase()));
-    for (const ref of objects) link(sourceId, ref, true);
-  }
+  addEdge(ctx, id, module.id);
 }

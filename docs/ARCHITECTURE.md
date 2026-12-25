@@ -33,8 +33,9 @@ flowchart LR
     AGENT -.->|result graph| VIEW
 ```
 
-- **Ingestion and parser.** Reads a DACPAC or runs catalog queries, parses SQL
-  bodies with the YAML parse rules, and builds one directed object graph.
+- **Ingestion and parser.** Reads a DACPAC or runs catalog queries, reads SQL
+  bodies with the built-in reader, applies a user's own parse rules, and builds
+  one directed object graph.
 - **Graph view.** Search, tracing, path finding and graph analysis work independently of AI. Detail Search uses local columns and SQL bodies or an optional host-supplied SQL-body search. Hosts can also provide table statistics.
 - **AI.** An optional helper on top of the loaded graph.
 

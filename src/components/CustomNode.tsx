@@ -7,7 +7,7 @@ import { AiBadgeToolbar, AiNoteToolbar, aiHighlightGroupProps } from './AiNodeAn
 import { CloseIcon } from './ui/CloseIcon';
 import { useTraceNeighborPicker, type TraceNeighborAction, type TraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
 import { SIMPLE_NODE_ZOOM_THRESHOLD } from '../engine/nodeDecoration';
-import type { CustomNodeData, TraceNeighborOption, TraceNodeControls } from '../engine/types';
+import { EXTERNAL_KINDS, type CustomNodeData, type TraceNeighborOption, type TraceNodeControls } from '../engine/types';
 import { graphObjectLabel } from '../engine/shared/graphNodeAttributes';
 import type { NeighborSide } from '../engine/graphGuards';
 
@@ -190,14 +190,14 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   }
 
   const style = TYPE_COLORS[data.objectType] || TYPE_COLORS.table;
-  const isVirtual = data.externalType === 'file' || data.externalType === 'db';
-  const displayIcon = isVirtual ? '⬡' : data.externalType === 'et' ? '⬢' : style.icon;
+  const kind = data.externalType && EXTERNAL_KINDS[data.externalType];
+  const displayIcon = kind?.icon ?? style.icon;
   const label = graphObjectLabel(data);
   const tooltipLines: string[] = data.aiHighlight ? [data.aiHighlight.label] : [];
   if (data.externalType === 'file' && data.externalUrl) tooltipLines.push(data.externalUrl);
   else if (data.externalType === 'db' && data.externalDatabase) tooltipLines.push(`${data.externalDatabase}.${label}`);
   else tooltipLines.push(`${data.schema}.${data.label}`);
-  tooltipLines.push(`Object Type: ${TYPE_LABELS[data.objectType]}${isVirtual ? (data.externalType === 'file' ? ' (File Source)' : ' (Cross-Database)') : ''}`);
+  tooltipLines.push(`Object Type: ${TYPE_LABELS[data.objectType]}${kind?.virtual ? ` (${kind.label})` : ''}`);
   tooltipLines.push(`In: ${data.inDegree} | Out: ${data.outDegree}`);
   if (data.definitionUnreadable) tooltipLines.push('⚠ Definition not readable (encrypted or no permission) — dependencies not shown');
   for (const label of data.unsupported ?? []) tooltipLines.push(`⚠ ${label}: ${label === 'Cursor' ? 'links may be incomplete' : 'not read, links may be missing'}`);
@@ -225,7 +225,7 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
             </div>
             <div className="text-[11px] overflow-hidden text-ellipsis whitespace-nowrap mt-0.5" style={{ color: 'var(--ln-fg)' }}>{label}</div>
             <div className="text-[9px] overflow-hidden text-ellipsis whitespace-nowrap" style={{ color: 'var(--ln-fg-muted)', lineHeight: 1.1 }}>
-              {data.externalType === 'file' ? 'File Source' : data.externalType === 'db' ? `↗ ${data.externalDatabase || 'Cross-DB'}` : data.schema}
+              {data.externalType === 'file' ? 'File Source' : data.externalType === 'db' ? `↗ ${data.externalDatabase || 'Cross-DB'}` : data.externalType === 'unverified' ? `${data.schema} · not verified` : data.schema}
             </div>
           </div>
           <Handle type="source" position={Position.Right} className="w-2! h-2! ln-handle" />

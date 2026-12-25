@@ -109,13 +109,13 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
     /** Compiles the parsing rules in use with their label; `undefined` when no config loads. */
     async loadParseRules(): Promise<{ rules: CompiledParseRules; label: string } | undefined> {
       const bundled = await builtIn('defaultParseRules.yaml', 'parse rules',
-        'SQL lineage parsing may be degraded', parseParseRulesYaml);
+        'SQL is read without it', parseParseRulesYaml);
       const override = await custom('parseRulesFile', 'parse rules',
-        (path, unresolved) => unresolved ? undefined : `Failed to load custom parse rules from "${path}" — using built-in defaults. See the application log for details.`,
+        (path, unresolved) => unresolved ? undefined : `Failed to load custom parse rules from "${path}" — no parse rule of your own applies. See the application log for details.`,
         (text, source, warn) => {
           const config = parseParseRulesYaml(text);
           if (config.rules) return { config, name: source.name };
-          warn(`Custom parse rules invalid at "${source.path}" — using built-in defaults.`,
+          warn(`Custom parse rules invalid at "${source.path}" — no parse rule of your own applies.`,
             { reason: 'missing or invalid rules array', fallback: 'built-in defaults' });
         });
       const config = override?.config ?? bundled;
@@ -123,23 +123,18 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
         logger?.error('parse rule load', { code: 'no-config' });
         return;
       }
-      const result = compileParseRules(config, override ? bundled : undefined);
-      const source = override ? (result.usedDefaults ? 'built-in (fallback)' : 'custom') : 'built-in';
-      for (const error of result.errors) logger?.debug(`Skipped parse rule: ${error}`);
-      logger?.info(`Applied parse rules: ${result.loaded} loaded from ${source}, ${result.skipped.length} skipped`);
-      if (result.skipped.length > 0 || result.usedDefaults) {
-        warning('Apply parse rules', result.loaded === 0
-          ? 'Data Lineage: Parse rules config invalid — see the application log.'
-          : result.usedDefaults
-            ? 'Data Lineage: the custom parse rules file has no valid rule — extraction uses the built-in rules. See the application log.'
-            : `Data Lineage: ${result.skipped.length} parse rule(s) skipped as invalid — extraction runs with the remaining ${result.loaded}. See the application log.`, {
-          source,
-          reason: result.loaded === 0 || result.usedDefaults ? 'no valid rules in config' : 'invalid rules skipped',
-          skipped: result.skipped.length, loaded: result.loaded,
-        });
+      const { rules, errors } = compileParseRules({ rules: config.rules ?? [] });
+      const label = override ? `custom (${override.name})` : 'built-in rules';
+      logger?.info(`Applied parse rules: ${rules.length} loaded from ${label}, ${errors.length} left out`);
+      for (const { name, replace, verify, objects } of rules) {
+        logger?.debug(`Parse rule ${name}: replace ${replace}, verify ${verify}, ${objects.length} objects entries`);
       }
-      const label = result.usedDefaults ? 'built-in rules (fallback)' : override ? `custom (${override.name})` : 'built-in rules';
-      return { rules: result.rules, label };
+      if (errors.length > 0) {
+        warning('Apply parse rules', `Data Lineage: ${errors.length} parse rule(s) left out as invalid. ${errors.join('; ')}. `
+          + 'A rule has name, objects, source or target, replace and verify (docs/PARSE_RULES.md).',
+          { source: label, skipped: errors.length, loaded: rules.length });
+      }
+      return { rules, label };
     },
 
     /** Loads the bundled templates overlaid by an override with the current schema version. */

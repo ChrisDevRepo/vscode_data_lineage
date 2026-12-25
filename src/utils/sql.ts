@@ -131,7 +131,7 @@ export function compileExclusionPattern(pattern: string): RegExp {
 export function compileExclusionMatcher(
   patterns: readonly string[],
   onInvalidPattern?: (pattern: string, err: unknown) => void,
-): ((node: { schema: string; name: string; fullName: string }) => boolean) | null {
+): ((node: { schema: string; name: string; fullName: string; externalType?: string }) => boolean) | null {
   const regexes: RegExp[] = [];
   for (const pattern of patterns) {
     try {
@@ -142,7 +142,8 @@ export function compileExclusionMatcher(
   }
   if (regexes.length === 0) return null;
   return (node) => {
-    const name = `${node.schema}.${node.name}`;
+    // The schema of another database is no local one: a pattern for it starts behind the period.
+    const name = `${node.externalType === 'db' ? `.${node.schema}` : node.schema}.${node.name}`;
     return regexes.some((r) => r.test(name) || r.test(node.fullName));
   };
 }

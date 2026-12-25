@@ -7,6 +7,7 @@
 - Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint, with a thinking level setting (`dataLineageViz.ai.reasoningEffort`; `default` leaves each provider's own level).
 
 ### Changed
+- Improved SQL parsing and redesigned custom parse rules (YAML); see `docs/PARSE_RULES.md`.
 - AI output templates are version 4 and can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports. The `structural_summary` key is gone.
 - A custom template file from 1.2.x is ignored with a warning and the built-in templates apply. Generate a new file with "Data Lineage: Create AI Output Templates" and adjust it.
 - "Data Lineage: Create Parse Rules", "Data Lineage: Create DMV Queries" and "Data Lineage: Create AI Output Templates" create a new file when the existing one differs from the built-in file and keep the old one as `<name>.<YYYYMMDD-HHmmss>.bak`. Before, they only opened the existing file.
@@ -38,6 +39,7 @@
 - AI analysis uses the declared primary, unique and foreign keys of the tables around an object.
 - AI correction messages explain what needs to change.
 - Saved AI runs from older versions open again.
+- A mistake in a custom parse rule file gives a warning that names the rule and the reason.
 - Logs redact secrets before shortening long values.
 
 ### Dependencies

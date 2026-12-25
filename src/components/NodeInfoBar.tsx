@@ -11,7 +11,7 @@ import {
   shift,
   autoUpdate,
 } from '@floating-ui/react';
-import type { CatalogEntry, NeighborIndex, ParseStats } from '../engine/types';
+import { EXTERNAL_KINDS, type CatalogEntry, type NeighborIndex, type ParseStats } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { schemaKey } from '../utils/sql';
 import { Tooltip } from './ui/Tooltip';
@@ -119,9 +119,7 @@ function NeighborHoverList({
             {schema || 'External'}
           </div>
           {items.map(({ id, entry }) => {
-            const icon = (entry.externalType === 'file' || entry.externalType === 'db')
-              ? '⬡'
-              : entry.externalType === 'et' ? '⬢'
+            const icon = entry.externalType ? EXTERNAL_KINDS[entry.externalType].icon
               : (TYPE_COLORS[entry.type]?.icon ?? '?');
             const hidden = !visibleNodeIds.has(id);
             return (

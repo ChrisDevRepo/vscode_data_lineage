@@ -10,7 +10,7 @@ import {
   FloatingFocusManager,
   FloatingPortal,
 } from '@floating-ui/react';
-import type { ObjectType } from '../engine/types';
+import { isVirtual, type ExternalKind, type ObjectType } from '../engine/types';
 import type { RemoveAction } from '../engine/modeCapabilities';
 import { disabledControl } from './ui/disabledControl';
 import { TraceIcon } from './ui/TraceIcon';
@@ -68,7 +68,7 @@ interface NodeContextMenuProps {
   schema: string;
   objectType: ObjectType;
   /** Optional subtype for external references. */
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
   /** URL or path for file-based external references. */
   externalUrl?: string;
   /** Full qualified name for cross-database references. */
@@ -155,7 +155,7 @@ export const NodeContextMenu = memo(function NodeContextMenu({
   const { refs, floatingStyles, context, getFloatingProps } = useContextMenuFloating(x, y, onClose);
 
   const title = schema ? `${schema}.${nodeName}` : nodeName;
-  const isExternal = externalType === 'file' || externalType === 'db';
+  const isExternal = isVirtual(externalType);
   const effectiveRemoveAction: RemoveAction | null = removeAction?.kind === 'exclude' && isExternal
     ? { kind: 'refuse', reason: 'External references cannot be excluded here' }
     : removeAction;

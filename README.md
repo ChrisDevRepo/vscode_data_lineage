@@ -96,7 +96,7 @@ The lineage graph is built from database DDL/catalog metadata only and covers re
 - **Features that are not database objects** — built-in and function-style features (JSON, XML, vector, `PREDICT`, SQL Graph syntax), types, column methods and variables get no objects or links of their own. The tables around them are read as usual.
 - **Unreadable definitions** — a stored procedure created `WITH ENCRYPTION`, or one whose definition the connected user may not view, is shown as a node without its own dependencies and marked with a warning; its body cannot be read.
 
-Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Synapse serverless SQL pool is not supported. What is read for object links and column traces is listed in [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md#what-is-read).
+Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Synapse serverless SQL pool is not supported. What is read for object links and column traces is listed in [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md#what-the-extension-reads).
 
 ## FAQ
 

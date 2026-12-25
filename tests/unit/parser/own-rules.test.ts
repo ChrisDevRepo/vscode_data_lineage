@@ -1,0 +1,232 @@
+/** Own parse rules of a user: what they add or replace, the names they accept, the log lines. */
+
+import { readFileSync } from 'fs';
+import * as yaml from 'js-yaml';
+import { describe, expect, it } from 'vitest';
+import { buildModel } from '../../../src/engine/modelBuilder';
+import { filterBySchemas } from '../../../src/engine/shared/modelFilters';
+import { compileParseRules } from '../../../src/engine/sqlBodyParser';
+import { Logger } from '../../../src/utils/log';
+import { expected, lineageOf, tables } from '../helpers/loadPaths';
+import type { SourceObject } from '../helpers/loadPaths';
+import { rootPath } from '../helpers/testUtils';
+
+/** A rule for the procedure `dbo.p`; a test names the fields it is about. */
+const rule = (fields: Record<string, unknown>) => ({ name: 'own', objects: ['dbo\\.p'], ...fields });
+/** `-- in: a.b, c.d` is read and `-- out: e.f` is written. */
+const TAGS = { source: '-- in:(.*)', target: '-- out:(.*)' };
+
+interface Setup {
+  objects?: SourceObject[];
+  listed?: string[];
+  database?: string;
+  caseSensitive?: boolean;
+}
+
+const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
+
+function build(rules: unknown[], sql: string, setup: Setup = {}) {
+  const compiled = compileParseRules({ rules });
+  expect(compiled.errors).toEqual([]);
+  const objects = [
+    ...(setup.objects ?? tables('dbo.S1 dbo.S2 dbo.T1 dbo.T2')),
+    { name: 'dbo.q', type: 'procedure' as const, sql: 'SELECT 1' },
+    { name: 'dbo.p', type: 'procedure' as const, sql },
+  ].map(object => ({ fullName: bracket(object.name), type: object.type ?? 'table', bodyScript: object.sql }));
+  const listed = (setup.listed ?? []).map(name => ({ sourceName: '[dbo].[p]', targetName: bracket(name) }));
+  const debug: string[] = [];
+  const logger = Logger.create({
+    debug: line => debug.push(line), info: () => undefined, warn: () => undefined, error: () => undefined,
+  }, 'Parse');
+  const model = buildModel(compiled.rules, objects, listed, objects, setup.database, true, logger, setup.caseSensitive);
+  return { model, links: lineageOf(model), lines: debug.filter(line => line.includes('Parse rule')) };
+}
+
+const BODY = 'SELECT * FROM dbo.S1\n-- in: dbo.S2\n-- out: dbo.T1';
+
+it('gives a rule set that cannot be changed, as every load shares it', () => {
+  expect(Object.isFrozen(compileParseRules({ rules: [] }).rules)).toBe(true);
+});
+
+describe('replace', () => {
+  it('runs only the rule: the links of the parser and of the database are gone', () => {
+    const { links } = build([rule({ ...TAGS, replace: true })], BODY, { listed: ['dbo.T2'] });
+    expect(links).toEqual(expected('p>t1, s2>p'));
+  });
+
+  it('adds by default: the links of both, none twice', () => {
+    const { links, model } = build([rule(TAGS)], `${BODY}\n-- in: dbo.S1`, { listed: ['dbo.T2'] });
+    expect(links).toEqual(expected('p>t1, s1>p, s2>p, t2>p'));
+    expect(model.edges).toHaveLength(4);
+  });
+
+  it('leaves no link from the SQL when the rule finds nothing, and logs one line', () => {
+    const { links, lines } = build([rule({ source: 'NOTHING (\\S+)', replace: true })], BODY, { listed: ['dbo.T2'] });
+    expect(links).toEqual([]);
+    expect(lines).toEqual([expect.stringMatching(/Parse rule own on dbo\.p: found nothing$/)]);
+  });
+});
+
+describe('verify', () => {
+  const sql = '-- in: dbo.S1, dbo.Gone, Other.dbo.Far, hr.Away';
+
+  it('lists an unknown name by default and links a known one and one of another database', () => {
+    const { links, model } = build([rule(TAGS)], sql);
+    expect(links).toEqual(expected('?gone, ?hr.away, other.dbo.far>p, s1>p'));
+    expect(model.nodes.find(node => node.name === 'p')?.notLoaded).toEqual(['[dbo].[gone]', '[hr].[away]']);
+  });
+
+  it('draws an unknown name as not verified without it, the other names as before', () => {
+    const { links, model } = build([rule({ ...TAGS, verify: false })], sql);
+    expect(links).toEqual(expected('gone>p, hr.away>p, other.dbo.far>p, s1>p'));
+    expect(model.nodes.filter(node => node.externalType).map(node => [node.schema, node.name, node.externalType]))
+      .toEqual([['dbo', 'Gone', 'unverified'], ['dbo', 'far', 'db'], ['hr', 'Away', 'unverified']]);
+    expect(model.catalog['[hr].[away]']).toEqual({ schema: 'hr', name: 'Away', type: 'external', externalType: 'unverified' });
+    expect(model.schemas.map(schema => schema.name)).toEqual(['dbo']);
+  });
+
+  it('keeps such an object in a schema selection, also with external references hidden', () => {
+    const { model } = build([rule({ ...TAGS, verify: false })], '-- in: hr.Away');
+    const selected = filterBySchemas(model, new Set(['dbo']));
+    expect(selected.nodes.map(node => node.name)).toContain('Away');
+  });
+
+  it('logs an unknown name it accepts as not in the model', () => {
+    const { lines } = build([rule({ ...TAGS, verify: false })], '-- in: dbo.Gone');
+    expect(lines).toEqual([expect.stringMatching(/added; source: dbo\.Gone; not in the model: dbo\.Gone$/)]);
+  });
+
+  it('takes a name one of two rules accepts unchecked as accepted', () => {
+    const rules = [rule({ name: 'a', ...TAGS, verify: false }), rule({ name: 'b', ...TAGS })];
+    for (const order of [rules, [...rules].reverse()]) {
+      expect(build(order, '-- out: hr.Away').links).toEqual(['p>hr.away']);
+    }
+  });
+});
+
+describe('objects', () => {
+  const links = (objects: string[], caseSensitive = false) =>
+    build([rule({ ...TAGS, objects })], '-- in: dbo.S1', { caseSensitive }).links;
+
+  it.each([
+    ['the whole name', ['dbo\\.p'], ['S1>p']],
+    ['one of several entries', ['dbo\\.other', 'dbo\\..'], ['S1>p']],
+    ['only a part of the name', ['p', 'dbo\\.', 'bo\\.p'], []],
+  ])('takes %s', (_case, objects, found) => {
+    expect(links(objects)).toEqual(found.map(link => link.toLowerCase()));
+  });
+
+  it('follows the case of the database', () => {
+    expect(links(['DBO\\.P'])).toEqual(['s1>p']);
+    expect(links(['DBO\\.P'], true)).toEqual([]);
+    expect(links(['dbo\\.p'], true)).toEqual(['S1>p']);
+  });
+
+  it('leaves an object that does not match with its links', () => {
+    expect(build([rule({ ...TAGS, objects: ['dbo\\.q'], replace: true })], BODY).links).toEqual(['s1>p']);
+  });
+});
+
+describe('the expressions', () => {
+  it.each([
+    ['a line comment', '-- in: dbo.S1', 'in:(.*)'],
+    ['a block comment', '/* in: dbo.S1 */', 'in:(.*)'],
+    ['dynamic SQL in a string', "EXEC ('SELECT * FROM dbo.S1')", 'FROM ([\\w.]+)'],
+    ['an own tag', '--<reads>dbo.S1</reads>', '<reads>(.*?)</reads>'],
+    ['a text over several lines', '/* uses\n dbo.S1\n done */', 'uses([\\s\\S]*?)done'],
+    ['a lookbehind without a group', '-- dbo.S1', '(?<=-- )\\S+'],
+    ['a call argument', "SELECT Load('dbo.S1')", "Load\\('([^']+)'\\)"],
+    ['any case', '-- IN: dbo.S1', 'in:(.*)'],
+  ])('read the raw SQL: %s', (_case, sql, source) => {
+    expect(build([rule({ source })], sql).links).toEqual(['s1>p']);
+  });
+
+  it('end at the line with a period', () => {
+    expect(build([rule({ source: 'in:(.*)' })], '-- in: dbo.S1\n-- dbo.S2').links).toEqual(['s1>p']);
+  });
+
+  it('give no name where the group took no part in the match', () => {
+    expect(build([rule({ source: 'from-nowhere|in:(dbo\\.\\w+)', replace: true })], '-- from-nowhere').links).toEqual([]);
+  });
+});
+
+describe('the names found', () => {
+  it('takes brackets, a database in front and the own database, and calls a procedure that is written', () => {
+    const { links } = build([rule(TAGS)], '-- in: [dbo].[S1], Own.dbo.S2, [Other].dbo.[Far one]\n-- out: dbo.q, "dbo"."T1"',
+      { database: 'Own' });
+    expect(links).toEqual(expected('other.dbo.far one>p, p>q:exec, p>t1, s1>p, s2>p'));
+  });
+
+  it('draws what a rule states a view changes, which SQL alone cannot say', () => {
+    const objects = [...tables('dbo.T1'), { name: 'dbo.v', type: 'view' as const, sql: 'SELECT 1 -- out: dbo.T1' }];
+    expect(build([rule({ ...TAGS, objects: ['dbo\\.v'] })], 'SELECT 1', { objects }).links).toEqual(['v>t1']);
+  });
+
+  it('takes no name across a period that ends a sentence', () => {
+    expect(build([rule({ source: '-- reads:(.*)' })], '-- reads: dbo.S1. Nightly.').links).toEqual(['s1>p']);
+  });
+
+  it('gives a name without schema no link, also when the database lists one object of that name', () => {
+    const { links, lines } = build([rule({ source: 'in:(.*)', replace: false })], '-- in: T2, Own..S1, @rows, #temp',
+      { listed: ['dbo.T2'], database: 'Own' });
+    expect(links).toEqual(['t2>p']);
+    expect(lines).toEqual([expect.stringMatching(/added; source: T2, Own\.\.S1; without schema: T2, Own\.\.S1$/)]);
+  });
+});
+
+describe('several rules on one object', () => {
+  it('joins their links, and one that replaces switches the parser off', () => {
+    const rules = [rule({ name: 'in', source: TAGS.source }), rule({ name: 'out', target: TAGS.target, replace: true })];
+    expect(build(rules, BODY).links).toEqual(expected('p>t1, s2>p'));
+    expect(build([rules[0]], BODY).links).toEqual(expected('s1>p, s2>p'));
+  });
+});
+
+describe('debug lines of a rule', () => {
+  it('names the object, the rule, what it found and what gives no link', () => {
+    const { lines } = build([rule({ ...TAGS, replace: true })], '-- in: dbo.S1, dbo.Gone, S2\n-- out: dbo.T1');
+    expect(lines).toEqual([expect.stringMatching(
+      /Parse rule own on dbo\.p: replaced; source: dbo\.S1, dbo\.Gone, S2; target: dbo\.T1; not in the model: dbo\.Gone; without schema: S2$/)]);
+  });
+
+  it('names a name found twice once', () => {
+    const { lines } = build([rule({ source: TAGS.source })], '-- in: dbo.S1, dbo.Gone\n-- in: dbo.S1, dbo.Gone');
+    expect(lines).toEqual([expect.stringMatching(/added; source: dbo\.S1, dbo\.Gone; not in the model: dbo\.Gone$/)]);
+  });
+
+  it('is one line whatever a found name holds', () => {
+    const { lines } = build([rule(TAGS)], 'SELECT 1 /* in: [dbo].[a\nb] */');
+    expect(lines).toEqual([expect.not.stringContaining('\n')]);
+  });
+});
+
+describe('the examples that ship', () => {
+  const examples = (text: string): unknown[] => (yaml.load(text) as { rules: unknown[] }).rules;
+
+  it('load from the comments of the rule file', () => {
+    const file = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
+    const commented = file.slice(file.indexOf('# rules:'), file.indexOf('\nrules: []')).replace(/^# ?/gm, '');
+    const compiled = compileParseRules({ rules: examples(commented) });
+    expect(compiled.errors).toEqual([]);
+    expect(compiled.rules.length).toBeGreaterThan(0);
+  });
+
+  const doc = readFileSync(rootPath('docs/PARSE_RULES.md'), 'utf-8');
+  const blocks = (language: string) =>
+    doc.split('```' + language + '\n').slice(1).map(rest => rest.split('```')[0]);
+
+  it.each([
+    [0, 'etl.LoadOrders', 'stage.Orders stage.OrderLines dbo.Orders etl.RunTemplate',
+      'etl.loadorders>etl.runtemplate:exec, etl.loadorders>orders, stage.orderlines>etl.loadorders, stage.orders>etl.loadorders'],
+    [1, 'stage.LoadCustomers', 'stage.Customers stage.CustomerFile',
+      'erp.customers>stage.loadcustomers, stage.customerfile>stage.loadcustomers, stage.loadcustomers>stage.customers'],
+  ])('give the links the documentation states, example %i', (at, name, objects, links) => {
+    const compiled = compileParseRules({ rules: examples(blocks('yaml')[at]) });
+    expect(compiled.errors).toEqual([]);
+    const catalog = [
+      ...objects.split(' ').map(object => ({ fullName: bracket(object), type: object.endsWith('Template') ? 'procedure' as const : 'table' as const })),
+      { fullName: bracket(name), type: 'procedure' as const, bodyScript: blocks('sql')[at] },
+    ];
+    expect(lineageOf(buildModel(compiled.rules, catalog, [], catalog))).toEqual(expected(links));
+  });
+});

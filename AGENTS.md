@@ -6,7 +6,7 @@ Instructions for a coding agent working in a clone of Data Lineage Viz. Stack, v
 
 A VS Code extension that draws SQL lineage for SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Single package, TypeScript, esbuild extension host, Vite and React webview. It owns no database schema and has no migration command.
 
-Data flow: a `.dacpac` file or a live database catalog → regex SQL parser (rules in `assets/defaultParseRules.yaml`, queries in `assets/dmvQueries.yaml`) → one database model → directed graph → React webview. The AI tools (`lineage_*`) answer from that loaded model only. The product needs no database, model provider or credentials to build, run or test; the demo is `assets/demo.dacpac`.
+Data flow: a `.dacpac` file or a live database catalog → built-in SQL reader (a user's own rules in the format of `assets/defaultParseRules.yaml`, queries in `assets/dmvQueries.yaml`) → one database model → directed graph → React webview. The AI tools (`lineage_*`) answer from that loaded model only. The product needs no database, model provider or credentials to build, run or test; the demo is `assets/demo.dacpac`.
 
 ## Setup
 

@@ -1,7 +1,7 @@
 /**
  * Isolated-node filtering and user-filter visibility rules for the engine, AI tools and webview.
  */
-import { OBJECT_TYPES, type DatabaseModel, type LineageNode, type ObjectType } from '../types';
+import { EXTERNAL_KINDS, OBJECT_TYPES, type DatabaseModel, type LineageNode, type ObjectType } from '../types';
 import { computeSchemas, hasLocalSchema } from './modelSchemas';
 import type { SerializedFilterState } from './bridgeContract';
 import { compileExclusionMatcher, schemaKey } from '../../utils/sql';
@@ -93,7 +93,7 @@ export function filterBySchemas(
  * or `db` reference only when external refs are shown and its kind is selected.
  */
 function externalRefAdmits(showExternalRefs: boolean, externalRefTypes: ReadonlySet<string>): (n: LineageNode) => boolean {
-  return n => (n.externalType !== 'file' && n.externalType !== 'db') || (showExternalRefs && externalRefTypes.has(n.externalType));
+  return n => !n.externalType || !EXTERNAL_KINDS[n.externalType].ref || (showExternalRefs && externalRefTypes.has(n.externalType));
 }
 
 /**

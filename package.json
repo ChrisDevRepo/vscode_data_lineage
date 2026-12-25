@@ -281,7 +281,7 @@
           "dataLineageViz.parseRulesFile": {
             "type": "string",
             "default": "",
-            "markdownDescription": "Path to a custom parse rules YAML file; empty uses the built-in rules. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PARSE_RULES.md)",
+            "markdownDescription": "Path to a YAML file with your own parse rules. A rule adds links to what the extension reads itself, or replaces the reading of chosen objects; empty means no rule. [Customization guide](https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PARSE_RULES.md)",
             "scope": "resource"
           }
         }

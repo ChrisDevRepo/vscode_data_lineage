@@ -20,6 +20,8 @@ export default defineConfig({
     globals: true,
     setupFiles: [fileURLToPath(new URL('./tests/stubs/regexWorker.ts', import.meta.url))],
     environment: 'node',
+    // A missing stored file fails like a different one, also outside CI; `-u` writes it.
+    update: 'none',
     testTimeout: 10_000,
     // The default is availableParallelism - 1 (17 workers on the development host). Parallel
     // jsdom/React imports at that width starve their own fake-timer `act` transactions when a local

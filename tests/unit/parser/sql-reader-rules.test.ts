@@ -1,0 +1,199 @@
+/**
+ * Rules of the statement reader: names that look like syntax, type methods and the limits of a
+ * statement.
+ */
+import { describe, expect, it } from 'vitest';
+import { parseSqlBody } from '../helpers/bodyNames';
+import { readSql } from '../../../src/engine/shared/sqlReader';
+import { PARSE_RULES, linksOfBody } from '../helpers/testUtils';
+
+// name, SQL, links, package dependencies
+type Row = [shape: string, sql: string, links: string, listed?: string];
+
+const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
+  expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
+
+describe('a word of the language that is a legal name stays a name', () => {
+  it.each<Row>([
+    ['receive as alias in a comma list', 'SELECT * FROM dbo.S1 receive, dbo.S2', 's1>p s2>p'],
+    ['receive as the alias UPDATE names', 'UPDATE receive SET a = 1 FROM dbo.T1 receive JOIN dbo.S1 s ON s.id = receive.id', 'p>t1 s1>p t1>p'],
+    ['receive as the first column set', 'UPDATE t SET receive = 1, b = 2 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p t1>p'],
+    ['receive as a later column set', 'UPDATE t SET b = 2, receive = 1 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p t1>p'],
+    ['receive as alias behind a join condition', 'SELECT * FROM dbo.S1 a JOIN dbo.S2 receive ON a.id = receive.id, dbo.S3', 's1>p s2>p s3>p'],
+    ['receive as the alias DELETE names', 'DELETE receive FROM dbo.T1 receive', 'p>t1:delete t1>p'],
+    ['repeatable as the alias UPDATE names', 'UPDATE repeatable SET a = 1 FROM dbo.T1 repeatable', 'p>t1 t1>p'],
+    ['go as a column set on its own line', 'UPDATE t SET a = 1,\n go = 2 FROM dbo.T1 t', 'p>t1 t1>p'],
+    ['go as the target on its own line', 'UPDATE\n go SET a = 1 FROM dbo.T1 go', 'p>t1 t1>p'],
+    ['go as alias on its own line', 'UPDATE go SET a = 1 FROM dbo.S1 s JOIN dbo.T1\n go ON go.id = s.id', 'p>t1 s1>p t1>p'],
+    ['send as the alias DELETE names', 'DELETE send FROM dbo.S1 s JOIN dbo.T1 send ON send.id = s.id', 'p>t1:delete s1>p t1>p'],
+    ['send as alias before a comma', 'SELECT * FROM dbo.S1 a JOIN dbo.T1 send ON a.id = send.id, dbo.S2', 's1>p s2>p t1>p'],
+  ])('%s', expectLinks);
+});
+
+describe('three parts behind an alias are a method call, other three parts a function', () => {
+  const external = (sql: string) => parseSqlBody(PARSE_RULES, sql).crossDbSources;
+
+  it.each([
+    ['SELECT Oth.dbo.Write(1) FROM dbo.S1', 'oth.dbo.write'],
+    ['SELECT Oth.dbo.InstanceOf(1)', 'oth.dbo.instanceof'],
+    ['SELECT a.id, Oth.dbo.Write(1) FROM dbo.S1 a; SELECT Oth.id FROM dbo.S2 Oth', 'oth.dbo.write'],
+  ])('a function of another database: %s', (sql, name) => {
+    expect(external(sql)).toEqual([name]);
+  });
+
+  it.each([
+    'SELECT t.col.InstanceOf(@x) FROM dbo.T1 t',
+    'SELECT t.col.AreaOfZone(1) FROM dbo.T1 t',
+    'SELECT T1.col.InstanceOf(@x) FROM dbo.T1',
+    'SELECT dbo.T1.col.InstanceOf(@x) FROM dbo.T1',
+    "UPDATE x SET x.col.Write(N'a', 0, 1) FROM dbo.T1 x",
+    "UPDATE dbo.T1 SET T1.col.Write(N'a', 0, 1)",
+    "MERGE dbo.T1 AS t USING dbo.S1 s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.col.Write(N'a', 0, 1);",
+    "MERGE dbo.T1 t USING dbo.S1 s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.col.Write(N'a', 0, 1);",
+    'SELECT (SELECT t.col.InstanceOf(@x)) FROM dbo.T1 t',
+    'SELECT v.col.STCurveN(1) FROM (SELECT a AS col FROM dbo.S1) v',
+    'DELETE FROM dbo.T1 OUTPUT deleted.col.InstanceOf(@x) INTO dbo.T2 (a)',
+    // A built-in method name needs no alias.
+    'SELECT Oth.dbo.value(1)',
+  ])('a method: %s', sql => {
+    expect(external(sql)).toEqual([]);
+  });
+});
+
+describe('statement limits and permission lists', () => {
+  it('a CASE without END ends at the next statement', () => {
+    expectLinks('', 'SELECT CASE WHEN 1 = 1 THEN 2 FROM dbo.S1, dbo.S2 UPDATE dbo.T1 SET a = 1', 'p>t1 s1>p s2>p');
+  });
+
+  it.each([
+    'SELECT * FROM dbo.S1 a JOIN dbo.S2 b ON a.x = b.y PIVOT (SUM(v) FOR k IN ([x])) p, dbo.D',
+    'SELECT * FROM dbo.S1 a JOIN dbo.S2 b ON a.x = b.y UNPIVOT (v FOR k IN (c1, c2)) u, dbo.D',
+  ])('a comma list goes on behind the pivot of a join: %s', sql => {
+    expectLinks('', sql, 'd>p s1>p s2>p');
+  });
+
+  it('a label is no alias of the table before it', () => {
+    expectLinks('', 'UPDATE T1 SET a = 1 FROM dbo.T1\nretry:\nSELECT 1', 'p>t1 t1>p');
+  });
+
+  it('a SELECT behind UNION stays in the statement, so its CTE is known there', () => {
+    expectLinks('', 'WITH T1 AS (SELECT a FROM dbo.S1) SELECT a FROM dbo.S2 UNION SELECT a FROM T1; UPDATE T1 SET a = 1',
+      'p>t1 s1>p s2>p', 'T1');
+  });
+
+  it.each([
+    ['RETURN', 'CREATE FUNCTION dbo.f() RETURNS TABLE RETURN WITH c AS (SELECT a FROM dbo.S1) SELECT a FROM c'],
+    ['BEGIN', 'CREATE FUNCTION dbo.f() RETURNS @r TABLE (a int) BEGIN WITH c AS (SELECT a FROM dbo.S1) INSERT INTO @r SELECT a FROM c; RETURN END'],
+  ])('a function header without AS ends at %s', (_word, sql) => {
+    const read = readSql(sql, false).names.filter(name => name.use === 'read').map(name => name.parts.join('.'));
+    expect(read).toEqual(['dbo.S1']);
+  });
+
+  it('EXECUTE in a permission list executes nothing', () => {
+    const parsed = parseSqlBody(PARSE_RULES,
+      'GRANT EXECUTE ON dbo.P1 TO u1; REVOKE EXECUTE FROM u1; GRANT SELECT, EXECUTE ON dbo.P1 TO u1');
+    expect([parsed.execCalls, parsed.unsupported]).toEqual([[], []]);
+  });
+});
+
+describe('a changed table is read where MAIN shows it', () => {
+  // bare names resolve only with the dependency the database reports
+  const listed = (sql: string) => ['T1', 'T2', 'S1'].filter(name => sql.includes(name)).join(' ');
+  const rows: Row[] = [
+    ['DELETE FROM with WHERE', 'DELETE FROM dbo.T1 WHERE a = 2', 'p>t1:delete t1>p'],
+    ['DELETE FROM', 'DELETE FROM dbo.T1', 'p>t1:delete t1>p'],
+    ['DELETE without FROM', 'DELETE dbo.T1 WHERE a = 1', 'p>t1:delete'],
+    ['DELETE TOP', 'DELETE TOP (1) FROM dbo.T1 WHERE a = 1', 'p>t1:delete t1>p'],
+    ['DELETE WHERE CURRENT OF', 'DELETE FROM dbo.T1 WHERE CURRENT OF GLOBAL cur', 'p>t1:delete t1>p'],
+    ['DELETE alias', 'DELETE t FROM dbo.T1 AS t WHERE t.a = 1', 'p>t1:delete t1>p'],
+    ['DELETE FROM alias', 'DELETE FROM t FROM dbo.T1 AS t', 'p>t1:delete t1>p'],
+    ['DELETE alias with a join', 'DELETE t FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p t1>p'],
+    ['DELETE naming itself in a second FROM', 'DELETE FROM dbo.T1 FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p t1>p'],
+    ['DELETE with OUTPUT deleted', 'DELETE FROM dbo.T1 OUTPUT deleted.a INTO dbo.T2 (a)', 'p>t1:delete p>t2 t1>p'],
+    ['UPDATE', 'UPDATE dbo.T1 SET a = a + 1 WHERE b = 1', 'p>t1'],
+    ['UPDATE alias', 'UPDATE t SET a = 1 FROM dbo.T1 t', 'p>t1 t1>p'],
+    ['UPDATE alias behind an old-style hint', 'UPDATE t SET a = 1 FROM dbo.T1 (NOLOCK) t', 'p>t1 t1>p'],
+    ['UPDATE alias with a join', 'UPDATE t SET a = s.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p t1>p'],
+    ['UPDATE naming itself in FROM', 'UPDATE dbo.T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],
+    ['UPDATE by name, alias in FROM', 'UPDATE dbo.T1 SET a = s.a FROM dbo.T1 AS t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p t1>p'],
+    ['TRUNCATE', 'TRUNCATE TABLE dbo.T1', 'p>t1:truncate'],
+    ['MERGE', 'MERGE dbo.T1 AS t USING dbo.S1 s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.a = s.a;', 'p>t1 s1>p'],
+    ['EXISTS on the target', 'DELETE FROM dbo.T1 WHERE EXISTS (SELECT 1 FROM dbo.T1 x WHERE x.id = 1)', 'p>t1:delete t1>p'],
+    ['IN on the target', 'DELETE dbo.T1 WHERE id IN (SELECT id FROM dbo.T1)', 'p>t1:delete t1>p'],
+    ['subquery in SET', 'UPDATE dbo.T1 SET a = (SELECT MAX(a) FROM dbo.T1)', 'p>t1 t1>p'],
+    ['APPLY on the target', 'UPDATE t SET a = x.a FROM dbo.T1 t CROSS APPLY (SELECT TOP 1 y.a FROM dbo.T1 y) x', 'p>t1 t1>p'],
+    ['self join, UPDATE', 'UPDATE a SET a = b.a FROM dbo.T1 a JOIN dbo.T1 b ON b.id = a.id', 'p>t1 t1>p'],
+    ['self join, DELETE', 'DELETE a FROM dbo.T1 a JOIN dbo.T1 b ON b.id = a.id', 'p>t1:delete t1>p'],
+    ['self join, target by name', 'UPDATE dbo.T1 SET a = x.a FROM dbo.T1 JOIN dbo.T1 x ON x.id = T1.id', 'p>t1 t1>p'],
+    ['INSERT with NOT EXISTS', 'INSERT INTO dbo.T1 (a) SELECT a FROM dbo.S1 WHERE NOT EXISTS (SELECT 1 FROM dbo.T1 WHERE id = 1)', 'p>t1 s1>p t1>p'],
+    ['INSERT from its target', 'INSERT INTO dbo.T1 (a) SELECT a FROM dbo.T1', 'p>t1 t1>p'],
+    ['a separate SELECT', 'UPDATE dbo.T1 SET a = 1; SELECT a FROM dbo.T1', 'p>t1 t1>p'],
+    ['USING the MERGE target', 'MERGE dbo.T1 AS t USING dbo.T1 AS s ON s.id = t.id WHEN MATCHED THEN DELETE;', 'p>t1 t1>p'],
+    ['CTE body beside the target', 'WITH c AS (SELECT id FROM dbo.T1) DELETE FROM dbo.T1 WHERE id IN (SELECT id FROM c)', 'p>t1:delete t1>p'],
+    ['target through a CTE', 'WITH c AS (SELECT a FROM dbo.T1) UPDATE c SET a = 1', 'p>t1 t1>p'],
+    ['target through a derived table', 'UPDATE x SET a = 1 FROM (SELECT a FROM dbo.T1) x', 'p>t1 t1>p'],
+  ];
+
+  it.each(rows)('%s', (shape, sql, links) => {
+    expectLinks(shape, sql, links);
+    expectLinks(shape, sql, links, listed(sql));
+  });
+
+  it.each<Row>([
+    ['DELETE FROM', 'DELETE FROM T1', 'p>t1:delete'],
+    ['DELETE with WHERE', 'DELETE T1 WHERE a = 1', 'p>t1:delete'],
+    ['UPDATE', 'UPDATE T1 SET a = 1 WHERE b = 1', 'p>t1'],
+    ['UPDATE alias', 'UPDATE t SET a = 1 FROM T1 t', 'p>t1 t1>p'],
+    ['UPDATE bare, FROM with schema', 'UPDATE T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],
+    ['UPDATE with schema, FROM bare', 'UPDATE dbo.T1 SET a = 1 FROM T1', 'p>t1 t1>p'],
+    ['UPDATE bare, alias in FROM', 'UPDATE T1 SET a = 1 FROM dbo.T1 AS t', 'p>t1 t1>p'],
+    ['self join', 'UPDATE a SET a = 1 FROM T1 a JOIN T1 b ON b.id = a.id', 'p>t1 t1>p'],
+    ['EXISTS on the target', 'DELETE FROM T1 WHERE EXISTS (SELECT 1 FROM T1 x WHERE x.id = 1)', 'p>t1:delete t1>p'],
+    ['another table of the same schema', 'UPDATE T1 SET a = 1 FROM dbo.S1 AS x', 'p>t1 s1>p'],
+  ])('bare name: %s', (shape, sql, links) => {
+    expectLinks(shape, sql, links, listed(sql));
+  });
+});
+
+describe('a write through a CTE or derived table that joins goes to the table of its first column', () => {
+  const join = 'FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id';
+  const cte = (columns: string) => `WITH c AS (SELECT ${columns} ${join}) `;
+  const read = 's1>p t1>p';
+
+  // the written table is the one SQL Server changes
+  it.each<Row>([
+    ['a renamed column', `${cte('s.z, t.a AS w')}UPDATE c SET w = 1`, `p>t1 ${read}`],
+    ['a renamed column without AS', `${cte('t.a, s.z w')}UPDATE c SET w = 1`, `p>s1 ${read}`],
+    ['a column renamed with =', `${cte('w = s.z, t.a')}UPDATE c SET w = 1`, `p>s1 ${read}`],
+    ['columns behind TOP', `${cte('TOP (10) s.z, t.a')}UPDATE c SET z += 1`, `p>s1 ${read}`],
+    ['MERGE that inserts', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT (a) VALUES (u.a);`, `p>t1 s2>p ${read}`],
+    ['DELETE beside an APPLY of no table', 'WITH c AS (SELECT t.a FROM dbo.T1 t CROSS APPLY (SELECT 1 x) y) DELETE FROM c', 'p>t1:delete t1>p'],
+    ['a derived table behind a table hint', `UPDATE x SET a = 1 FROM dbo.D d WITH (NOLOCK) JOIN (SELECT t.a ${join}) x ON 1 = 1`, `d>p p>t1 ${read}`],
+    // SQL Server rejects it (Msg 4405)
+    ['DELETE through a join', `${cte('t.a')}DELETE FROM c`, read],
+  ])('%s', expectLinks);
+
+  // SQL Server writes one of the two, but the SQL alone does not say which
+  it.each<Row>([
+    ['t.* names no column', `${cte('t.*, s.z')}UPDATE c SET a = 1`, read],
+    ['a column without table prefix', `${cte('t.a, z')}UPDATE c SET z = 1`, read],
+    ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, read],
+    ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, read],
+  ])('no write link: %s', expectLinks);
+});
+
+describe('OPENROWSET(BULK ..), OPENXML and words that name no table', () => {
+  it.each<Row>([
+    ['one file in parentheses', "SELECT * FROM OPENROWSET(BULK ('https://x/a.parquet'), FORMAT = 'PARQUET') r", 'https://x/a.parquet>p'],
+    ['a list of files', "SELECT * FROM OPENROWSET(BULK ('a.csv', 'b.csv'), FORMAT = 'CSV') r", 'a.csv>p b.csv>p'],
+    // the table only lends its columns and supplies no rows
+    ['OPENXML .. WITH a table', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.S1", ''],
+  ])('%s', expectLinks);
+
+  it.each([
+    ['query hints', 'SELECT a FROM dbo.S1 OPTION (LOOP JOIN, FAST 10, FORCE ORDER)'],
+    ['the services of a dialog', "BEGIN DIALOG @h FROM SERVICE [a] TO SERVICE 'b' ON CONTRACT [c]"],
+  ])('no bare name from %s', (_shape, sql) => {
+    expect(parseSqlBody(PARSE_RULES, sql).localReads).toEqual([]);
+  });
+});

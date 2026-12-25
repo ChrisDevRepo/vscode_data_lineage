@@ -30,15 +30,15 @@ import {
 import { buildModel, parseName, normalizeName } from './modelBuilder';
 import type { CompiledParseRules } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, schemaKey, normalizeColName, splitSqlName } from '../utils/sql';
-import { Logger, trunc } from '../utils/log';
+import { Logger, trunc, sanitizeForLog } from '../utils/log';
 
 interface DacpacExtractionOptions {
   externalRefsEnabled?: boolean;
   /** Checked metadata returned by this extractor's schema preview; absent preserves CI. */
   identifierCaseSensitive?: boolean;
   /**
-   * Explicit current-database identity supplied by the caller; package names are not database
-   * identity.
+   * The package's own database, so that a three-part name with it means a local object. A full
+   * load reads it from the package; a filtered load takes it from the schema preview.
    */
   databaseName?: string;
   /** Uncompressed `model.xml` cap in bytes; overrides the 500 MB limit in tests. @internal */
@@ -69,7 +69,7 @@ export async function extractDacpac(
   logger?: Logger,
   options: DacpacExtractionOptions = {},
 ): Promise<DatabaseModel> {
-  const xml = await extractModelXml(buffer, options.maxModelXmlBytes);
+  const { xml, databaseName } = await readPackage(buffer, options.maxModelXmlBytes);
   logger?.debug(`Dacpac: ZIP loaded — model.xml=${xml.length} chars`);
 
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
@@ -78,7 +78,8 @@ export async function extractDacpac(
   const emptyWarning = elements.length === 0
     ? 'This dacpac appears to be empty.'
     : 'No tables, views, or stored procedures found in this file.';
-  return buildDacpacModel(parseRules, elements, elements, dspName, { ...options, identifierCaseSensitive }, emptyWarning, logger);
+  return buildDacpacModel(parseRules, elements, elements, dspName,
+    { ...options, identifierCaseSensitive, databaseName }, emptyWarning, logger);
 }
 
 /**
@@ -96,11 +97,12 @@ export async function extractSchemaPreview(
   elements: XmlElement[];
   dspName: string;
   identifierCaseSensitive: boolean;
+  databaseName?: string;
 }> {
-  const xml = await extractModelXml(buffer, options?.maxModelXmlBytes);
+  const { xml, databaseName } = await readPackage(buffer, options?.maxModelXmlBytes);
   const { elements, dspName, identifierCaseSensitive } = parseElements(xml);
   const preview = computeSchemaPreviewFromElements(elements, identifierCaseSensitive);
-  return { preview, elements, dspName, identifierCaseSensitive };
+  return { preview, elements, dspName, identifierCaseSensitive, ...(databaseName && { databaseName }) };
 }
 
 /**
@@ -148,9 +150,12 @@ function buildDacpacModel(
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
   const objects = extractObjects(elements, allElements, identifierCaseSensitive);
-  const deps = extractDependencies(elements);
+  const deps = extractDependencies(elements, allElements);
   const c = countObjectsByType(objects);
   logger?.info(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
+
+  if (options.databaseName) logger?.debug(`Dacpac: database name ${sanitizeForLog(options.databaseName)}`);
+  else logger?.warn('Dacpac: no readable database name in DacMetadata.xml — a three-part name links the local object of the same name, if there is one');
 
   const model = buildModel(
     parseRules,
@@ -161,6 +166,7 @@ function buildDacpacModel(
     options.externalRefsEnabled ?? DEFAULT_CONFIG.externalRefs.enabled,
     logger,
     identifierCaseSensitive,
+    true,
   );
   return {
     ...model,
@@ -246,11 +252,11 @@ interface ChunkStream {
 }
 type ChunkStreamSource = JSZip.JSZipObject & { internalStream(type: 'uint8array'): ChunkStream };
 
-/** Loads the dacpac buffer into JSZip and returns the `model.xml` content with a size cap. */
-async function extractModelXml(
+/** Loads the dacpac buffer and returns its `model.xml` and the database it was built from. */
+async function readPackage(
   buffer: Uint8Array | ArrayBuffer,
   maxModelXmlBytes = MAX_MODEL_XML_BYTES,
-): Promise<string> {
+): Promise<{ xml: string; databaseName?: string }> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);
@@ -264,11 +270,30 @@ async function extractModelXml(
   }
   const modelFile = zip.file('model.xml') as ChunkStreamSource | null;
   if (!modelFile) throw new Error('model.xml not found in .dacpac');
+  const xml = await readEntry(modelFile, maxModelXmlBytes);
+  const metadata = zip.file('DacMetadata.xml') as ChunkStreamSource | null;
+  // An unreadable name stops no load; the build warns that it has none.
+  const databaseName = metadata
+    ? await readEntry(metadata, maxModelXmlBytes).then(packageName).catch(() => undefined)
+    : undefined;
+  return { xml, databaseName };
+}
+
+/** `<Name>` of `DacMetadata.xml`: the database name the package was built or extracted under. */
+function packageName(metadata: string): string | undefined {
+  const parsed = new XMLParser({ parseTagValue: false, processEntities: false }).parse(metadata) as
+    { DacType?: { Name?: unknown } } | undefined;
+  const name = parsed?.DacType?.Name;
+  return typeof name === 'string' && name ? decodeXmlText(name) : undefined;
+}
+
+/** The text of one archive entry, refused above `maxBytes` of uncompressed size. */
+function readEntry(file: ChunkStreamSource, maxBytes: number): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const chunks: Uint8Array[] = [];
     let totalBytes = 0;
     let settled = false;
-    const stream = modelFile.internalStream('uint8array');
+    const stream = file.internalStream('uint8array');
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
@@ -278,11 +303,9 @@ async function extractModelXml(
     stream.on('data', (chunk: Uint8Array) => {
       if (settled) return;
       totalBytes += chunk.byteLength;
-      if (totalBytes > maxModelXmlBytes) {
-        const limit = maxModelXmlBytes >= 1024 * 1024
-          ? `${maxModelXmlBytes / (1024 * 1024)} MB`
-          : `${maxModelXmlBytes} bytes`;
-        fail(new Error(`model.xml exceeds maximum uncompressed size of ${limit}`));
+      if (totalBytes > maxBytes) {
+        const limit = maxBytes >= 1024 * 1024 ? `${maxBytes / (1024 * 1024)} MB` : `${maxBytes} bytes`;
+        fail(new Error(`${file.name} exceeds maximum uncompressed size of ${limit}`));
         return;
       }
       chunks.push(chunk);
@@ -513,8 +536,12 @@ function resolveComputedColumnTypes(objects: ExtractedObject[], computedSources:
   }
 }
 
-function extractDependencies(elements: XmlElement[]): ExtractedDependency[] {
+function extractDependencies(elements: XmlElement[], allElements: XmlElement[]): ExtractedDependency[] {
   const deps: ExtractedDependency[] = [];
+  // A constraint is a part of its table, and a type is no object: a module uses neither as one.
+  // A table type may share its name with a table, so the name of an object stays listed.
+  const noObjects = new Set(allElements.filter(el => /(Constraint|Type)$/.test(el['@_Type'] ?? '')).map(el => el['@_Name']));
+  for (const el of allElements) if (TRACKED_ELEMENT_TYPES.has(el['@_Type'])) noObjects.delete(el['@_Name']);
 
   for (const el of elements) {
     const name = el['@_Name'];
@@ -523,7 +550,7 @@ function extractDependencies(elements: XmlElement[]): ExtractedDependency[] {
 
     const bodyDeps = extractBodyDependencies(el);
     for (const dep of bodyDeps) {
-      deps.push({ sourceName: name, targetName: dep });
+      if (!noObjects.has(dep)) deps.push({ sourceName: name, targetName: dep });
     }
   }
 
@@ -545,7 +572,9 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     const props = asArray(colEl.Property);
     const isIdentity = props.find(p => p['@_Name'] === 'IsIdentity')?.['@_Value'] === 'True';
     const isComputed = colEl['@_Type'] === 'SqlComputedColumn';
-    const declaredNullable = props.find(p => p['@_Name'] === 'IsNullable')?.['@_Value'];
+    // A persisted computed column states it under a name of its own.
+    const declaredNullable = (props.find(p => p['@_Name'] === 'IsNullable')
+      ?? props.find(p => p['@_Name'] === 'IsPersistedNullable'))?.['@_Value'];
     // A simple column without the property is nullable (DACPAC default); a computed column
     // (every view column included) without it has no declared nullability.
     const isNullable = declaredNullable === undefined ? (isComputed ? undefined : true) : declaredNullable !== 'False';
@@ -583,7 +612,8 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     const fullName = colEl['@_Name'];
     const defaultExpression = fullName && columnDefaults.get(expressionReferenceKey(fullName, identifierCaseSensitive));
     if (defaultExpression) column.defaultExpression = defaultExpression;
-    if (isComputed && el['@_Type'] !== 'SqlTable') column.extra = ''; // a DACPAC view column is a SqlComputedColumn
+    // A column of a view or of a query result is a SqlComputedColumn without a formula.
+    if (isComputed && !formula && el['@_Type'] !== 'SqlTable') column.extra = '';
     else if (formula) column.computedExpression = formula;
     const expressionDependencies = relatedReferences(colEl, 'ExpressionDependencies')
       .filter(reference => typeof reference['@_Name'] === 'string' && reference['@_Name'].trim().length > 0)

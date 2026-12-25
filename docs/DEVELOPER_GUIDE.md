@@ -76,7 +76,7 @@ Extension Development Host.
 |------|------|
 | [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter is the only code that imports `vscode`. It owns activation (`extension.ts` loads the runtime bundle and `extensionRuntime.ts` sets up providers and commands), the Quick Actions sidebar, the webview panel and its theme mapping, the VS Code language-model lane, database sign-in, connection wizards and the connection store. |
 | [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
-| [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
+| [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
 | [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver, connection settings and connection error classification. |
@@ -108,7 +108,7 @@ flowchart LR
         CAT --> SEL[Schema selection]
         SEL --> DDL[Phase 2: platform-info, object catalog,<br/>nodes, columns, constraints, dependencies]
     end
-    DX --> PARSE[[Regex parser]]
+    DX --> PARSE[[SQL parser]]
     DDL --> PARSE
     PARSE --> DM[Database model<br/>shared schema]
     DM --> GB[Graph builder] --> G[Directed object graph]
@@ -122,14 +122,16 @@ Synapse Dedicated SQL Pool. Query availability per platform:
 [`DMV_QUERIES.md`](DMV_QUERIES.md).
 
 Both paths produce the same database model. The parser does not know the
-source: both use the same preprocessing, YAML extraction rules, normalization
+source: both use the same statement reader, custom parse rules, normalization
 and edge-direction logic. The model records its source (`dacpac` or
 `database`). Read that field instead of guessing the source from the platform
 label.
 
 - **DACPAC:** [`src/engine/dacpacExtractor.ts`](../src/engine/dacpacExtractor.ts)
   reads `model.xml` from the ZIP archive, derives the platform label from its
-  DSP, and keeps the lightweight catalog of all objects.
+  DSP, and keeps the lightweight catalog of all objects. The
+  [database name](PARSE_RULES.md#database-name-of-a-dacpac) comes from
+  `DacMetadata.xml`.
 - **Live database:** [`src/engine/databaseImport.ts`](../src/engine/databaseImport.ts)
   runs the queries in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml)
   through [`src/engine/connectionManager.ts`](../src/engine/connectionManager.ts)
@@ -149,20 +151,22 @@ label.
 
 ```mermaid
 flowchart LR
-    IN[Raw SQL body] --> C1[Mask comments, strings<br/>and bracketed identifiers]
-    C1 --> C2[Syntax normalization]
-    C2 --> PRE[Optional YAML preprocessing rules]
-    PRE --> RE[YAML extraction rules]
-    RE --> SUP[Metadata suppression<br/>system schemas, XML and CLR methods]
-    SUP --> CAP[Normalized captures<br/>object refs + edge direction]
+    IN[Raw SQL body] --> C1[Blank comments]
+    C1 --> C2[Tokens]
+    C2 --> ST[Statements]
+    ST --> RD[Names per statement<br/>and parenthesis]
+    RD --> RE[Custom parse rules on the raw SQL<br/>add or replace names]
+    RE --> CAP[Object refs + edge direction]
+    CAP --> SUP[Metadata suppression<br/>system schemas, XML and CLR methods]
 ```
 
-Extraction regexes are in
-[`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml).
-[`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) runs the
-built-in passes and the rules;
-[`src/engine/modelBuilder.ts`](../src/engine/modelBuilder.ts) resolves the
-captures against the catalog. Metadata suppression is
+The reading is in [`src/engine/shared/`](../src/engine/shared/):
+`sqlTokens.ts` (tokens), `sqlStatements.ts` (where a statement starts and ends)
+and `sqlReader.ts` (what each statement reads, writes and calls).
+[`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) applies the
+[custom parse rules](PARSE_RULES.md);
+[`src/engine/modelBuilder.ts`](../src/engine/modelBuilder.ts) looks each name up
+in the catalog. The lists for metadata suppression are
 in [`src/engine/shared/sqlMetadata.ts`](../src/engine/shared/sqlMetadata.ts).
 
 ## Host and webview boundary
@@ -229,7 +233,7 @@ Run `npm run test:core` after `npm ci`. [Vitest](https://vitest.dev/) stubs the 
 |---------|--------|
 | `npm test` | All unit tests in `tests/unit/`. |
 | `npm run test:core` | Parser, engine and webview tests. |
-| `npm run test:parser` | SQL parser, DACPAC and DMV extraction. Run it after any parse-rule change. |
+| `npm run test:parser` | SQL parser, DACPAC and DMV extraction. Run it after any parser change. |
 | `npm run test:bfs` | Graph engine tests (`tests/unit/engine`). |
 | `npm run test:runtime` | AI runtime, tools and security tests (`tests/unit/ai-core`). |
 | `npm run coverage:core` | `test:core` with the coverage floors. |
@@ -255,9 +259,10 @@ too.
 Copy [`.env.example`](../.env.example) to `.env` for the optional settings.
 Git ignores `.env`.
 
-A green parser run does not prove the output is unchanged if the SQL you
-changed has no test case. Add a focused case in `tests/unit/parser/`, then
-review the resulting dependency edges against the SQL.
+`npm run test:bfs` compares every object and link of the three shipped databases
+with `tests/fixtures/lineage/` and shows each changed line. SQL that none of them
+holds is not covered: add a focused case in `tests/unit/parser/`, then review the
+resulting dependency edges against the SQL.
 
 ## Lint and package
 
@@ -277,13 +282,14 @@ lists the paths a widened glob must not admit.
 
 ## Common changes
 
-### Add or change a parse rule
+### Change how SQL is read
 
-1. Read [`PARSE_RULES.md`](PARSE_RULES.md) for the rule fields and categories.
-2. Edit [`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml). To
-   try a rule first, run **Data Lineage: Create Parse Rules** and set
-   `dataLineageViz.parseRulesFile` to the copy.
-3. Add a test case in `tests/unit/parser/` and run `npm run test:parser`.
+1. Add the failing case to `tests/unit/parser/`.
+2. Change the reader in [`src/engine/shared/`](../src/engine/shared/), not the
+   rule file: [parse rules](PARSE_RULES.md) are for a user's own needs.
+3. Run `npm run test:parser` and `npm run test:bfs`. After an intended change
+   of the stored lineage, run `npm run test:bfs -- -u` and check every changed
+   line against the SQL.
 4. Load a model in the Extension Development Host, set the **Data Lineage
    Viz** Output channel to **Debug**, and compare the `Parsed <schema.name>`
    lines with the SQL.

@@ -46,7 +46,7 @@ import type {
   AnalysisType,
   GraphMode,
 } from '../engine/types';
-import { DEFAULT_CONFIG, mergeConfig } from '../engine/types';
+import { DEFAULT_CONFIG, mergeConfig, type ExternalKind } from '../engine/types';
 import { runAnalysis } from '../engine/graphAnalysis';
 import { computeNeighborSchemas } from '../engine/shared/modelFilters';
 import { useHostDiagnostics } from '../hooks/useHostDiagnostics';
@@ -108,7 +108,7 @@ interface ObjectContextMenuState {
   nodeId: string;
   nodeName: string;
   schema: string;
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
   externalUrl?: string;
   fullName?: string;
   objectType: ObjectType;
@@ -799,7 +799,7 @@ export function GraphWorkbench({
           nodeName: view.label,
           schema: view.schema,
           objectType: view.objectType as ObjectType,
-          externalType: modelNode?.externalType as ObjectContextMenuState['externalType'],
+          externalType: modelNode?.externalType,
           externalUrl: modelNode?.externalUrl,
           fullName: modelNode?.fullName ?? view.id,
         });
@@ -814,7 +814,7 @@ export function GraphWorkbench({
         nodeName: String(data.label),
         schema: String(data.schema),
         objectType: data.objectType as ObjectType,
-        externalType: data.externalType as ObjectContextMenuState['externalType'],
+        externalType: data.externalType as ExternalKind | undefined,
         externalUrl: data.externalUrl as string | undefined,
         fullName: String(data.fullName),
       });

@@ -32,7 +32,6 @@ const ALLOWLIST = [
   { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(sanitizeForLog(msg.componentStack)', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(redactSecrets(sanitizeForLog(msg.stack))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/bridge/handlers/settings.ts', symbol: 'trunc(redactSecrets(JSON.stringify(e.context))', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
-  { file: 'src/engine/modelBuilder.ts', symbol: 'const sqlPreview = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/engine/renderConnectivity.ts', symbol: 'members.slice(0, MAX_MEMBERS_PER_COMPONENT)', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/notifications.ts', symbol: 'return trunc(value.map(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/utils/notifications.ts', symbol: 'value instanceof Error) return trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },

@@ -4,15 +4,14 @@
  * @remarks
  * Each row states what a DBA expects one construct to contribute to lineage — reads, writes
  * and procedure calls — and compares the parser's output exactly, so a missing edge and an
- * invented one both fail. DELETE and TRUNCATE are deliberately absent from `t`: the parser
- * excludes them and model building classifies delete-only writes from catalog metadata. A row
- * that states `m` also compares the physical mutations.
+ * invented one both fail. `t` holds the tables written by anything but DELETE and TRUNCATE; a row
+ * that states `m` also compares every physical mutation, those two included.
  * Unqualified, temp (`#`), variable (`@`) and CTE names never become references.
  */
 import { describe, expect, it } from 'vitest';
 import { buildModel } from '../../../src/engine/modelBuilder';
-import { extractExternalRefs, parseSqlBody } from '../../../src/engine/sqlBodyParser';
-import { PARSE_RULES } from '../helpers/testUtils';
+import { extractExternalRefs, parseSqlBody } from '../helpers/bodyNames';
+import { PARSE_RULES, linksOfBody } from '../helpers/testUtils';
 
 /**
  * Expected references as `schema.object`; cross-database ones as `db.schema.object`, mutations as
@@ -68,7 +67,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['ANSI-89 comma list continues after a PIVOT or UNPIVOT clause', 'SELECT * FROM dbo.A a PIVOT (SUM(a.v) FOR a.k IN ([x],[y])) p, dbo.B b; SELECT * FROM dbo.C UNPIVOT (v FOR k IN (c1, c2)) u, dbo.D d, dbo.E', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
     ['a JOIN or CROSS APPLY after a PIVOT clause keeps both reads', 'SELECT * FROM dbo.A PIVOT (SUM(v) FOR k IN ([x])) AS p JOIN dbo.C c ON 1=1; SELECT * FROM dbo.F PIVOT (SUM(v) FOR k IN ([x])) q CROSS APPLY dbo.fn(q.x) f', { s: ['dbo.A', 'dbo.C', 'dbo.F', 'dbo.fn'] }],
     ['GRANT, DENY and REVOKE on an object, with or without a column list, move no data', 'GRANT SELECT ON dbo.T (c1, c2) TO u1; GRANT SELECT ON dbo.T(c1) TO u1, u2; GRANT SELECT, UPDATE (c3) ON dbo.U (c1) TO u1; DENY UPDATE ON dbo.V (c1) TO u1; REVOKE SELECT ON OBJECT::dbo.W (c1) FROM u1; GRANT EXECUTE ON dbo.usp_X TO u1;', {}],
-    ['UPDATE through a CTE that joins writes no target; both tables are read', ';WITH c AS (SELECT i.Qty, s.Delta FROM dbo.Inventory i JOIN dbo.Shipments s ON s.ItemID = i.ItemID) UPDATE c SET Qty = Qty + Delta;', { s: ['dbo.Inventory', 'dbo.Shipments'] }],
+    ['UPDATE through a CTE that joins writes the table of the column', ';WITH c AS (SELECT i.Qty, s.Delta FROM dbo.Inventory i JOIN dbo.Shipments s ON s.ItemID = i.ItemID) UPDATE c SET Qty = Qty + Delta;', { s: ['dbo.Inventory', 'dbo.Shipments'], t: ['dbo.Inventory'] }],
     ['UPDATE and DELETE through a single-table CTE change that table', ';WITH c AS (SELECT * FROM dbo.Inventory WHERE x=1) UPDATE c SET Qty = 0; ;WITH d AS (SELECT * FROM dbo.Old) DELETE FROM d; ;WITH e AS (SELECT * FROM dbo.Gone) DELETE e;', { s: ['dbo.Inventory', 'dbo.Old', 'dbo.Gone'], t: ['dbo.Inventory'], m: ['write dbo.Inventory', 'delete dbo.Old', 'delete dbo.Gone'] }],
     ['a REVOKE/DENY principal list is no comma list of tables', 'REVOKE SELECT ON dbo.T FROM u1, u2; DENY SELECT ON dbo.T TO u1; REVOKE EXECUTE FROM u1, u2;', {}],
     ['ANSI-89 comma lists after DISTINCT FROM, TRIM(... FROM) and DATEDIFF in the select list', "SELECT IIF(a.x IS DISTINCT FROM b.y, 1, 0), c.z FROM dbo.A a, dbo.B b, dbo.C c; SELECT TRIM(' ' FROM a.n), DATEDIFF(day, a.d, b.d) FROM dbo.D a, dbo.E b", { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'] }],
@@ -123,18 +122,18 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['UPDATE through a CTE filtered by IS DISTINCT FROM writes its base table', 'WITH c AS (SELECT x FROM dbo.T WHERE a IS DISTINCT FROM b) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE with a column list writes its base table', 'WITH c (a) AS (SELECT a FROM dbo.T) UPDATE c SET a=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE with a select-list subquery writes the outer table', 'WITH c AS (SELECT x, (SELECT MAX(v) FROM dbo.Y) m FROM dbo.X) UPDATE c SET x=1', { s: ['dbo.X', 'dbo.Y'], t: ['dbo.X'] }],
-    ['UPDATE through a joining CTE writes no single table', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'] }],
+    ['UPDATE through a joining CTE writes the table of the column', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'], t: ['dbo.B'] }],
     ['UPDATE through a CTE joining one table to a GROUP BY derived table writes that table', 'WITH c AS (SELECT t.x, g.n FROM dbo.T t LEFT JOIN (SELECT id, COUNT(*) n FROM dbo.S GROUP BY id) g ON g.id=t.id) UPDATE c SET x=n', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE joining a DISTINCT derived table to one table writes that table', 'WITH c AS (SELECT t.x FROM (SELECT DISTINCT id FROM dbo.S) d JOIN dbo.T t ON t.id=d.id) UPDATE c SET x=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE joining one table to a UNION derived table writes that table', 'WITH c AS (SELECT t.x FROM dbo.T t JOIN (SELECT id FROM dbo.S UNION ALL SELECT id FROM dbo.R) d ON d.id=t.id) UPDATE c SET x=1', { s: ['dbo.R', 'dbo.S', 'dbo.T'], t: ['dbo.T'] }],
-    ['UPDATE through a CTE joining one table to a writable derived table writes no single table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT id, y FROM dbo.S) d ON d.id=t.id) UPDATE c SET y=1', { s: ['dbo.S', 'dbo.T'] }],
-    ['UPDATE through a CTE joining one table to a TOP derived table writes no single table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT TOP 1 id, y FROM dbo.S ORDER BY id) d ON d.id=t.id) UPDATE c SET y=2', { s: ['dbo.S', 'dbo.T'] }],
+    ['UPDATE through a CTE joining one table to a writable derived table writes through the derived table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT id, y FROM dbo.S) d ON d.id=t.id) UPDATE c SET y=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.S'] }],
+    ['UPDATE through a CTE joining one table to a TOP derived table writes through the derived table', 'WITH c AS (SELECT t.x, d.y FROM dbo.T t JOIN (SELECT TOP 1 id, y FROM dbo.S ORDER BY id) d ON d.id=t.id) UPDATE c SET y=2', { s: ['dbo.S', 'dbo.T'], t: ['dbo.S'] }],
     ['UPDATE through a CTE joining a table function to a GROUP BY derived table writes no single table', 'WITH c AS (SELECT f.x FROM dbo.F(1) f JOIN (SELECT id FROM dbo.S GROUP BY id) g ON g.id=f.id) UPDATE c SET x=1', { s: ['dbo.F', 'dbo.S'] }],
-    ['UPDATE through a CTE whose derived member is aliased window, joined to two tables, writes no single table', 'WITH c AS (SELECT t.x, u.z FROM dbo.T t JOIN (SELECT DISTINCT id FROM dbo.S) AS window ON window.id=t.id JOIN dbo.U u ON u.id=t.id) UPDATE c SET z=99', { s: ['dbo.S', 'dbo.T', 'dbo.U'] }],
-    ['UPDATE through a CTE joining a table aliased window to a second table writes no single table', 'WITH c AS (SELECT u.z FROM dbo.T AS window JOIN dbo.U u ON u.id=window.id) UPDATE c SET z=1', { s: ['dbo.T', 'dbo.U'] }],
+    ['UPDATE through a CTE whose derived member is aliased window, joined to two tables, writes the table of the column', 'WITH c AS (SELECT t.x, u.z FROM dbo.T t JOIN (SELECT DISTINCT id FROM dbo.S) AS window ON window.id=t.id JOIN dbo.U u ON u.id=t.id) UPDATE c SET z=99', { s: ['dbo.S', 'dbo.T', 'dbo.U'], t: ['dbo.U'] }],
+    ['UPDATE through a CTE joining a table aliased window to a second table writes the table of the column', 'WITH c AS (SELECT u.z FROM dbo.T AS window JOIN dbo.U u ON u.id=window.id) UPDATE c SET z=1', { s: ['dbo.T', 'dbo.U'], t: ['dbo.U'] }],
     ['UPDATE through a CTE with a WINDOW clause over one table writes that table', 'WITH c AS (SELECT t.x, SUM(t.x) OVER w AS total FROM dbo.T t WINDOW w AS (PARTITION BY t.id)) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE listing one table and a DISTINCT derived table with a comma writes that table', 'WITH c AS (SELECT t.x FROM dbo.T t, (SELECT DISTINCT id FROM dbo.S) d WHERE d.id=t.id) UPDATE c SET x=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
-    ['UPDATE through a comma-joining CTE writes no single table', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a, dbo.B b WHERE a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'] }],
+    ['UPDATE through a comma-joining CTE writes the table of the column', 'WITH c AS (SELECT a.x, b.y FROM dbo.A a, dbo.B b WHERE a.id=b.id) UPDATE c SET y=1', { s: ['dbo.A', 'dbo.B'], t: ['dbo.B'] }],
     ['UPDATE through a UNION CTE writes no single table', 'WITH c AS (SELECT * FROM dbo.A UNION ALL SELECT * FROM dbo.B) UPDATE c SET x=1', { s: ['dbo.A', 'dbo.B'] }],
     ['a later CTE of the same name does not retarget an earlier UPDATE', 'WITH c AS (SELECT * FROM dbo.A) UPDATE c SET x=1; WITH c AS (SELECT * FROM dbo.B) SELECT * FROM c', { s: ['dbo.A', 'dbo.B'], t: ['dbo.A'] }],
     ['a later UPDATE named like an earlier CTE writes no CTE source', 'WITH c AS (SELECT * FROM dbo.A) SELECT * FROM c; UPDATE c SET x=1', { s: ['dbo.A'] }],
@@ -199,7 +198,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['an alias of a VALUES constructor writes nothing', 'UPDATE v SET x=1 FROM (VALUES (1)) v(x); UPDATE w SET x=1 FROM dbo.S s CROSS APPLY (VALUES (s.x)) w(x)', { s: ['dbo.S'], m: [] }],
     ['an alias of an APPLY subquery over one table changes that table', 'UPDATE d SET x=1 FROM dbo.S s CROSS APPLY (SELECT TOP 1 * FROM dbo.T t WHERE t.id=s.id) d; DELETE e FROM dbo.S s OUTER APPLY (SELECT TOP 1 * FROM dbo.U u WHERE u.id=s.id) e', { s: ['dbo.S', 'dbo.T', 'dbo.U'], t: ['dbo.T'], m: ['write dbo.T', 'delete dbo.U'] }],
     ['alias of a derived table over an inline table-valued function names the function as written', 'UPDATE d SET x=1 FROM (SELECT * FROM dbo.fnRows(1)) d', { s: ['dbo.fnRows'], t: ['dbo.fnRows'] }],
-    ['alias of a joining derived table writes no single table', 'UPDATE d SET x=1 FROM (SELECT a.x FROM dbo.A a JOIN dbo.B b ON a.id=b.id) d', { s: ['dbo.A', 'dbo.B'] }],
+    ['alias of a joining derived table writes the table of the column', 'UPDATE d SET x=1 FROM (SELECT a.x FROM dbo.A a JOIN dbo.B b ON a.id=b.id) d', { s: ['dbo.A', 'dbo.B'], t: ['dbo.A'] }],
     ['alias of a UNION derived table writes no single table', 'UPDATE d SET x=1 FROM (SELECT x FROM dbo.A UNION ALL SELECT x FROM dbo.B) d', { s: ['dbo.A', 'dbo.B'] }],
     ['an alias bound to no table writes nothing', 'UPDATE x SET v=1 FROM (SELECT * FROM dbo.T) d', { s: ['dbo.T'] }],
     ['an alias bound twice writes nothing', 'UPDATE d SET v=1 FROM (SELECT * FROM dbo.T) d JOIN dbo.U d ON 1=1', { s: ['dbo.T', 'dbo.U'] }],
@@ -296,6 +295,28 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['a FOR XML PATH subquery member keeps the rest of a comma list', "SELECT * FROM dbo.A a, (SELECT x FROM dbo.B FOR XML PATH('')) s(x), dbo.C c", { s: ['dbo.A', 'dbo.B', 'dbo.C'] }],
     ['a FOR JSON PATH subquery member keeps the rest of a comma list', 'SELECT * FROM dbo.A a, (SELECT x FROM dbo.B FOR JSON PATH) s(x), dbo.C c', { s: ['dbo.A', 'dbo.B', 'dbo.C'] }],
   ],
+  'where a statement ends': [
+    ['DROP VIEW opens no module header', 'DROP VIEW dbo.v SELECT a FROM dbo.a', { s: ['dbo.a'] }],
+    ['CREATE TABLE opens no function header', 'CREATE TABLE #x (a int) INSERT dbo.w SELECT a FROM dbo.a', { s: ['dbo.a'], t: ['dbo.w'] }],
+    ['CREATE TABLE AS a query in parentheses names no source of its own', 'CREATE TABLE dbo.w AS (SELECT a.id FROM dbo.a a)', { s: ['dbo.a'], t: ['dbo.w'] }],
+    ['inserted in OUTPUT is no schema', 'UPDATE dbo.t SET a=1 OUTPUT inserted.pos.ToText()', { t: ['dbo.t'] }],
+  ],
+  'clauses of a table list': [
+    ['$PARTITION names no object', 'SELECT $PARTITION.pf(a) FROM dbo.S1', { s: ['dbo.S1'] }],
+    ['$PARTITION of another database names no object', 'SELECT Oth.$PARTITION.pf(a) FROM dbo.S1', { s: ['dbo.S1'] }],
+    ['an unquoted part does not start with $', 'INSERT INTO dbo.$Foo VALUES (1); SELECT * FROM dbo.$Bar, dbo.S1$, dbo.[$S2]', { s: ['dbo.S1$', 'dbo.$S2'] }],
+    ['a column behind ON is no alias', 'UPDATE T2 SET a = 1 FROM dbo.T1 JOIN dbo.T2 ON id = T1.id', { s: ['dbo.T1', 'dbo.T2'], t: ['dbo.T2'] }],
+    ['an unnamed $( ) behind a schema names nothing', 'SELECT * FROM dbo.$(Tab)', {}],
+    ['TABLESAMPLE SYSTEM is no alias', 'DELETE a FROM dbo.a TABLESAMPLE SYSTEM (10 ROWS)', { s: ['dbo.a'], m: ['delete dbo.a'] }],
+    ['the words behind FOR SYSTEM_TIME are no alias', 'SELECT h.shape.Area() FROM dbo.w FOR SYSTEM_TIME ALL h', { s: ['dbo.w'] }],
+    ['WITHIN GROUP goes on inside a join condition', "SELECT 1 FROM dbo.a JOIN dbo.b ON b.x = STRING_AGG(a.x, ',') WITHIN GROUP (ORDER BY a.x), dbo.d", { s: ['dbo.a', 'dbo.b', 'dbo.d'] }],
+    ['a column named data is not the DATA argument of PREDICT', 'SELECT * FROM PREDICT(MODEL = (SELECT data FROM dbo.models), DATA = dbo.d AS x) WITH (s float) AS p', { s: ['dbo.models', 'dbo.d'] }],
+    ['a join straight behind ON keeps its table', 'SELECT * FROM dbo.A a JOIN dbo.B b ON JOIN dbo.T1 ON 1=1', { s: ['dbo.A', 'dbo.B', 'dbo.T1'] }],
+  ],
+  'a change through a join': [
+    ['the column names its table with the schema', 'WITH c AS (SELECT sales.T1.a FROM dbo.T1 JOIN sales.T1 ON 1=1) UPDATE c SET a=1', { s: ['dbo.T1', 'sales.T1'], t: ['sales.T1'] }],
+    ['a column that two joined tables can name writes none', 'WITH c AS (SELECT T1.a FROM dbo.T1 JOIN sales.T1 ON 1=1) UPDATE c SET a=1', { s: ['dbo.T1', 'sales.T1'] }],
+  ],
 };
 
 describe.each(Object.entries(MATRIX))('%s', (_group, rows) => {
@@ -334,33 +355,33 @@ describe('case-sensitive catalogs keep identifier case for the fixed constructs'
   });
 });
 
+/**
+ * Characters the regular-expression engine reads while parsing: per `exec`, from where the search
+ * starts (`lastIndex` for a global or sticky pattern, else 0) to where it ends, at least one. It
+ * counts work instead of time, so machine load cannot change it, and it sees a pattern that
+ * rescans the body from the start as well as a call made once per token.
+ */
+const scanned = (sql: string, run = (): unknown => parseSqlBody(PARSE_RULES, sql)): number => {
+  const exec = RegExp.prototype.exec;
+  let total = 0;
+  RegExp.prototype.exec = function (this: RegExp, text: string) {
+    const from = this.global || this.sticky ? this.lastIndex : 0;
+    const match = exec.call(this, text);
+    total += Math.max(1, (match ? match.index + match[0].length : this.sticky ? from : text.length) - from);
+    return match;
+  };
+  try {
+    run();
+  } finally {
+    RegExp.prototype.exec = exec;
+  }
+  return total;
+};
+
 describe('the ANSI-89 comma-list scan is linear in the size of the body', () => {
   const SIZES_KB = [25, 50, 100, 200];
   // doubling the body doubles linear work (ratio 2); a quadratic scan quadruples it
   const MAX_RATIO_PER_DOUBLING = 2.5;
-
-  /**
-   * Characters the regular-expression engine reads while parsing: per `exec`, from where the search
-   * starts (`lastIndex` for a global or sticky pattern, else 0) to where it ends, at least one. It
-   * counts work instead of time, so machine load cannot change it, and it sees a pattern that
-   * rescans the body from the start as well as a call made once per token.
-   */
-  const scanned = (sql: string): number => {
-    const exec = RegExp.prototype.exec;
-    let total = 0;
-    RegExp.prototype.exec = function (this: RegExp, text: string) {
-      const from = this.global || this.sticky ? this.lastIndex : 0;
-      const match = exec.call(this, text);
-      total += Math.max(1, (match ? match.index + match[0].length : this.sticky ? from : text.length) - from);
-      return match;
-    };
-    try {
-      parseSqlBody(PARSE_RULES, sql);
-    } finally {
-      RegExp.prototype.exec = exec;
-    }
-    return total;
-  };
 
   const body = (unit: string, kb: number) => unit.repeat(Math.ceil(kb * 1024 / unit.length));
   const inputs: Array<[string, (kb: number) => string]> = [
@@ -415,5 +436,171 @@ describe('the external-reference scan is linear in the size of the body', () => 
       if (previous) expect(current / Math.max(previous, FLOOR_MS)).toBeLessThan(MAX_RATIO_PER_DOUBLING);
       previous = current;
     }
+  }, 120_000);
+});
+
+// A shape or documented limit: name, SQL, links, package dependencies.
+type Row = [shape: string, sql: string, links: string, listed?: string];
+
+/** Documented limits, and forms a change must not break. */
+const KEPT: Row[] = [
+  ['limit: a call without schema needs the package', 'EXEC uspA', ''],
+  ['limit: a call without schema, with the package dependency', 'EXEC uspA', 'p>uspa:exec', 'uspA'],
+  ['limit: a table without schema needs the package', 'SELECT * FROM T1', ''],
+  ['limit: a table without schema, with the package dependency', 'SELECT * FROM T1', 't1>p', 'T1'],
+  ['limit: RENAME OBJECT', 'CREATE TABLE dbo.T2 WITH (DISTRIBUTION = ROUND_ROBIN) AS SELECT * FROM dbo.S1; RENAME OBJECT dbo.T2 TO T1', 'p>t2 s1>p'],
+  ['text limit: WRITETEXT', "WRITETEXT dbo.S1.a @p 'x'", ''],
+  ['text limit: UPDATETEXT', "UPDATETEXT dbo.S1.a @p 0 0 'x'", ''],
+  ['text limit: READTEXT', 'READTEXT dbo.S1.a @p 0 10', ''],
+  ['remote limit: CREATE REMOTE TABLE', "CREATE REMOTE TABLE Db9.dbo.T1 AT ('Data Source = x') AS SELECT * FROM dbo.S1", 's1>p'],
+  ['limit: no node behind OPENDATASOURCE', "SELECT * FROM OPENDATASOURCE('MSOLEDBSQL', 'x').Db1.dbo.S9 q", ''],
+  ['limit: a function in an EVENT SESSION', 'CREATE EVENT SESSION s ON SERVER ADD EVENT sqlserver.sql_statement_completed (WHERE dbo.fn(1) = 1)', 'fn>p'],
+  ['limit: joining CTE with SELECT *', 'WITH c AS (SELECT * FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET a = 1', 's1>p t1>p'],
+  ['limit: joining CTE, column without table', 'WITH c AS (SELECT a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET a = 1', 's1>p t1>p'],
+  ['limit: DELETE with a WHERE that names no column', 'DELETE FROM dbo.T1 WHERE 1 = 1', 'p>t1:delete t1>p'],
+  ['limit: DELETE with an uncorrelated EXISTS', 'DELETE FROM dbo.T1 WHERE EXISTS (SELECT 1 FROM dbo.S1)', 'p>t1:delete s1>p t1>p'],
+  ['limit: DELETE WHERE CURRENT OF', 'DELETE FROM dbo.T1 WHERE CURRENT OF GLOBAL cur', 'p>t1:delete t1>p'],
+  ['UPDATE shows the write only', 'UPDATE dbo.T1 SET a = a + 1 WHERE b = 1', 'p>t1'],
+  ['DELETE without FROM and WHERE', 'DELETE dbo.T1', 'p>t1:delete'],
+  ['DELETE of a name without schema', 'DELETE FROM T1', 'p>t1:delete', 'T1'],
+  ['DELETE with WHERE reads', 'DELETE FROM dbo.T1 WHERE a = 1', 'p>t1:delete t1>p'],
+  ['DELETE with WHERE on an alias reads', 'DELETE t FROM dbo.T1 AS t WHERE t.a = 1', 'p>t1:delete t1>p'],
+  ['DELETE with OUTPUT deleted reads', 'DELETE FROM dbo.T1 OUTPUT deleted.a INTO dbo.T2 (a)', 'p>t1:delete p>t2 t1>p'],
+  // a changed table is read where MAIN shows it
+  ['DELETE FROM', 'DELETE FROM dbo.T1', 'p>t1:delete t1>p'],
+  ['DELETE TOP', 'DELETE TOP (1) FROM dbo.T1', 'p>t1:delete t1>p'],
+  ['DELETE through an alias', 'DELETE t FROM dbo.T1 AS t', 'p>t1:delete t1>p'],
+  ['DELETE with a join that names no column of the target', 'DELETE t FROM dbo.T1 AS t JOIN dbo.S1 s ON s.a = 1', 'p>t1:delete s1>p t1>p'],
+  ['DELETE with OUTPUT without deleted', 'DELETE FROM dbo.T1 OUTPUT 1 AS one', 'p>t1:delete t1>p'],
+  ['DELETE with WHERE without FROM', 'DELETE dbo.T1 WHERE a = 1', 'p>t1:delete'],
+  ['DELETE with WHERE without FROM or schema', 'DELETE T1 WHERE a = 1', 'p>t1:delete', 'T1'],
+  ['DELETE with OUTPUT deleted without FROM', 'DELETE dbo.T1 OUTPUT deleted.a', 'p>t1:delete'],
+  // names only in DDL: a dependency the database reports stays a link, as it was
+  ['SWITCH', 'ALTER TABLE dbo.S1 SWITCH TO dbo.T1', 's1>p t1>p', 'S1 T1'],
+  ['SYSTEM_VERSIONING', 'ALTER TABLE dbo.T1 SET (SYSTEM_VERSIONING = OFF)', 't1>p', 'T1'],
+  ['REFERENCES', 'CREATE TABLE dbo.D (a int REFERENCES dbo.T1 (a))', 'd>p t1>p', 'D T1'],
+  ['SWITCH of a table also read', 'ALTER TABLE dbo.S1 SWITCH TO dbo.T1; SELECT a FROM dbo.S1', 's1>p t1>p', 'S1 T1'],
+];
+
+/** Statements, names and clauses as SQL Server writes them. */
+const FORMS: Row[] = [
+  ['a schema named like a system database', 'SELECT * FROM model.Customer', 'model.customer>p'],
+  ['db..T of another database, whose schema would be a guess', 'INSERT INTO Db1..Gone (a) SELECT a FROM dbo.S1', 's1>p'],
+  ['VECTOR_SEARCH', "SELECT * FROM VECTOR_SEARCH(TABLE = dbo.S1 AS t, COLUMN = v, SIMILAR_TO = @q, METRIC = 'cosine', TOP_N = 5) AS s", 's1>p'],
+  ['nested CASE in ON', 'SELECT 1 FROM dbo.S1 a JOIN dbo.S2 b ON CASE WHEN a.x = 1 THEN CASE WHEN b.y = 1 THEN 1 END END = 1, dbo.D', 'd>p s1>p s2>p'],
+  ['space before a hint', `SELECT * FROM dbo.S1 WITH${' '.repeat(20)}(NOLOCK), dbo.D`, 'd>p s1>p'],
+  ['alias output', 'SELECT * FROM dbo.S1 s JOIN dbo.T1 output ON s.id = output.id, dbo.D', 'd>p s1>p t1>p'],
+  ['alias apply', 'UPDATE apply SET a = 1 FROM dbo.T1 apply', 'p>t1 t1>p'],
+  ['OVER inside ON', 'SELECT 1 FROM dbo.S1 a JOIN dbo.S2 b ON COUNT(*) OVER (ORDER BY a.x) = b.y, dbo.D', 'd>p s1>p s2>p'],
+  ['write through a parenthesised join', 'UPDATE b SET v = 1 FROM (dbo.T1 a JOIN dbo.T2 b ON a.id = b.id)', 'p>t2 t1>p t2>p'],
+  ['CTE named like a table', 'WITH T1 AS (SELECT a FROM dbo.S1) SELECT * FROM T1; SELECT * FROM T1; UPDATE T1 SET a = 1', 'p>t1 s1>p t1>p', 'S1 T1'],
+  ['comma after FOR SYSTEM_TIME', 'SELECT * FROM dbo.S1 FOR SYSTEM_TIME ALL a, dbo.S2 b', 's1>p s2>p'],
+  ['comma after TABLESAMPLE', 'SELECT * FROM dbo.S1 TABLESAMPLE (10 PERCENT), dbo.S2', 's1>p s2>p'],
+  ['alias glued to a name', 'SELECT * FROM dbo.S1[s]', 's1>p'],
+  ['AS glued to a name', 'UPDATE c SET a = 1 FROM [dbo].[T1]AS c', 'p>t1 t1>p'],
+  ['number glued to a keyword', 'SELECT s.a FROM dbo.S1 s JOIN dbo.T1 t ON t.a > 1.5ORDER BY s.a, s.b', 's1>p t1>p'],
+  ['MERGE longer than 5,000 characters', `MERGE dbo.T1 AS t${' '.repeat(6000)}USING dbo.S1 AS s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.a = s.a;`, 'p>t1 s1>p'],
+  ['write through a function', 'UPDATE x SET a = 1 FROM dbo.fn(1) x', 'fn>p p>fn'],
+  ['ODBC outer join', 'SELECT * FROM {oj dbo.S1 LEFT OUTER JOIN dbo.S2 ON 1 = 1}', 's1>p s2>p'],
+  ['PREDICT', 'SELECT * FROM PREDICT(MODEL = @m, DATA = dbo.S1 AS d) WITH (s float) AS p', 's1>p'],
+  ['comma after OPENDATASOURCE', "SELECT * FROM OPENDATASOURCE('MSOLEDBSQL', 'x').Db1.dbo.S9 q, dbo.S1", 's1>p'],
+  ['EXEC name glued to a string', "EXEC dbo.P1'x'", 'p>p1:exec'],
+  ['AS CLONE OF', 'CREATE TABLE dbo.T1 AS CLONE OF dbo.S1', 'p>t1 s1>p'],
+  ['COPY INTO glued to quotes', "COPY INTO[dbo].[T1](a)FROM'https://x/y.csv'", 'https://x/y.csv>p p>t1'],
+  ['BULK INSERT, blanks in the name', "BULK INSERT dbo . T1 FROM 'https://x/y.csv'", 'https://x/y.csv>p p>t1'],
+  ['a name followed by ]', ';WITH d AS (SELECT id FROM dbo.T1) UPDATE d] SET id = 1', 't1>p', 'T1'],
+  ['an unclosed quote takes the rest', "SELECT * FROM dbo.S1; SELECT 'x FROM dbo.T1", 's1>p'],
+  ['comma after FOR PATH', 'SELECT 1 FROM dbo.S1 AS a, dbo.S2 FOR PATH AS e, dbo.S3 FOR PATH AS b WHERE MATCH(SHORTEST_PATH(a(-(e)->b)+))', 's1>p s2>p s3>p'],
+  ['comma after ::fn()', 'SELECT * FROM ::fn_listextendedproperty(NULL, NULL, NULL, NULL, NULL, NULL, NULL) p, dbo.S1', 's1>p'],
+  ['DROP SENSITIVITY CLASSIFICATION', 'DROP SENSITIVITY CLASSIFICATION FROM dbo.T1.a', ''],
+  ['DROP SIGNATURE', 'DROP SIGNATURE FROM dbo.P1 BY CERTIFICATE c', ''],
+  ['SEMANTICKEYPHRASETABLE', 'SELECT * FROM SEMANTICKEYPHRASETABLE(dbo.S1, *)', 's1>p'],
+  ['INSERT BULK', 'INSERT BULK dbo.T1 (a int)', 'p>t1'],
+  ['CREATE AGGREGATE', 'CREATE AGGREGATE dbo.ag (@v int) RETURNS int EXTERNAL NAME asm.cls', ''],
+  ['CREATE SECURITY POLICY', 'CREATE SECURITY POLICY dbo.sp ADD FILTER PREDICATE dbo.fn(a) ON dbo.T1', 'fn>p'],
+  ['ALTER SECURITY POLICY', 'ALTER SECURITY POLICY dbo.sp ADD BLOCK PREDICATE dbo.fn(a) ON dbo.T1 AFTER INSERT', 'fn>p'],
+];
+
+const JOINED_WRITES: Row[] = [
+  ['UPDATE through a joining CTE', 'WITH c AS (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET a = 1', 'p>t1 s1>p t1>p'],
+  ['INSERT through a joining CTE', 'WITH c AS (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) INSERT INTO c (a) VALUES (1)', 'p>t1 s1>p t1>p'],
+  ['MERGE through a joining CTE', 'WITH c AS (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN UPDATE SET c.a = u.a;', 'p>t1 s1>p s2>p t1>p'],
+  ['CTE with CROSS APPLY', 'WITH c AS (SELECT t.a FROM dbo.T1 t CROSS APPLY (SELECT 1 x) y) UPDATE c SET a = 1', 'p>t1 t1>p'],
+  ['the written column names the table', 'WITH c AS (SELECT t.a, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET b = 1', 'p>s1 s1>p t1>p'],
+  ['UPDATE through a joining subquery', 'UPDATE x SET a = 1 FROM (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) x', 'p>t1 s1>p t1>p'],
+  ['UPDATE through a joining APPLY', 'UPDATE x SET a = 1 FROM dbo.D d CROSS APPLY (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = d.id) x', 'd>p p>t1 s1>p t1>p'],
+];
+
+const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
+  expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
+
+describe('documented limits and kept links', () => {
+  it.each(KEPT)('%s', expectLinks);
+});
+
+describe('links of statements, names and clauses', () => {
+  it.each(FORMS)('%s', expectLinks);
+});
+
+describe('links of a write through a query that joins', () => {
+  it.each(JOINED_WRITES)('%s', expectLinks);
+});
+
+describe('damaged SQL', () => {
+  const bodies = [
+    "WITH c AS (SELECT id FROM dbo.T1) UPDATE x SET a = CASE WHEN x.b = 'y' THEN 1 ELSE 2 END FROM dbo.T2 x JOIN c ON c.id = x.id;",
+    'INSERT INTO [dbo].[T1] (a) SELECT s.a FROM (dbo.S1 s JOIN dbo.S2 t ON t.id = s.id) WHERE s.a IN (SELECT a FROM dbo.S3); EXEC dbo.P1 @x = 1',
+    'MERGE dbo.T1 AS t USING (SELECT id, dbo.fn(id) v FROM dbo.S1) s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.a = s.v OUTPUT inserted.a INTO dbo.T2 (a);',
+  ];
+  const next = '\n; SELECT * FROM dbo.N1; UPDATE dbo.N2 SET a = 1';
+  /** The body cut behind every token. */
+  const cuts = (sql: string) => [...sql.matchAll(/'[^']*'|\[[^\]]*\]|\w+|\S/g)].map(m => sql.slice(0, m.index + m[0].length));
+  const plain = (sql: string) => sql.toLowerCase().replace(/[[\]]/g, '');
+  /** Names of links that the text does not hold, as `dbo.name` or `dbo.name(`. */
+  const invented = (links: string[], text: string) => links.flatMap(link => link.split(/[>:]/).slice(0, 2))
+    .filter(name => name !== 'p' && !plain(text).includes(name.includes('.') ? name : `dbo.${name}`));
+
+  const findsNext = (sql: string) => {
+    const lost = cuts(sql).flatMap(cut => ['', ' ('].map(open => cut + open + next)).filter(text => {
+      const links = linksOfBody(PARSE_RULES, text);
+      return !links.includes('n1>p') || !links.includes('p>n2') || invented(links, text).length > 0;
+    });
+    expect(lost).toEqual([]);
+  };
+  it.each(bodies)('finds the statements behind a cut or an open parenthesis: %s', findsNext);
+  it.each([
+    "SELECT * FROM dbo.S1 a WHERE a.x IS DISTINCT FROM a.y AND TRIM('x' FROM a.b) = 'y'",
+  ])('finds them behind a cut operand FROM: %s', findsNext);
+
+  it.each(bodies)('reads nothing behind an open quote, bracket or comment: %s', sql => {
+    const wrong = cuts(sql).flatMap(cut => [" '", ' [', ' /*'].flatMap(open => {
+      const names = invented(linksOfBody(PARSE_RULES, cut + open + next), cut);
+      return names.length > 0 ? [`${cut}${open} -> ${names.join(' ')}`] : [];
+    }));
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('the statement reader is linear in the size of the body', () => {
+  /** Tokens taken and table-list entries visited, as the parser reports them in `steps`. */
+  const steps = (sql: string): number => {
+    const parsed: object = parseSqlBody(PARSE_RULES, sql);
+    return 'steps' in parsed && typeof parsed.steps === 'number' ? parsed.steps : Number.NaN;
+  };
+
+  it.each([
+    'SET x ON ', 'WITH a AS ( ', '(', 'CASE ', 'UPDATE TOP (', 'FROM (a JOIN ', 'FROM a, ', 'a.b(', ') ', 'END ', '; ',
+    'MERGE a ', 'CREATE TABLE a AS ', 'WITH a AS (SELECT 1 FROM a) UPDATE a SET b=1 FROM a, a ', 'UPDATE a SET b=1 FROM (',
+    "'", '[', '/*', "EXEC ('UPDATE a SET b=1 FROM a, a ') ", `EXEC ('${'SELECT a FROM b; '.repeat(200)}') `,
+  ])('%j', unit => {
+    expect(steps('SELECT a FROM dbo.S1')).toBeGreaterThanOrEqual(4);
+    // regex characters plus reader steps, so neither a rescan nor a repeated list walk stays unseen
+    const work = [50, 100, 200].map(kb => {
+      const sql = unit.repeat(Math.ceil(kb * 1024 / unit.length));
+      let taken = 0;
+      return scanned(sql, () => { taken = steps(sql); }) + taken;
+    });
+    expect(work[1] / work[0]).toBeLessThan(2.5);
+    expect(work[2] / work[1]).toBeLessThan(2.5);
   }, 120_000);
 });

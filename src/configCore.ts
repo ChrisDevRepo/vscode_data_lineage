@@ -40,7 +40,7 @@ export type AiOutputTemplatesConfig = z.infer<typeof AiOutputTemplatesConfigSche
 
 /** Shape of `assets/defaultParseRules.yaml` and any custom overlay file. */
 const RawParseRulesYamlSchema = z.object({
-  rules: z.array(z.record(z.string(), z.any())).optional(),
+  rules: z.array(z.unknown()).optional(),
 }).passthrough();
 
 /**

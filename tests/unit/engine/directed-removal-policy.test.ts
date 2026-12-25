@@ -4,6 +4,8 @@ import { makeGraph } from '../helpers/testUtils';
 import { analyzeRemoval, type RemovalContext } from '../../../src/engine/graphGuards';
 import { canPruneTraceNode, traceRemovalSides } from '../../../src/engine/traceScope';
 import { TRACE_ALL_LEVELS } from '../../../src/engine/shared/bridgeContract';
+import { NavigationEngine } from '../../../src/ai/sm/smBase';
+import { buildModel } from '../ai-core/helpers/engineFixture';
 
 const graph = (pairs: Array<[string, string]>) => makeGraph(
   [...new Set(pairs.flat())].map(id => ({ id })), pairs,
@@ -28,6 +30,18 @@ describe('shared directed removal policy', () => {
 
   it('stops before a real shared join reached through a surviving arm', () => {
     expect(removal([...chain, ['B', 'X'], ['X', 'D']]).cutIds).toEqual([]);
+    // Votes alike: B's own route to C through table T replaces its prune, so X's is outvoted.
+    const { model, graph } = buildModel({ origin: 'dbo.a', nodes: [...'abtxc'].map(n => ({ id: `dbo.${n}`, type: n === 't' ? 'table' : 'view', columns: [] })),
+      edges: ['ab', 'ax', 'bc', 'bt', 'tc', 'xc'].map(([s, t]) => ({ source: `dbo.${s}`, target: `dbo.${t}`, type: 'body' })) });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    engine.init({ origin: 'dbo.a', question: 'q', analysisMode: 'bb', direction: 'downstream',
+      depthIntent: { upstream: { levels: 0, exactness: 'exact' }, downstream: { levels: 'all', exactness: 'exact' } } });
+    for (let focus = engine.getHopContext().focus_node; focus; focus = engine.getHopContext().focus_node) {
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }],
+        ...(['dbo.b', 'dbo.x'].includes(String(focus.id)) && { prune_neighbors: [{ id: 'dbo.c' }] }) })).toMatchObject({ ok: true });
+      if (focus.id === 'dbo.x') expect(engine.toJSON().engineInternals.pruneBallots).toContainEqual({ nodeId: 'dbo.c', votes: [{ senderId: 'dbo.b', vote: 'keep' }] });
+    }
+    expect(engine.toJSON().removedSet).toEqual([]);
   });
 
   it('cuts D/E after the last diamond arm leaves, even with the earlier arm already removed', () => {
@@ -111,4 +125,5 @@ describe('shared directed removal policy', () => {
     expect(canPruneTraceNode(g, 'A', new Set([...g.nodes(), 'missing']), 'missing', ['downstream'])).toEqual({ safe: false, reason: 'not-visible' });
     expect(canPruneTraceNode(g, 'missing', new Set([...g.nodes(), 'missing']), 'C', ['downstream'])).toEqual({ safe: false, reason: 'origin' });
   });
+
 });

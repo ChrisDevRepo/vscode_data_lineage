@@ -162,6 +162,7 @@ export function createLoadHandlers(
     const model = extractDacpacFiltered(parseRules(), dacpac.elements, new Set(schemas), dacpac.dspName, logger, {
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
+      databaseName: dacpac.databaseName,
     });
     if (isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);

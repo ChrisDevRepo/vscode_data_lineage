@@ -5,19 +5,21 @@
  * @packageDocumentation
  */
 
+/** System schemas, whose objects are never lineage nodes, in any database. */
+export const SYSTEM_SCHEMAS: ReadonlySet<string> = new Set(['sys', 'information_schema']);
+
 /**
- * Well-known system schemas whose objects must never appear as lineage nodes. `msdb`, `tempdb`,
- * `model` and `master` are system databases; their schemas (`dbo`, `sys`, ...) are commonly
- * referenced in stored procedures but are not user-defined data lineage.
+ * System databases, whose objects are never lineage nodes. Only the database part of a three- or
+ * four-part name names one: a user schema may be called `model`.
  */
-export const SYSTEM_SCHEMAS: Set<string> = new Set([
-  'sys',
-  'information_schema',
-  'msdb',
-  'tempdb',
-  'model',
-  'master'
-]);
+export const SYSTEM_DATABASES: ReadonlySet<string> = new Set(['master', 'model', 'msdb', 'tempdb']);
+
+/** The compatibility views of SQL Server, which `dbo` also reaches, as in `dbo.sysobjects`. */
+export const COMPATIBILITY_VIEWS: ReadonlySet<string> = new Set(('sysaltfiles syscacheobjects syscharsets syscolumns '
+  + 'syscomments sysconfigures sysconstraints syscurconfigs sysdatabases sysdepends sysdevices sysfilegroups '
+  + 'sysfiles sysforeignkeys sysfulltextcatalogs sysindexes sysindexkeys syslanguages syslockinfo syslogins '
+  + 'sysmembers sysmessages sysobjects sysoledbusers sysopentapes sysperfinfo syspermissions sysprocesses '
+  + 'sysprotects sysreferences sysremotelogins sysservers systypes sysusers').split(' '));
 
 /**
  * Methods of built-in types such as XML, JSON, `HierarchyID`, `Geometry` or `Geography`.
@@ -49,8 +51,5 @@ export const CLR_TYPE_METHODS: Set<string> = new Set([
   'stlinefromtext', 'stlinefromwkb', 'stpolyfromtext', 'stpolyfromwkb',
   'stgeomcollfromtext', 'stgeomcollfromwkb',
 
-  'makevalid', 'reduce', 'bufferwithtolerance', 'write',
-  'envelopeangle', 'envelopecenter', 'numrings', 'ringn', 'reorientobject', 'instanceof', 'asgml',
-  'astextzm', 'bufferwithcurves', 'curvetolinewithtolerance', 'isvaliddetailed', 'shortestlineto',
-  'stcurven', 'stcurvetoline',
+  'makevalid', 'reduce', 'bufferwithtolerance',
 ]);

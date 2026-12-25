@@ -225,7 +225,7 @@ All keys start with `dataLineageViz.`. See [chat and model setup](#chat-and-mode
 | `overview.enabled` | on | Allows Schema View. Off keeps every load in Object View and disables the Schema View toggle. |
 | `overview.threshold` | 150 (10–1000) | Object count above which a new load starts in Schema View. Values above `renderLimit` count as `renderLimit`. |
 | `overview.schemaDoubleClickBehavior` | `expandOnly` | `expand` adds the double-clicked schema to the expanded schemas; `expandOnly` makes it the only expanded one. |
-| `parseRulesFile` | empty | Path to custom [parse rules](PARSE_RULES.md). Empty uses the built-in rules. |
+| `parseRulesFile` | empty | Path to your own [parse rules](PARSE_RULES.md). A rule adds links to what the extension reads itself, or replaces the reading of chosen objects; empty means no rule. |
 
 #### Database connection
 

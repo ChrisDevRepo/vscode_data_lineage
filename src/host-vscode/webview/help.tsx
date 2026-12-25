@@ -48,7 +48,7 @@ export function createHelpContent(host: HostTransport, logoUri?: string, chatEna
           title: 'Customization',
           cards: [
             { title: 'DMV Queries', body: <>Customize the SQL used for database import. <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/DMV_QUERIES.md" openExternal={openExternal}>Guide ↗</ExtLink></> },
-            { title: 'Parse Rules', body: <>Customize the regex rules that extract dependencies from SQL bodies. <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PARSE_RULES.md" openExternal={openExternal}>Guide ↗</ExtLink></> },
+            { title: 'Parse Rules', body: <>Add your own regex rules for links that the SQL alone does not give. <ExtLink url="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PARSE_RULES.md" openExternal={openExternal}>Guide ↗</ExtLink></> },
           ],
           footer: <>
             Search <code className="font-mono px-1 py-0.5 rounded-sm ln-kbd">dataLineageViz</code> in VS Code Settings for all options{openExternal && <>, described in the{' '}

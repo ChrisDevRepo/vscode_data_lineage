@@ -5,22 +5,22 @@
  *   parseAiOutputTemplatesYaml — real assets/aiOutputTemplates.yaml parses; every
  *     REQUIRED_AI_TEMPLATE_KEYS entry present with a non-empty instruction; schemaVersion
  *     readable; negative cases (scalar-under-key rejected, bare schemaVersion accepted)
- *   parseParseRulesYaml — real assets/defaultParseRules.yaml parses with a non-empty rules[]
+ *   custom parse rules — mistakes and rules of the former format give one warning; debug lines
  *   clampDeclaredNumericSetting — numeric settings are held to their package.json min/max
  */
 
 import { readFileSync } from 'fs';
-import { describe, it, expect } from 'vitest';
-import { rootPath } from '../helpers/testUtils';
+import { describe, it, expect, vi } from 'vitest';
+import { rootPath, linksOfBody } from '../helpers/testUtils';
 import {
   clampDeclaredNumericSetting,
   readDeclaredNumericSetting,
   parseAiOutputTemplatesYaml,
-  parseParseRulesYaml,
   REQUIRED_AI_TEMPLATE_KEYS,
 } from '../../../src/configCore';
 import { createConfigLoader } from '../../../src/configLoader';
 import { AI_TEMPLATE_SCHEMA_VERSION } from '../../../src/ai/session/types';
+import { Logger } from '../../../src/utils/log';
 
 describe('custom YAML loading', () => {
   it('uses the configured DMV queries even when the host cannot save the resolved path', async () => {
@@ -38,6 +38,80 @@ describe('custom YAML loading', () => {
     expect(await loader.loadDmvQueries()).toEqual([
       { name: 'schema-preview', phase: 1, sql: "SELECT 'custom' AS schema_name FROM sys.schemas" },
     ]);
+  });
+});
+
+describe('custom parse rules warnings', () => {
+  const text = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
+  const own = { name: 'own_rule', objects: ['dbo\\.p'], source: 'READ_LATEST (\\S+)' };
+  async function load(rules: readonly unknown[], key = 'rules') {
+    const warnings: string[] = [], log = vi.fn(), debug = vi.fn();
+    const file = (content: string) => ({ path: 'rules.yaml', read: async () => content });
+    const custom = () => ({ name: 'own', path: 'own', file: file(JSON.stringify({ [key]: rules })) });
+    const loaded = await createConfigLoader({ bundled: () => file(text), custom },
+      Logger.create({ debug, info: log, warn: log, error: log }, 'Config'),
+      { warning: message => { warnings.push(message); }, error: log, info: log }).loadParseRules();
+    expect(`${warnings}${log.mock.calls}${debug.mock.calls}`).not.toContain('READ_LATEST');
+    return { warnings, rules: loaded!.rules, info: log.mock.calls.flat(), debug: debug.mock.calls.flat() };
+  }
+  const warningsFor = async (rules: readonly unknown[]) => (await load(rules)).warnings;
+
+  it.each([
+    ['Unterminated group', { source: 'READ_LATEST (' }], ['"flags"', { flags: 'gq' }],
+    ['"category"', { category: 'sink' }], ['"priority"', { priority: 1 }], ['"enable"', { enable: false }],
+    ["'source' or 'target' is missing", { source: undefined }], ['objects', { objects: undefined }],
+    ['objects', { objects: [] }], ['name', { name: '' }], ['replace', { replace: 'yes' }],
+    ['verify', { verify: 0 }], ['target', { target: '' }],
+  ])('gives one warning with rule and reason: %s', async (reason, mistake) => {
+    const warnings = await warningsFor([{ ...own, ...mistake }]);
+    expect(warnings).toEqual([expect.stringContaining('name' in mistake ? 'rule 1' : 'own_rule')]);
+    expect(warnings[0]).toContain(reason);
+  });
+
+  it('keeps the other rules beside a faulty one', async () => {
+    const { rules, warnings } = await load([{ ...own, name: 'broken', source: '(' }, 'no object', own]);
+    expect(rules.map(rule => rule.name)).toEqual(['own_rule']);
+    expect(warnings).toEqual([expect.stringMatching(/broken: .*rule 2: /)]);
+  });
+
+  it('shows the fields of a rule when it leaves out a rule of an old file', async () => {
+    const former = ['clean_sql', 'extract_cetas', 'extract_ctas']
+      .map(name => ({ name, priority: 1, category: 'source', flags: 'gi', pattern: 'READ_LATEST (\\w+)' }));
+    const warnings = await warningsFor(former);
+    expect(warnings).toEqual([expect.stringMatching(/clean_sql: .*extract_cetas: .*extract_ctas: /)]);
+    expect(warnings[0]).toContain('name, objects, source or target, replace and verify (docs/PARSE_RULES.md)');
+  });
+
+  it('warns about a file without a list of rules', async () => {
+    const { warnings } = await load([own], 'rule');
+    expect(warnings).toEqual([expect.stringContaining('Custom parse rules invalid')]);
+    // the shipped file holds no rule, so none stands in
+    expect(warnings[0]).not.toContain('built-in');
+  });
+
+  it('logs the number of rules and per rule its switches and object entries', async () => {
+    const { info, debug } = await load([own, { ...own, name: 'other', replace: true, verify: false, objects: ['a', 'b'] }]);
+    expect(info).toEqual(expect.arrayContaining([expect.stringContaining('2 loaded')]));
+    expect(debug).toEqual(expect.arrayContaining([
+      expect.stringContaining('Parse rule own_rule: replace false, verify true, 1 objects entries'),
+      expect.stringContaining('Parse rule other: replace true, verify false, 2 objects entries'),
+    ]));
+  });
+
+  const rule = (category: string, pattern: string, extra = {}) =>
+    ({ name: 'own_rule', priority: 60, category, flags: 'gi', pattern, ...extra });
+  const narrowed = { ...rule('source', 'NEVER (\\w+)'), name: 'extract_sources_ansi' };
+  const strip = { ...rule('preprocessing', 'FROM', { replacement: '' }), name: 'own_strip' };
+  it.each([
+    ['a switched-off built-in rule', [{ ...narrowed, enabled: false }], ['extract_sources_ansi']],
+    ['a narrowed built-in rule', [narrowed], ['extract_sources_ansi']],
+    ['an own preprocessing rule', [strip], ['own_strip']],
+    ['both', [narrowed, strip], ['extract_sources_ansi', 'own_strip']],
+  ])('ignores %s with one notice that names it', async (_case, mine, named) => {
+    const { warnings, rules } = await load(mine);
+    expect(linksOfBody(rules, 'SELECT * FROM dbo.S2')).toEqual(['s2>p']);
+    expect(warnings).toHaveLength(1);
+    for (const name of named) expect(warnings[0]).toContain(name);
   });
 });
 
@@ -59,41 +133,6 @@ describe('parseAiOutputTemplatesYaml (assets/aiOutputTemplates.yaml)', () => {
   });
 
 
-});
-
-describe('parseParseRulesYaml (assets/defaultParseRules.yaml)', () => {
-  const text = readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8');
-
-  it('yields the full shipped rule inventory', () => {
-    const parsed = parseParseRulesYaml(text);
-    expect(parsed.rules?.map(rule => rule.name).sort()).toEqual([
-      'clean_sql',
-      'extract_bulk_from',
-      'extract_bulk_insert',
-      'extract_cetas',
-      'extract_copy_from',
-      'extract_copy_into',
-      'extract_ctas',
-      'extract_merge_using',
-      'extract_openrowset',
-      'extract_output_into',
-      'extract_select_into',
-      'extract_sources_ansi',
-      'extract_sources_change_fulltext',
-      'extract_sources_tsql_apply',
-      'extract_sp_calls',
-      'extract_targets_dml',
-      'extract_udf_calls',
-      'extract_update_alias_target',
-    ]);
-  });
-
-  it('gives every shipped rule a global regex flag', () => {
-    const parsed = parseParseRulesYaml(text);
-    for (const rule of parsed.rules ?? []) {
-      expect(rule.flags, `${rule.name} flags`).toContain('g');
-    }
-  });
 });
 
 describe('AiOutputTemplatesConfigSchema negative/positive cases', () => {

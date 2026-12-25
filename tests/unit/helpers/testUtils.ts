@@ -10,7 +10,8 @@ import { fileURLToPath } from 'url';
 import * as yaml from 'js-yaml';
 import Graph from 'graphology';
 import { compileParseRules } from '../../../src/engine/sqlBodyParser';
-import type { RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
+import type { CompiledParseRules, RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
+import { buildModel } from '../../../src/engine/modelBuilder';
 import { extractDacpac } from '../../../src/engine/dacpacExtractor';
 import { computeSchemas } from '../../../src/engine/shared/modelSchemas';
 import type { DatabaseModel } from '../../../src/engine/types';
@@ -69,6 +70,32 @@ export function makeDmvResult(
     isNull: value === null,
   })));
   return { rowCount: rows.length, columnInfo, rows };
+}
+
+// ─── Links of a body ─────────────────────────────────────────────────────────
+
+/** The links of a model as `from>to`, lower case without `dbo.`, with `:exec` or a delete mark. */
+export function linksOf(model: DatabaseModel): string[] {
+  const names = new Map(model.nodes.map(n => [n.id, n.externalUrl ?? n.id.replace(/[[\]]/g, '').replace(/^dbo\./i, '')]));
+  return model.edges.map(e => {
+    const mark = e.truncateOnly ? ':truncate' : e.deleteOnly ? ':delete' : e.type === 'exec' ? ':exec' : '';
+    return `${names.get(e.source)}>${names.get(e.target)}${mark}`.toLowerCase();
+  }).sort();
+}
+
+const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
+const CATALOG = ([
+  ['table', 'dbo.T1 dbo.T2 dbo.S1 dbo.S2 dbo.S3 dbo.D dbo.N1 dbo.N2 s.b model.Customer'],
+  ['function', 'dbo.fn dbo.ag'],
+  ['procedure', 'dbo.P1 dbo.uspA'],
+] as const).flatMap(([type, names]) => names.split(' ').map(name => ({ fullName: bracket(name), type })));
+
+/** Links of procedure `dbo.p` with this body; `listed` names the package dependencies of `dbo`. */
+export function linksOfBody(rules: CompiledParseRules, bodyScript: string, listed = ''): string[] {
+  const objects = [{ fullName: '[dbo].[p]', type: 'procedure' as const, bodyScript }, ...CATALOG];
+  const deps = listed.split(' ').filter(Boolean)
+    .map(name => ({ sourceName: '[dbo].[p]', targetName: bracket(`dbo.${name}`) }));
+  return linksOf(buildModel(rules, objects, deps, objects));
 }
 
 // ─── Graph Helper ───────────────────────────────────────────────────────────

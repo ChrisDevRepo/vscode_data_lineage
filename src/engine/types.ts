@@ -8,6 +8,19 @@ export const OBJECT_TYPES = ['table', 'view', 'procedure', 'function', 'external
 export type ObjectType = typeof OBJECT_TYPES[number];
 
 /**
+ * The kinds of an external object. A `virtual` one has no definition, no columns and no local
+ * schema; `ref` marks those the switch for external references hides.
+ */
+export const EXTERNAL_KINDS = {
+  et: { icon: '⬢', label: 'External Table', virtual: false, ref: false },
+  file: { icon: '⬡', label: 'File Source', virtual: true, ref: true },
+  db: { icon: '⬡', label: 'Cross-Database', virtual: true, ref: true },
+  unverified: { icon: '⬡', label: 'Not verified: from rule, not in the loaded model', virtual: true, ref: false },
+} as const;
+export type ExternalKind = keyof typeof EXTERNAL_KINDS;
+export const isVirtual = (kind: ExternalKind | undefined): boolean => kind !== undefined && EXTERNAL_KINDS[kind].virtual;
+
+/**
  * Object types whose body carries lineage. Tables and externals expose columns and foreign keys,
  * not bodies, so they are excluded.
  */
@@ -38,7 +51,7 @@ export interface LineageNode {
   /** Columns of each unique constraint and index, each set once; a filter is last (`WHERE …`). */
   uniqueKeys?: string[][];
   /** Sub-classification for external objects. */
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
   /** Sanitized URL for file-based virtual nodes, shown in UI tooltips. */
   externalUrl?: string;
   /** Older IDs of the file's original URL spellings, for saved views. */
@@ -123,7 +136,7 @@ export type CatalogEntry = {
   schema: string;
   name: string;
   type: ObjectType;
-  externalType?: 'et' | 'file' | 'db'
+  externalType?: ExternalKind
 };
 
 /** O(1) adjacency by node ID: upstream (`in`) and downstream (`out`) neighbors, for tracing. */
@@ -450,7 +463,7 @@ export interface ExtractedObject {
   /** Columns of each unique constraint and unique index; a filtered one ends in `WHERE …`. */
   uniqueKeys?: string[][];
   /** Sub-classification for external references. */
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
 }
 
 /** Represents a raw dependency discovered during parsing. */
@@ -679,7 +692,7 @@ export type CustomNodeData = {
   outDegree: number;
   /** Highlight state applied by search, trace, or AI presentation. */
   highlighted?: boolean | 'yellow';
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
   externalUrl?: string;
   externalDatabase?: string;
   /** Definition not readable: the node has no edges and shows a warning marker. */

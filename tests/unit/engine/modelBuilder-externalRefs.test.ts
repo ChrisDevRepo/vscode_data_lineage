@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeNeighborSchemas, filterBySchemas } from '../../../src/engine/shared/modelFilters';
 import { buildModel } from '../../../src/engine/modelBuilder';
+import { compileExclusionMatcher } from '../../../src/utils/sql';
 import { PARSE_RULES } from '../helpers/testUtils';
 
 type BuildObject = Parameters<typeof buildModel>[1][number];
@@ -194,6 +195,105 @@ describe('cross-database references', () => {
   it('resolves a same-database reference locally when the local object exists (dacpac path)', () => {
     const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps);
     expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
+  });
+
+  it('keeps a three-part name of another database external, despite an equal local name', () => {
+    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps, undefined, 'Warehouse');
+    expect(built.nodes.find(node => node.externalType === 'db')?.id).toBe('[mydb].[dbo].[sales]');
+  });
+});
+
+describe('names of the own database', () => {
+  const build = (body: string, database?: string) => buildModel(PARSE_RULES, [
+    procedure('[dbo].[p]', body), table('[dbo].[T1]'),
+  ], [], undefined, database);
+  const links = (body: string, database?: string) =>
+    build(body, database).edges.map(edge => `${edge.source}>${edge.target}`);
+
+  it('leaves no object, link or mark for a missing object of the own database', () => {
+    const model = build('SELECT * FROM Warehouse.dbo.Gone; INSERT INTO Warehouse.dbo.Gone2 VALUES (1);'
+      + ' EXEC Warehouse.dbo.uspGone; SELECT * FROM [$(DatabaseName)].dbo.Gone', 'Warehouse');
+    expect(model.edges).toEqual([]);
+    expect(model.nodes.map(node => node.id)).toEqual(['[dbo].[p]', '[dbo].[t1]']);
+    expect(model.nodes[0].notLoaded).toBeUndefined();
+  });
+
+  it('gives a name of its own database what its two-part name gives, for an object not loaded', () => {
+    const unloaded: BuildObject[] = [table('[raw].[S]'), table('[raw].[T]'), table('[raw].[U]'),
+      procedure('[raw].[usp]', 'SELECT 1'),
+      { fullName: '[raw].[fn]', type: 'function' }];
+    const near = (database: string) => {
+      const loaded = procedure('[dbo].[p]', `SELECT ${database}raw.fn(1) FROM ${database}raw.S;`
+        + ` TRUNCATE TABLE ${database}raw.T; UPDATE ${database}raw.U SET a = 1; EXEC ${database}raw.usp;`);
+      const listed = [{ sourceName: '[dbo].[p]', targetName: `${database}raw.U` }];
+      return buildModel(PARSE_RULES, [loaded], listed, [loaded, ...unloaded], 'Warehouse').neighborIndex['[dbo].[p]'];
+    };
+    expect(near('Warehouse.')).toEqual(near(''));
+    expect(near('Warehouse.')).toEqual({ in: ['[raw].[s]', '[raw].[fn]'], out: ['[raw].[u]', '[raw].[usp]', '[raw].[t]'] });
+  });
+
+  it('without a database name takes a name the model holds for the local object, as before', () => {
+    expect(links('SELECT * FROM Any.dbo.T1')).toEqual(['[dbo].[t1]>[dbo].[p]']);
+    expect(links('SELECT * FROM Any.dbo.Gone')).toEqual(['[any].[dbo].[gone]>[dbo].[p]']);
+    expect(links('SELECT * FROM [$(DatabaseName)].dbo.Gone')).toEqual([]);
+    expect(links('SELECT * FROM master.dbo.T1')).toEqual([]);
+  });
+
+  it('gives a linked server without a database no link and no dot at the end of a name', () => {
+    expect(build('SELECT * FROM srv..dbo.T1', 'Warehouse').nodes.map(node => node.externalDatabase))
+      .toEqual([undefined, undefined]);
+  });
+});
+
+describe('what an external object shows', () => {
+  it.each(['D:\\data\\x.csv', 'HTTPS://Acct.example/data/My File.csv'])(
+    'keeps the path %s as written when nothing secret is cut', path => {
+      const model = buildModel(PARSE_RULES, [
+        procedure('[dbo].[p]', `BULK INSERT dbo.T1 FROM '${path}'`), table('[dbo].[T1]'),
+      ], []);
+      expect(model.nodes.find(node => node.externalType === 'file')?.externalUrl).toBe(path);
+    });
+
+  it('is not hidden by an exclusion pattern for a local schema', () => {
+    const model = buildModel(PARSE_RULES, [
+      procedure('[dbo].[p]', 'SELECT * FROM Other.dbo.T1 JOIN dbo.T1 t ON 1 = 1'), table('[dbo].[T1]'),
+    ], [], undefined, 'Warehouse');
+    const excluded = compileExclusionMatcher(['^dbo\\.'])!;
+    expect(model.nodes.filter(node => !excluded(node)).map(node => node.id)).toEqual(['[other].[dbo].[t1]']);
+  });
+
+  it('keeps the schema of an external table that is known but not loaded in the catalog', () => {
+    const external = { fullName: '[hr].[Remote]', type: 'external', externalType: 'et' } as BuildObject;
+    const model = buildModel(PARSE_RULES, [procedure('[dbo].[p]', 'SELECT * FROM hr.Remote')], [],
+      [procedure('[dbo].[p]', ''), external]);
+    expect(model.catalog['[hr].[remote]']).toMatchObject({ schema: 'hr', name: 'Remote', externalType: 'et' });
+  });
+});
+
+describe('what the database reports', () => {
+  const build = (bodyScript: string, listed: string[], type: 'procedure' | 'view' = 'procedure') => buildModel(
+    PARSE_RULES,
+    [{ fullName: '[dbo].[p]', type, bodyScript } as BuildObject, table('[dbo].[T1]'), table('[dbo].[T2]'),
+      table('[tempdb].[S]')],
+    listed.map(targetName => ({ sourceName: '[dbo].[p]', targetName })),
+  );
+
+  it('links a user schema named like a system database', () => {
+    const model = build('UPDATE tempdb.S SET a = 1', ['[tempdb].[S]']);
+    expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([['[dbo].[p]', '[tempdb].[s]']]);
+  });
+
+  it('lists a missing name that reads like a method of a type', () => {
+    expect(build('SELECT x.value(1) FROM dbo.T1 x', ['[x].[value]']).nodes[0].notLoaded).toEqual(['[x].[value]']);
+  });
+
+  it.each(['procedure', 'view'] as const)('counts in the log only what the SQL of a %s names', type => {
+    const { parseStats } = build('SELECT * FROM dbo.T1', ['[dbo].[T1]', '[dbo].[T2]', '[dbo].[Gone]'], type);
+    expect(parseStats).toMatchObject({ parsedRefs: type === 'view' ? 0 : 1, resolvedEdges: type === 'view' ? 0 : 1 });
+  });
+
+  it('lists no log entry for a view the SQL adds nothing to', () => {
+    expect(build('SELECT 1 a', ['[dbo].[T1]'], 'view').parseStats?.spDetails).toEqual([]);
   });
 });
 

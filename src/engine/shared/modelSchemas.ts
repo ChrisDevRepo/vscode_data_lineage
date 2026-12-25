@@ -1,10 +1,10 @@
 /** Schema metrics shared by the model builder (host) and the in-webview Visualize scoping. */
-import { LineageNode, SchemaInfo, createEmptySchemaInfo } from '../types';
+import { LineageNode, SchemaInfo, createEmptySchemaInfo, isVirtual } from '../types';
 import { schemaKey } from '../../utils/sql';
 
 /** Virtual database and file references do not belong to a local schema selection. */
 export function hasLocalSchema(node: Pick<LineageNode, 'externalType'>): boolean {
-  return node.externalType !== 'file' && node.externalType !== 'db';
+  return !isVirtual(node.externalType);
 }
 
 /** Computes schema metrics from the resolved node list, sorted by node count. */

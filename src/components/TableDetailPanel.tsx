@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { ColumnDef, ForeignKeyInfo, ObjectType } from '../engine/types';
+import { EXTERNAL_KINDS, isVirtual, type ColumnDef, type ExternalKind, type ForeignKeyInfo, type ObjectType } from '../engine/types';
 import type { StatsMode } from '../engine/profilingEngine';
 import type { TableStats } from '../engine/shared/bridgeContract';
 import { TYPE_COLORS } from '../utils/schemaColors';
@@ -21,7 +21,7 @@ export interface TableDetailPanelProps {
   objectName: string;
   objectType: 'table' | 'external' | 'view' | 'function';
   /** Optional subtype for external or virtual tables. */
-  externalType?: 'et' | 'file' | 'db';
+  externalType?: ExternalKind;
   columns: ColumnDef[];
   /** Foreign key relationships where this table is the source. */
   fks?: ForeignKeyInfo[];
@@ -57,13 +57,12 @@ export const TableDetailPanel = memo(function TableDetailPanel({
   compactColumns,
 }: TableDetailPanelProps) {
   const typeIcon = TYPE_COLORS[objectType as ObjectType]?.icon ?? '■';
-  const typeLabel = externalType === 'file' ? 'FILE SOURCE'
-    : externalType === 'db' ? 'CROSS-DATABASE'
+  const typeLabel = externalType ? EXTERNAL_KINDS[externalType].label.toUpperCase()
     : objectType === 'external' ? 'EXTERNAL TABLE'
     : objectType === 'view' ? 'VIEW'
     : objectType === 'function' ? 'FUNCTION'
     : 'TABLE';
-  const isVirtualExt = externalType === 'file' || externalType === 'db';
+  const isVirtualExt = isVirtual(externalType);
 
   return (
     <div

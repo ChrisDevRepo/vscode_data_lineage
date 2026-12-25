@@ -6,13 +6,19 @@ import { readFileSync } from 'fs';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { extractDacpac, extractSchemaPreview, extractDacpacFiltered, parseDspPlatform } from '../../../src/engine/dacpacExtractor';
-import { PARSE_RULES, testPath, loadAdventureWorksModel } from '../helpers/testUtils';
+import { PARSE_RULES, testPath, loadAdventureWorksModel, linksOf } from '../helpers/testUtils';
+import { Logger } from '../../../src/utils/log';
 
 describe('DACPAC Extractor', () => {
 
-function packModelXml(xml: string): Promise<Uint8Array> {
+function packModelXml(xml: string, databaseName?: string): Promise<Uint8Array> {
   const zip = new JSZip();
   zip.file('model.xml', xml);
+  if (databaseName) {
+    zip.file('DacMetadata.xml', `<?xml version="1.0" encoding="utf-8"?>
+      <DacType xmlns="http://schemas.microsoft.com/sqlserver/dac/Serialization/2012/02">
+        <Name>${databaseName}</Name><Version>1.0.0.0</Version></DacType>`);
+  }
   return zip.generateAsync({ type: 'uint8array' });
 }
 
@@ -655,6 +661,105 @@ function makeComputedColumnDacpac(): Promise<Uint8Array> {
     </DataSchemaModel>`);
 }
 
+/** A procedure that alters a constraint and takes a type; a function with a computed column. */
+function makeConstraintAndFunctionDacpac(): Promise<Uint8Array> {
+  const k = '[dbo].[K]', f = '[dbo].[MF]';
+  return packModelXml(`<?xml version="1.0"?>
+    <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
+      <Model>
+        <Element Type="SqlTable" Name="${k}">
+          <Relationship Name="Columns">${simpleColumnXml(k, 'id', 'int')}</Relationship>
+        </Element>
+        <Element Type="SqlPrimaryKeyConstraint" Name="[dbo].[PK_K]" />
+        <Element Type="SqlTableType" Name="[dbo].[TT]" />
+        <Element Type="SqlProcedure" Name="[dbo].[p]">
+          <Property Name="BodyScript"><Value><![CDATA[ALTER TABLE dbo.K DROP CONSTRAINT PK_K]]></Value></Property>
+          <Relationship Name="BodyDependencies">
+            <Entry><References Name="${k}" /></Entry><Entry><References Name="[dbo].[PK_K]" /></Entry>
+            <Entry><References Name="[dbo].[TT]" /></Entry>
+          </Relationship>
+        </Element>
+        <Element Type="SqlMultiStatementTableValuedFunction" Name="${f}">
+          <Relationship Name="Columns">
+            ${simpleColumnXml(f, 'a', 'int')}
+            ${computedColumnXml(f, 'c', '([a]+(1))', [`${f}.[a]`])}
+          </Relationship>
+        </Element>
+      </Model>
+    </DataSchemaModel>`);
+}
+
+async function testConstraintIsNoObject() {
+  const pkg = await makeConstraintAndFunctionDacpac();
+  const preview = await extractSchemaPreview(pkg);
+  const selected = extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['dbo']), preview.dspName, undefined, preview);
+  for (const model of [await extractDacpac(PARSE_RULES, pkg), selected]) {
+    expect(model.nodes.find(n => n.name === 'p')?.notLoaded).toBeUndefined();
+    expect(model.parseStats?.droppedRefs).toEqual([]);
+  }
+}
+
+async function testObjectNamedLikeType() {
+  const item = '[dbo].[Item]';
+  const model = await extractDacpac(PARSE_RULES, await packModelXml(`<?xml version="1.0"?>
+    <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
+      <Model>
+        <Element Type="SqlTable" Name="${item}">
+          <Relationship Name="Columns">${simpleColumnXml(item, 'id', 'int')}</Relationship>
+        </Element>
+        <Element Type="SqlTableType" Name="${item}" />
+        <Element Type="SqlProcedure" Name="[dbo].[p]">
+          <Property Name="BodyScript"><Value><![CDATA[SELECT * FROM Item]]></Value></Property>
+          <Relationship Name="BodyDependencies"><Entry><References Name="${item}" /></Entry></Relationship>
+        </Element>
+      </Model>
+    </DataSchemaModel>`));
+  expect(model.edges.map(edge => `${edge.source}>${edge.target}`)).toEqual(['[dbo].[item]>[dbo].[p]']);
+}
+
+async function testTableComputedColumnWithoutFormula() {
+  const t = '[dbo].[T]';
+  const model = await extractDacpac(PARSE_RULES, await packModelXml(`<?xml version="1.0"?>
+    <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
+      <Model>
+        <Element Type="SqlTable" Name="${t}">
+          <Relationship Name="Columns">${computedColumnXml(t, 'Hidden', undefined, [])}</Relationship>
+        </Element>
+      </Model>
+    </DataSchemaModel>`));
+  expect(model.nodes[0].columns).toMatchObject([{ name: 'Hidden', extra: 'COMPUTED' }]);
+}
+
+async function testPersistedNullability() {
+  const t = '[dbo].[C]';
+  const persisted = (name: string, nullable: string) => `<Entry><Element Type="SqlComputedColumn" Name="${t}.[${name}]">
+    <Property Name="ExpressionScript"><Value><![CDATA[([a]+(1))]]></Value></Property>
+    <Property Name="IsPersisted" Value="True" /><Property Name="IsPersistedNullable" Value="${nullable}" /></Element></Entry>`;
+  const model = await extractDacpac(PARSE_RULES, await packModelXml(`<?xml version="1.0"?>
+    <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider">
+      <Model>
+        <Element Type="SqlTable" Name="${t}">
+          <Relationship Name="Columns">${persisted('p1', 'True')}${persisted('p2', 'False')}</Relationship>
+        </Element>
+      </Model>
+    </DataSchemaModel>`));
+  expect(model.nodes[0].columns?.map(column => column.nullable)).toEqual(['NULL', 'NOT NULL']);
+}
+
+async function testFunctionComputedColumn() {
+  const model = await extractDacpac(PARSE_RULES, await makeConstraintAndFunctionDacpac());
+  const column = model.nodes.find(n => n.name === 'MF')?.columns?.find(c => c.name === 'c');
+  expect(column).toMatchObject({ extra: 'COMPUTED', computedExpression: '([a]+(1))' });
+}
+
+async function testUndescribedColumns() {
+  const model = await extractDacpac(PARSE_RULES, await makeComputedColumnDacpac());
+  const column = (node: string, name: string) => model.nodes.find(n => n.name === node)?.columns?.find(c => c.name === name);
+  // SQL Server computes no view column, and the package states no nullability for either
+  expect(column('vOrderLine', 'Qty')).toMatchObject({ extra: '', nullable: '' });
+  expect(column('OrderLine', 'QtyDoubled')).toMatchObject({ extra: 'COMPUTED', nullable: '' });
+}
+
 async function testComputedColumnTypeBorrowing() {
   const model = await extractDacpac(PARSE_RULES, await makeComputedColumnDacpac());
   const typeOf = (node: string, column: string) =>
@@ -671,6 +776,12 @@ async function testComputedColumnTypeBorrowing() {
 
   it('extracts the AdventureWorks model', testExtraction);
   it('gives a computed column a type only when its expression is a bare column reference', testComputedColumnTypeBorrowing);
+  it('lists no constraint and no type as a missing object', testConstraintIsNoObject);
+  it('marks the computed column of a table function', testFunctionComputedColumn);
+  it('states the nullability the package holds for a persisted computed column', testPersistedNullability);
+  it('marks a computed table column whose formula the package does not hold', testTableComputedColumnWithoutFormula);
+  it('keeps the listed table that shares its name with a table type', testObjectNamedLikeType);
+  it('claims no nullability the package does not state, and no computed view column', testUndescribedColumns);
   it('derives the expected edges for named AdventureWorks procedures', testNamedProcedureEdges);
   it('preserves edge integrity', testEdgeIntegrity);
   it('extracts Fabric DACPACs', testFabricDacpac);
@@ -693,5 +804,88 @@ async function testComputedColumnTypeBorrowing() {
     padded.set(file, 104);
     const model = await extractDacpac(PARSE_RULES, padded.subarray(104, 104 + file.length));
     expect(model.nodes.length > 0, `Offset view extracts ${model.nodes.length} nodes`).toBe(true);
+  });
+
+  /** Package of database `Warehouse`: these tables, and `proc` with this body and dependencies. */
+  function makeDatabaseDacpac(body: string, tables = 'dbo.Foo', listed = '', proc = 'dbo.p') {
+    const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
+    const deps = listed.split(' ').filter(Boolean)
+      .map(name => `<Entry><References Name="${bracket(name)}" /></Entry>`).join('');
+    return packModelXml(`<?xml version="1.0"?>
+      <DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider"><Model>
+        ${tables.split(' ').map(name => `<Element Type="SqlTable" Name="${bracket(name)}" />`).join('')}
+        <Element Type="SqlProcedure" Name="${bracket(proc)}">
+          <Property Name="BodyScript" Value="${body}" />
+          <Relationship Name="BodyDependencies">${deps}</Relationship>
+        </Element>
+      </Model></DataSchemaModel>`, 'Warehouse');
+  }
+
+  // [case, body, links, tables, package dependencies, procedure]
+  type OwnName = [string, string, string, string?, string?, string?];
+  const expectLinks = async (
+    _case: string, body: string, links: string, tables?: string, listed?: string, proc?: string,
+  ) => {
+    const model = await extractDacpac(PARSE_RULES, await makeDatabaseDacpac(body, tables, listed, proc));
+    expect(linksOf(model)).toEqual(links.split(' ').filter(Boolean).sort());
+  };
+
+  it.each<OwnName>([
+    ['a name with the package name is local', 'SELECT * FROM warehouse.dbo.Foo', 'foo>p'],
+  ])('own database, already right: %s', expectLinks);
+
+  it.each<OwnName>([
+    ['the delete and the insert are one write','TRUNCATE TABLE dbo.Foo; INSERT INTO Warehouse.dbo.Foo (a) VALUES (1)', 'p>foo', 'dbo.Foo', 'dbo.Foo'],
+    ['a name that is no object of the package stays external', 'SELECT * FROM WAREHOUSE.dbo.Gone', 'warehouse.dbo.gone>p'],
+    ['$(DatabaseName) is the own database', 'SELECT * FROM [$(DatabaseName)].dbo.Foo JOIN [$(DatabaseName)].dbo.Gone g ON 1 = 1',
+      'foo>p $(databasename).dbo.gone>p'],
+    ['$(DatabaseName) write after a truncate', 'TRUNCATE TABLE dbo.Foo; INSERT INTO [$(DatabaseName)].dbo.Foo (a) VALUES (1)', 'p>foo', 'dbo.Foo', 'dbo.Foo'],
+    ['an equal table name of another database', 'SELECT * FROM Source_Ods.dbo.treatment', 'source_ods.dbo.treatment>p', 'dbo.treatment'],
+    ['archive then purge keeps both tables apart', 'INSERT INTO Archive.dbo.Foo (a) SELECT a FROM dbo.Foo; TRUNCATE TABLE dbo.Foo', 'foo>p p>archive.dbo.foo p>foo:truncate', 'dbo.Foo', 'dbo.Foo'],
+  ])('own database: %s', expectLinks);
+
+  it.each<OwnName>([
+    ['two tables of that name', 'SELECT * FROM Warehouse..Foo', '', 'sch1.Foo dbo.Foo', '', 'sch1.p'],
+    ['the table in dbo only', 'SELECT * FROM Warehouse..Foo', '', 'dbo.Foo', '', 'sch1.p'],
+    ['another database', 'SELECT * FROM Other..Foo', '', 'sch1.Foo', '', 'sch1.p'],
+  ])('own database, omitted schema gives no link: %s', expectLinks);
+
+  /** Extracts a package of `Any.dbo.Foo` with this `DacMetadata.xml` and keeps what is logged. */
+  async function readWith(metadata?: string) {
+    const zip = await JSZip.loadAsync(await makeDatabaseDacpac('SELECT * FROM Any.dbo.Foo'));
+    if (metadata === undefined) zip.remove('DacMetadata.xml');
+    else zip.file('DacMetadata.xml', metadata);
+    const debug: string[] = [], warn: string[] = [];
+    const logger = Logger.create({
+      debug: line => debug.push(line), info: () => undefined, warn: line => warn.push(line), error: () => undefined,
+    }, 'Dacpac');
+    const model = await extractDacpac(PARSE_RULES, await zip.generateAsync({ type: 'uint8array' }), logger);
+    return { links: linksOf(model), named: debug.filter(line => line.includes('database name')), warn };
+  }
+
+  it('logs the database name of the package once', async () => {
+    const { links, named, warn } = await readWith('<DacType><Name>Warehouse</Name></DacType>');
+    expect(links).toEqual(['any.dbo.foo>p']);
+    expect(named).toHaveLength(1);
+    expect(named[0]).toContain('Warehouse');
+    expect(warn).toEqual([]);
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['is cut off', '<DacType><Name>Warehouse</Name'],
+    ['holds no name', '<DacType><Name></Name></DacType>'],
+  ])('loads with one warning when the metadata %s, and reads names as before', async (_case, metadata) => {
+    const { links, warn } = await readWith(metadata);
+    expect(links).toEqual(['foo>p']);
+    expect(warn).toHaveLength(1);
+    expect(warn[0]).toContain('database name');
+  });
+
+  it('gives the package name to the schema-filtered load too', async () => {
+    const preview = await extractSchemaPreview(
+      await makeDatabaseDacpac('SELECT * FROM Warehouse.dbo.Gone JOIN Other.dbo.Foo f ON 1 = 1'));
+    const model = extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['dbo']), preview.dspName, undefined, preview);
+    expect(linksOf(model)).toEqual(['other.dbo.foo>p', 'warehouse.dbo.gone>p']);
   });
 });

@@ -8,6 +8,8 @@ import {
   type SchemaPreview,
   type SpParseDetail,
   type TraceAffordanceSnapshot,
+  EXTERNAL_KINDS,
+  type ExternalKind,
 } from '../types';
 
 /** Categories that tag extension log entries; a UI `log` frame names one. */
@@ -160,7 +162,7 @@ const LineageNodeSchema = z.object({
   columns: z.array(ColumnDefSchema).optional(),
   fks: z.array(ForeignKeyInfoSchema).optional(),
   uniqueKeys: z.array(z.array(z.string())).optional(),
-  externalType: z.enum(['et', 'file', 'db']).optional(),
+  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
   externalUrl: z.string().optional(),
   externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
@@ -201,7 +203,7 @@ const CatalogEntrySchema = z.object({
   schema: z.string(),
   name: z.string(),
   type: ObjectTypeSchema,
-  externalType: z.enum(['et', 'file', 'db']).optional(),
+  externalType: z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]).optional(),
 });
 
 /** Zod schema mirroring `SpParseDetail` (`engine/types.ts`). */

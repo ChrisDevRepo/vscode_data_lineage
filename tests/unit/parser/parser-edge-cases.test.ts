@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { extractExternalRefs, parseSqlBody } from '../../../src/engine/sqlBodyParser';
+import { extractExternalRefs, parseSqlBody } from '../helpers/bodyNames';
 import { PARSE_RULES, hasName } from '../helpers/testUtils';
 
 /** Exact match including schema, ignoring brackets and case. */
@@ -858,10 +858,10 @@ describe('extractExternalRefs', () => {
     expect(extractExternalRefs(PARSE_RULES, `COPY INTO dbo.T FROM N'O''Brien'',''s.csv', n'"quoted".csv';
       BULK INSERT dbo.T FROM 'O''Brien.dat';
       SELECT * FROM OPENROWSET(BULK "a""b.parquet", SINGLE_BLOB) AS f`)).toEqual([
-      { url: 'a"b.parquet', kind: 'openrowset' },
       { url: "O'Brien','s.csv", kind: 'copy_from' },
       { url: '"quoted".csv', kind: 'copy_from' },
       { url: "O'Brien.dat", kind: 'bulk_from' },
+      { url: 'a"b.parquet', kind: 'openrowset' },
     ]);
   });
 
