@@ -42,18 +42,23 @@ const NAMED_OWNED_BODY_KEYS = [
   'previous_response_id', 'conversation', 'store', 'background', 'betas', 'cache_control',
 ];
 
-/** Body keys reserved for a named provider's conversation contract. */
-export function namedOwnedBodyKeys(provider: NamedProviderId): readonly string[] {
-  return provider === 'azure' ? [...NAMED_OWNED_BODY_KEYS, 'parallel_tool_calls'] : NAMED_OWNED_BODY_KEYS;
+/**
+ * Whether a named provider's conversation contract reserves this body key at this value. The one
+ * opening is `store: false` on a Responses provider: its requests are not stored.
+ */
+export function isNamedOwnedBodyOption(provider: NamedProviderId, key: string, value: unknown): boolean {
+  if (key === 'store' && value === false) return provider === 'anthropic';
+  return NAMED_OWNED_BODY_KEYS.includes(key) || (provider === 'azure' && key === 'parallel_tool_calls');
 }
 
 const RequestBodySchema = z.record(z.string().min(1), z.unknown()).optional();
 
 function checkRequestBody(
-  body: Record<string, unknown> | undefined, owned: readonly string[], ctx: z.RefinementCtx,
+  body: Record<string, unknown> | undefined, isOwned: (key: string, value: unknown) => boolean,
+  ctx: z.RefinementCtx,
 ): void {
-  for (const key of Object.keys(body ?? {})) {
-    if (owned.includes(key)) {
+  for (const [key, value] of Object.entries(body ?? {})) {
+    if (isOwned(key, value)) {
       ctx.addIssue({ code: 'custom', path: ['requestBody', key], message: `requestBody key "${key}" is owned by the port` });
     }
   }
@@ -141,7 +146,7 @@ const OpenAiEntrySchema = EntryBase.extend({
   requestHeaders: z.record(z.string().min(1), z.string()).optional(),
 }).superRefine((entry, ctx) => {
   checkUrl(entry.url, ctx);
-  checkRequestBody(entry.requestBody, PORT_OWNED_BODY_KEYS, ctx);
+  checkRequestBody(entry.requestBody, (key) => PORT_OWNED_BODY_KEYS.includes(key), ctx);
   for (const name of Object.keys(entry.requestHeaders ?? {})) {
     if (CREDENTIAL_NAME.test(name) || /token/i.test(name)) {
       ctx.addIssue({ code: 'custom', path: ['requestHeaders', name], message: `requestHeaders "${name}" looks like a credential; store credentials separately from model settings` });
@@ -165,7 +170,7 @@ const NamedEntrySchema = EntryBase.extend({
   effort: z.string().min(1).optional(),
 }).superRefine((entry, ctx) => {
   checkUrl(entry.url, ctx, entry.provider === 'azure' ? azureEndpoint.fault : baseUrlFault);
-  checkRequestBody(entry.requestBody, namedOwnedBodyKeys(entry.provider), ctx);
+  checkRequestBody(entry.requestBody, (key, value) => isNamedOwnedBodyOption(entry.provider, key, value), ctx);
 });
 
 /** A valid named-provider entry. */

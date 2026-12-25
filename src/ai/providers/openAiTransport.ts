@@ -109,6 +109,9 @@ export function createChatOpenAi(
   const retries = policy.submissionRetries;
   const client = {
     ...options,
+    // `store: false` is the client's zero-data-retention mode (`zdrEnabled`): it replays each item
+    // without its output-only fields.
+    zdrEnabled: options.useResponsesApi === true && options.modelKwargs?.store === false,
     configuration: {
       timeout: NO_REQUEST_TIMEOUT, organization: null, project: null,
       dangerouslyAllowBrowser: false, ...configuration,
@@ -142,9 +145,6 @@ function createChatModel(
       ...(streaming ? {} : { fetch: validatedFetch(entry.apiType) }),
     },
     useResponsesApi: responses,
-    // `store: false` is the client's zero-data-retention mode (`zdrEnabled`); the replayed input
-    // is the same as with the body key alone (pinned by the store:false replay tests).
-    zdrEnabled: responses && entry.requestBody?.store === false,
     streaming,
     // The Responses wire carries the output cap and a non-strict tool schema.
     ...(responses ? { supportsStrictToolCalling: false } : {}),

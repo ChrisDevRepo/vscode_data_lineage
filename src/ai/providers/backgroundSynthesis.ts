@@ -85,7 +85,8 @@ export function createBackgroundSynthesis(
       let job: Job;
       try {
         job = await submit(async () => {
-          background = await authorize() === 'background';
+          // Background mode stores the response, so a request with `store: false` stays foreground.
+          background = await authorize() === 'background' && request.store !== false;
           return background ? { ...request, background: true, store: true } : request;
         });
       } catch (error) {

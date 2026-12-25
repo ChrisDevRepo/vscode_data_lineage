@@ -7,7 +7,7 @@ import {
   ANTHROPIC_VERSION,
   ANTHROPIC_VERSION_HEADER,
 } from './anthropicProtocol';
-import { DEFAULT_EFFORT, effortOf, isCredentialOption, namedOwnedBodyKeys, type NamedModelEntry } from './modelEntries';
+import { DEFAULT_EFFORT, effortOf, isCredentialOption, isNamedOwnedBodyOption, type NamedModelEntry } from './modelEntries';
 import { hostRoutes } from './hostRoutes';
 
 /** Restrictions supplied by the trusted host for this model grant. */
@@ -141,9 +141,8 @@ export function validateHostRequest(
     : [effortOf(entry, policy)].filter(level => level !== undefined);
   const effort = levels.length > 0 ? z.literal(levels) : undefined;
   const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, effort);
-  const owned = namedOwnedBodyKeys(entry.provider);
   const options = Object.fromEntries(Object.entries(entry.requestBody ?? {}).map(([key, value]) => {
-    if (owned.includes(key) || Object.hasOwn(body.shape, key) ||
+    if (isNamedOwnedBodyOption(entry.provider, key, value) || Object.hasOwn(body.shape, key) ||
         isCredentialOption(key) || forbiddenOption.test(key)) {
       throw new Error('Invalid host request option.');
     }
