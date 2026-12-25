@@ -35,7 +35,7 @@ const COMMAND_TITLES = JSON.parse(readFileSync(new URL('package.json', import.me
 const HOST_TEXT = [
   String.raw`VS\s+Code\b`, String.raw`[Cc]ommand\s+[Pp]alette`, String.raw`[Oo]utput\s+(?:[Cc]hannel|[Pp]anel)`,
   String.raw`[Rr]eload\s+(?:the\s+)?[Ww]indow\b`, String.raw`\bsettings\.json\b`,
-  String.raw`--vscode-`, String.raw`workbench\.action\.`, String.raw`GitHub\s+Copilot`,
+  String.raw`--vscode-`, String.raw`workbench\.action\.`, String.raw`GitHub\s+Copilot`, String.raw`\b[Ee]xtension\b`,
   String.raw`extension-host`, String.raw`[Oo]pen\s+in\s+[Ee]ditor\b`,
   ...COMMAND_TITLES,
 ].join('|');

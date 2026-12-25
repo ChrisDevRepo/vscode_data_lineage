@@ -87,7 +87,7 @@ type RefinementIssueCode = 'repeated_node_id';
 
 const BACKEND_FAULT = {
   category: 'stage',
-  label: 'extension fault',
+  label: 'internal fault',
 } as const;
 /** The class of a route check's fault: a node the hop does not accept where the call names it. */
 const ROUTE_FAULT = { category: 'reference', wire: REJECTION_CODES.routeValidationFailed } as const;
@@ -611,7 +611,7 @@ export const ISSUES = {
   },
   [REJECTION_CODES.toolExecutionError]: {
     ...BACKEND_FAULT,
-    text: 'The tool failed inside the extension.',
+    text: 'The tool failed with an internal error.',
     texts: {
       preview_refused: 'The graph view refused the preview.',
     },
