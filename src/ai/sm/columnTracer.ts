@@ -507,14 +507,13 @@ export class ColumnTracer {
     const detachedIn = (edges: ColumnEdge[], closure: ColumnAttachment): ColumnEdge[] =>
       edges.filter(edge => !isIndirectOnly(edge.transforms) && !closure.attaches(edge));
     // The entry field a link attaches through: a tracked column of the focus is the entry's
-    // out_col; one of another object is the destination of an upstream link (writes_to) and the
-    // source of a downstream one. The caller keeps it only where it clears the fault.
+    // out_col. A column of another object would be a destination or a source that no parsed fact
+    // names, so no example is offered. The caller keeps an example only where it clears the fault.
     const attachExample = (entryIndex: number, ref: { node: string; col: string } | undefined): InvalidRoute['example'] => {
       // Attaching to a column the entry reads would make it its own source.
-      if (!ref || columnFlow[entryIndex].upstream_columns.some(source => endpointKey(source.node, source.col) === endpointKey(ref.node, ref.col))) return undefined;
-      const entry = `column_flow.${callIndex(entryIndex)}`;
-      if (identifierKey(ref.node) === identifierKey(focusId)) return { path: `${entry}.out_col`, value: ref.col };
-      return traceDirection === 'downstream' ? { path: `${entry}.upstream_columns.0`, value: { node: ref.node, col: ref.col } } : { path: `${entry}.writes_to`, value: { node: ref.node, col: ref.col, assignment: 'explicit' } };
+      if (!ref || identifierKey(ref.node) !== identifierKey(focusId)
+        || columnFlow[entryIndex].upstream_columns.some(source => endpointKey(source.node, source.col) === endpointKey(ref.node, ref.col))) return undefined;
+      return { path: `column_flow.${callIndex(entryIndex)}.out_col`, value: ref.col };
     };
     const rejectedEdges = new Set<ColumnEdge>();
     const rejectDetached = (entryIndex: number, edges: ColumnEdge[], detached: ColumnEdge[], deleteTarget = false): void => {

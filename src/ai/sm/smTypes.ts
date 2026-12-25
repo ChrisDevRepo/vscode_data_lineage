@@ -620,7 +620,7 @@ export interface InvalidRoute {
     accepts?: string[];
     /**
      * Feedback 3's example: a value at `path` (dotted) that the re-run check accepts there, a
-     * tracked endpoint the link attaches to.
+     * tracked column of the focus as the entry's `out_col`.
      */
     example?: { path: string; value: unknown };
     /** Entries the call's `column_flow` held, for a failure at one of its entries. */

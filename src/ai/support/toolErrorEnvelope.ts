@@ -2219,16 +2219,10 @@ function checkFacts(rejection: ToolRejection): RejectionLine[] {
   const add = (list: string | null, pointer: string) => accepted.set(list, [...(accepted.get(list) ?? []), pointer]);
   const listOf = (accepts: readonly string[], omitted?: number) =>
     accepts.length > 0 ? `one of ${quoteIds(accepts)}${more(omitted)}` : null;
-  for (const { path, code, accepts, example } of errors ?? []) {
+  for (const { path, code, accepts } of errors ?? []) {
     if (!accepts) continue;
     const at = ROWS[code]?.acceptsAt;
     const field = at ? [...path.split('.').slice(0, -1), at] : path.split('.');
-    // The check's proven value at another field of the entry is what it accepts there (the endpoint
-    // a link attaches to).
-    if (at && example && example.path !== field.join('.')) {
-      add(JSON.stringify(example.value), jsonPointer(example.path.split('.')));
-      continue;
-    }
     if (accepts.length === 0 && at) continue;
     add(listOf(accepts), jsonPointer(field));
   }
