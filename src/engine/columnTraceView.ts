@@ -260,11 +260,8 @@ export const COLUMN_NODE_BORDER_WIDTH = 2;
  */
 export const COLUMN_AI_ANNOTATION_BAND = AI_BADGE_BAND + AI_NOTE_BAND;
 
-/** Edge opacity off the hovered path. Change together with {@link COLUMN_ROW_DIM_OPACITY}. */
+/** Edge opacity off the hovered path. */
 export const COLUMN_EDGE_DIM_OPACITY = 0.25;
-
-/** Opacity of a column row outside the hovered path; see {@link COLUMN_EDGE_DIM_OPACITY}. */
-export const COLUMN_ROW_DIM_OPACITY = 0.5;
 
 /** `side` is in the id because one row can carry both an incoming and an outgoing edge. */
 export function columnHandleId(column: string, side: 'source' | 'target', identifierCaseSensitive = false): string {

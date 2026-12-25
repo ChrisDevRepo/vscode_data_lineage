@@ -41,6 +41,7 @@
 - Saved AI runs from older versions open again.
 - A mistake in a custom parse rule file gives a warning that names the rule and the reason.
 - Logs redact secrets before shortening long values.
+- Text on dimmed graph nodes, column rows and AI labels stays readable in light, dark and high-contrast themes.
 
 ### Dependencies
 - Security updates: dompurify, minimatch, tedious.

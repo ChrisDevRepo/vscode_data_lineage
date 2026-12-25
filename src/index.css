@@ -80,7 +80,7 @@
   /* Selection dim (object view) — read by the `.ln-has-selection` / `.ln-lit` rules in the React
      Flow Overrides region below; see `SELECTION_ACTIVE_CLASS_NAME` in GraphCanvas.tsx and
      `LIT_CLASS_NAME` in src/engine/nodeDecoration.ts. */
-  --ln-dim-node-opacity: 0.25;
+  --ln-dim-node-frame-strength: 30%; /* frame, accent, handles, AI ring and label border; text stays opaque */
   --ln-dim-edge-opacity: 0.35;
   --ln-dim-edge-width-scale: 0.6;
   --ln-lit-edge-width-boost: 0.6px;
@@ -460,7 +460,8 @@ body[data-ln-reduce-motion] *:not(.animate-spin)::after {
 }
 
 .ln-ai-badge-dim {
-  opacity: 0.35;
+  color: var(--ln-fg-muted);
+  border-color: color-mix(in srgb, var(--ln-border-light) var(--ln-dim-node-frame-strength), transparent);
 }
 
 /* Column-edge marker — chip centred on a column-view edge that carries a transformation */
@@ -500,11 +501,6 @@ body[data-ln-reduce-motion] *:not(.animate-spin)::after {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: default;
-}
-
-/* Override dimmed node opacity on hover so node content is readable */
-.ln-node-card:hover {
-  opacity: 1 !important;
 }
 
 /* #endregion */
@@ -1129,20 +1125,34 @@ body[data-ln-reduce-motion] *:not(.animate-spin)::after {
 
 /* Selection dim: while `.ln-has-selection` is on the canvas root, every node/edge the click
    selection didn't mark `.ln-lit` (the clicked node, its neighbours, or an edge between two lit
-   nodes) is de-emphasised by this one rule pair rather than by a per-node/per-edge style, so an
+   nodes) is de-emphasised by these rules rather than by a per-node/per-edge style, so an
    unrelated node or edge never needs a new object identity just because a different node was
-   clicked. `--ln-edge-w` is each edge's own base stroke width, stamped on once when the edge is
-   built (`withEdgeBaseWidthVar` in GraphCanvas.tsx) since graphBuilder.ts assigns different edges
-   different base widths. */
-.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card {
-  box-shadow: var(--ln-node-shadow-dimmed) !important;
+   clicked. The column view marks its own dimmed cards `.ln-node-dimmed`. `--ln-edge-w` is each
+   edge's own base stroke width, stamped on once when the edge is built (`withEdgeBaseWidthVar` in
+   GraphCanvas.tsx) since graphBuilder.ts assigns different edges different base widths. */
+/* A dimmed node stands back by its frame and shadow, never by `opacity`: its text stays opaque in
+   the theme's muted colour, so it keeps the theme's contrast. `:not(:hover)` restores the card on
+   hover. `--ln-node-dim-ring` is a column card's weakened AI ring. */
+.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card:not(:hover),
+.ln-node-dimmed:not(:hover) {
+  --ln-fg: var(--ln-fg-muted);
 }
 
-/* `:not(:hover)` so the `.ln-node-card:hover` rule earlier in this file still wins on hover without
-   a specificity fight — this selector is more specific and would otherwise always win regardless of
-   source order. */
-.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card:not(:hover) {
-  opacity: var(--ln-dim-node-opacity) !important;
+.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card:not(:hover),
+.ln-node-dimmed:not(:hover) .ln-node-card,
+.ln-node-dimmed:not(:hover) .ln-node-hub {
+  box-shadow: var(--ln-node-dim-ring, var(--ln-node-shadow-dimmed)) !important;
+  border-color: color-mix(in srgb, var(--ln-node-border) var(--ln-dim-node-frame-strength), transparent) !important;
+}
+
+.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card:not(:hover),
+.ln-node-dimmed:not(:hover) .ln-node-card {
+  border-left-color: color-mix(in srgb, var(--ln-node-accent) var(--ln-dim-node-frame-strength), transparent) !important;
+}
+
+.react-flow.ln-has-selection .react-flow__node:not(.ln-lit) .ln-node-card:not(:hover) .ln-handle,
+.ln-node-dimmed:not(:hover) .ln-handle {
+  opacity: var(--ln-dim-node-frame-strength);
 }
 
 /* Edge density: `--ln-edge-density` (0 sparse … 1 dense) on the canvas root fades the edge color —

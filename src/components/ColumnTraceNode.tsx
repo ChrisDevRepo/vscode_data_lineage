@@ -7,7 +7,6 @@ import {
   COLUMN_NODE_HEADER_HEIGHT,
   COLUMN_NODE_BORDER_WIDTH,
   COLUMN_ROW_HEIGHT,
-  COLUMN_ROW_DIM_OPACITY,
   COLUMN_FACT_LINE_HEIGHT,
   COLUMN_TRANSFORM_NODE_WIDTH,
   COLUMN_TRANSFORM_CIRCLE_DIAMETER,
@@ -38,7 +37,7 @@ function lineStateColor(state: ColumnLineState | undefined): string {
 /**
  * Row hover and focus transition. `index.css` handles both host and OS reduced-motion preferences.
  */
-const ROW_TRANSITION = 'background-color 120ms ease, opacity 120ms ease';
+const ROW_TRANSITION = 'background-color 120ms ease';
 
 /** Tint of a row on the active column thread — the lit-edge colour, softened behind the text. */
 const THREAD_ROW_BACKGROUND = 'color-mix(in srgb, var(--ln-focus-border) 18%, transparent)';
@@ -145,7 +144,6 @@ function ColumnTraceRowLine({
     alignItems: 'center',
     gap: 6,
     padding: '0 8px',
-    opacity: isDeemphasised ? COLUMN_ROW_DIM_OPACITY : 1,
     backgroundColor: isHoveredRow ? THREAD_ROW_BACKGROUND : 'transparent',
     boxShadow: focused ? 'inset 0 0 0 2px var(--ln-focus-border)'
       : isPinnedRow ? 'inset 0 0 0 2px var(--ln-highlight-yellow)'
@@ -162,6 +160,7 @@ function ColumnTraceRowLine({
       ref={el => registerRef(row.name, el)}
       style={style}
       role="listitem"
+      data-off-thread={isDeemphasised || undefined}
       tabIndex={isTabStop ? 0 : -1}
       aria-label={ariaLabel}
       data-indirect={row.indirect?.join(' ')}
@@ -188,10 +187,13 @@ function ColumnTraceRowLine({
           height: 6,
           borderRadius: 999,
           flexShrink: 0,
-          backgroundColor: lineStateColor(lineState),
+          // A ring off the thread, a filled dot otherwise: visible where muted equals body text.
+          ...(isDeemphasised
+            ? { boxShadow: `inset 0 0 0 1px ${lineStateColor(lineState)}` }
+            : { backgroundColor: lineStateColor(lineState) }),
         }}
       />
-      <span className="text-[10px]" style={{ color: row.indirectOnly ? 'var(--ln-fg-muted)' : 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400 }}>
+      <span className="text-[10px]" style={{ color: row.indirectOnly || isDeemphasised ? 'var(--ln-fg-muted)' : 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400 }}>
         {row.name}
       </span>
       {marks && (
@@ -262,6 +264,7 @@ function TransformNodeBody({ view, nodeTitle, aiHighlight, strokeColor, boxShado
     <>
       <div
         aria-hidden="true"
+        className="ln-node-hub"
         style={{
           position: 'absolute',
           left: cx - radius,
@@ -349,8 +352,10 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
   const offThread = !!threadPath && !view.rows.some(r => threadPath.has(columnRowKey(id, r.name, data.identifierCaseSensitive)));
   const ownsPin = !!pinnedRow && view.rows.some(r => columnRowKey(id, r.name, data.identifierCaseSensitive) === pinnedRow);
   const onPinnedThread = !!pinnedRow && !!threadPath && !offThread;
-  const { isHighlighted: highlighted, highlightColor, boxShadow, opacity, zIndex } =
-    resolveNodeHighlightStyle(ownsPin ? 'yellow' : onPinnedThread || data.highlighted, data.aiHighlight, data.dimmed || offThread);
+  const { isHighlighted: highlighted, highlightColor, boxShadow, zIndex } =
+    resolveNodeHighlightStyle(ownsPin ? 'yellow' : onPinnedThread || data.highlighted, data.aiHighlight);
+  const dimRing = data.aiHighlight
+    && `0 0 0 5px color-mix(in srgb, ${data.aiHighlight.glow} var(--ln-dim-node-frame-strength), transparent)`;
 
   return (
     <>
@@ -358,16 +363,16 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         <TraceNeighborPickerToolbar picker={picker} onClose={closePicker} onSelect={selectPickerOption} />
       )}
     {/* Trace buttons and AI annotations sit outside the card edge, so this box must not clip.
-        The dim sits here too, so the overlays fade with the card. */}
+        The dim class sits here so the card, the transform hub and their text share it. */}
     <div
-      className="transition duration-300 ease-in-out"
+      className={data.dimmed || offThread ? 'ln-node-dimmed' : undefined}
       {...aiHighlightGroupProps(data.aiHighlight)}
       style={{
         position: 'relative',
         width: view.width || (view.isTransformNode ? COLUMN_TRANSFORM_NODE_WIDTH : COLUMN_NODE_WIDTH),
         height: view.height,
-        opacity,
         zIndex,
+        ...(dimRing && { '--ln-node-dim-ring': dimRing }),
       }}
     >
       {data.aiBadge && <AiBadgeToolbar {...data.aiBadge} />}

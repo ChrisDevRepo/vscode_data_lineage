@@ -162,14 +162,13 @@ export function TraceControlsRail({
 function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   const isExternal = data.objectType === 'external';
   const schemaColor = isExternal ? getExternalNodeColor() : (data.schemaColor ?? getSchemaColor(data.schema));
-  const { isHighlighted: highlighted, highlightColor, boxShadow, opacity, transform, zIndex } =
+  const { isHighlighted: highlighted, highlightColor, boxShadow, transform, zIndex } =
     resolveNodeHighlightStyle(data.highlighted, data.aiHighlight);
   const isSimple = useViewportStore((s) => isZoomBelowSimpleThreshold(s.transform[2]));
   const { picker, applyTraceAction, closePicker, selectPickerOption } = useTraceNeighborPicker(data.traceControls);
   const cardStyle: CSSProperties = {
     position: 'relative',
     ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
-    opacity,
     width: 180,
     height: 70,
     boxShadow,
