@@ -156,7 +156,7 @@ business_capture:
   instruction: |
     What the node does to the meaning of the data.
     1. Purpose: the domain role and the decision it serves.
-    2. Rules and branches: each declared value of a mode, status or strategy switch and what it changes; a commented-out branch is declared, not active.
+    2. Rules and branches: whether each parameter selects rows, supplies a written or calculated value, or switches a branch; each declared value of a mode, status or strategy switch and what it changes; a commented-out branch is declared, not active.
     3. Grain: for conditional eligibility, evaluate the complete predicate with the declared defaults and with each override separately, and qualify survival claims by that condition. A warning-only check does not override a later row-eligibility filter.
     4. Calculation logic: what happens to the data the question asks about as it moves through the supplied SQL, from one CTE, temp table or statement to the next.
     5. Steps: explain the logical data transformations and status transitions in order. This business section stands alone even when a technical section is also requested.
@@ -295,7 +295,7 @@ definitions:
   # Direct tags: pass_through, compute, aggregate. Indirect tags: combine, filter. The app fixes the names and the line each draws; what each tag means is your text.
   column_transform_classes:
     scope: ct
-    text: "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates, groups or orders rows, filter selects rows or chooses the value. Row-only inputs get only combine/filter tags; describe intermediate operations in note. A column in both roles gets both tags."
+    text: "Classify end to end for out_col. Direct supplies the value: pass_through unchanged, compute as an operand, aggregate as the argument of an aggregate. Indirect does not, but has an impact on out_col’s rows or value: combine relates, groups or orders rows, filter selects rows or chooses the value. An input supplies the value only when out_col is copied or calculated from it, not from a test on it. One that only decides rows or only chooses the value gets only combine/filter tags, whatever is calculated from it first; describe intermediate operations in note. A column in both roles gets both tags."
   # Column trace: which source columns the AI lists for each output column. Keep that a column with an effect on rows or value is listed: the app refuses a neighbor that is neither mapped nor pruned.
   upstream_column_kinds:
     scope: ct

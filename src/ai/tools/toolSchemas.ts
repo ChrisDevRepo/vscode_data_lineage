@@ -60,11 +60,16 @@ const ScopeDepthSchema = z.number().int().min(WHOLE_CHAIN_DEPTH);
 
 /**
  * The `depth` description shared by every provider branch. It states only rules spanning fields;
- * per-property meaning lives on {@link explorationDepthSelectionSchema}. Required for a fresh
- * proposal; a refine sends `null` to keep the reviewed depth.
+ * per-property meaning lives on {@link explorationDepthSelectionSchema}. A fresh proposal also
+ * reads from the question which side it names; a refine changes the reviewed depth only on request
+ * and sends `null` to keep it.
  */
-const DEPTH_DESCRIPTION =
-  'Starting scope. A side the user leaves unnamed while naming the other is levels 0, exact; the complete chain is levels -1, exact; "direct" is levels 1, exact. With no stated depth, each named side is levels 3, approximate (both when none is named).';
+const depthDescription = (namedSides = '', wholeChain = '') =>
+  `Starting scope. ${namedSides}A side the user leaves unnamed while naming the other is levels 0, exact; the complete chain${wholeChain} is levels -1, exact; "direct" is levels 1, exact. With no stated depth, each named side is levels 3, approximate (both when none is named).`;
+const START_DEPTH_DESCRIPTION = depthDescription(
+  'What decides the origin\'s values or rows, or where they come from, names upstream; what uses them, or where they go, names downstream. ',
+  ', also "every source" without a number,',
+);
 
 /** `lineage_start_exploration` depth, per-side levels in the {@link ScopeDepthSchema} encoding. */
 const StartDepthSelectionSchema = explorationDepthSelectionSchema(
@@ -97,7 +102,7 @@ const START_ORIGIN_DESCRIPTION = 'Canonical object ID that anchors a fresh explo
 /** A fresh proposal: every list required; `[]` adds nothing, `""` is no brief. */
 const StartPatchFields = {
   origin: StartOriginSchema.describe(START_ORIGIN_DESCRIPTION),
-  depth: StartDepthSelectionSchema.describe(DEPTH_DESCRIPTION),
+  depth: StartDepthSelectionSchema.describe(START_DEPTH_DESCRIPTION),
   excludeTypes: ObjectTypeListSchema.describe(START_EXCLUDE_TYPES_DESCRIPTION + FRESH_EXCLUSION),
   excludeSchemas: NameListSchema.describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
@@ -113,7 +118,7 @@ const StartPatchFields = {
  */
 export const StartExplorationRefineProviderInputSchema = z.object({
   origin: StartOriginSchema.nullable().describe(START_ORIGIN_DESCRIPTION),
-  depth: StartDepthSelectionSchema.nullable().describe(DEPTH_DESCRIPTION),
+  depth: StartDepthSelectionSchema.nullable().describe(depthDescription()),
   excludeTypes: ObjectTypeListSchema.nullable().describe(START_EXCLUDE_TYPES_DESCRIPTION),
   excludeSchemas: NameListSchema.nullable().describe(START_EXCLUDE_SCHEMAS_DESCRIPTION),
   excludeNodeIds: IdListSchema.nullable().describe(START_EXCLUDE_NODE_IDS_DESCRIPTION),
