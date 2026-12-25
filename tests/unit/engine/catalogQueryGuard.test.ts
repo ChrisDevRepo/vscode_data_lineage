@@ -217,7 +217,7 @@ describe('catalogQueryGuard — rejects non-catalog reads and writes safely', ()
     await handlers['db-connect']({ type: 'db-connect' });
 
     expect(connect).not.toHaveBeenCalled();
-    const errorMsg = posted.find((m) => m.type === 'db-error');
+    const errorMsg = posted.find((m) => m.type === 'load-error');
     expect(errorMsg).toBeDefined();
     expect(errorMsg?.message).not.toContain('dbo.Customers');
     expect(errorMsg?.message).not.toContain('DELETE');

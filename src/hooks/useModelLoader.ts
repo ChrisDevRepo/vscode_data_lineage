@@ -40,7 +40,7 @@ export interface ModelLoaderState {
   pendingVisualize: boolean;
   /** Whether the currently loaded model is the AdventureWorks demo. */
   isDemo: boolean;
-  /** The saved project the last `dacpac-model` named as its source; null when it named none. */
+  /** The saved project the last `model-loaded` named as its source; null when it named none. */
   projectId: string | null;
   /** Opens the host's file picker for a .dacpac. */
   openFile: () => void;
@@ -151,7 +151,7 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
         return;
       }
 
-      if (msg.type === 'db-cancelled') {
+      if (msg.type === 'load-cancelled') {
         setIsLoading(false);
         setLoadingContext(null);
         setStatus(null);
@@ -170,13 +170,12 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
         return;
       }
 
-      if (msg.type === 'dacpac-model') {
+      if (msg.type === 'model-loaded') {
         isDemoRef.current = msg.isDemo === true;
         projectIdRef.current = msg.projectId ?? null;
         onConfigReceived(mergeConfig(msg.config));
-        const name = msg.sourceName || 'dacpac';
         setSchemaPreview(null); // the extracted model supersedes the preview
-        applyModel(msg.model, name);
+        applyModel(msg.model, msg.sourceName);
         setIsLoading(false);
         setLoadingContext(null);
         if (msg.autoVisualize) {
@@ -199,20 +198,7 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
         return;
       }
 
-      if (msg.type === 'db-model') {
-        isDemoRef.current = false;
-        projectIdRef.current = msg.projectId ?? null;
-        onConfigReceived(mergeConfig(msg.config));
-        const name = msg.sourceName || 'Database';
-        setSchemaPreview(null);
-        applyModel(msg.model, name);
-        setIsLoading(false);
-        setLoadingContext(null);
-        setPendingVisualize(true);
-        return;
-      }
-
-      if (msg.type === 'db-error') {
+      if (msg.type === 'load-error') {
         setStatus({ text: msg.message, type: 'error', transient: msg.transient });
         setIsLoading(false);
         setLoadingContext(null);

@@ -73,7 +73,7 @@ export function createDatabaseConnector(
     if (signal.aborted || isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return false;
 
     onModelBuilt(model);
-    host.postMessage({ type: 'db-model', model, config, sourceName, projectId });
+    host.postMessage({ type: 'model-loaded', model, config, sourceName, projectId });
     return true;
   }
 
@@ -95,7 +95,7 @@ export function createDatabaseConnector(
         const inputs = await dmvInputs(host);
         if (signal.aborted) {
           dbLogger.info(`${title} cancelled before connecting`);
-          host.postMessage({ type: 'db-cancelled' });
+          host.postMessage({ type: 'load-cancelled' });
           return;
         }
         session = await connectFn(undefined, signal, onConnecting);
@@ -104,22 +104,22 @@ export function createDatabaseConnector(
           if (!signal.aborted) return;
         }
         dbLogger.info(`${title} cancelled or failed to connect`);
-        host.postMessage({ type: 'db-cancelled' });
+        host.postMessage({ type: 'load-cancelled' });
       } catch (err) {
         if (lifetime?.aborted) return;
         if (signal.aborted && err === signal.reason) {
           dbLogger.info(`${title} cancelled`);
-          host.postMessage({ type: 'db-cancelled' });
+          host.postMessage({ type: 'load-cancelled' });
           return;
         }
         const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn(patch, signal, onConnecting), phaseFn);
         const reported = db().report?.(err, session, dbLogger, { retry: signal.aborted ? undefined : retry });
         if (reported) {
-          host.postMessage({ type: 'db-error', message: reported.message, transient: reported.transient });
+          host.postMessage({ type: 'load-error', message: reported.message, transient: reported.transient });
         } else {
           const message = redactSecrets(errorMessage(err));
           dbLogger.error(title, err);
-          host.postMessage({ type: 'db-error', message });
+          host.postMessage({ type: 'load-error', message });
         }
       } finally {
         if (session) {
@@ -161,7 +161,7 @@ export function createDatabaseConnector(
       return withDbProgressHost(host, 'Loading selected schemas', async (patch, signal, onConnecting) => {
         if (!previewConnectionInfo) {
           bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
-          host.postMessage({ type: 'db-error', message: 'No stored connection info. Please reconnect.' });
+          host.postMessage({ type: 'load-error', message: 'No stored connection info. Please reconnect.' });
           return undefined;
         }
         return db().connect({ ...previewConnectionInfo, ...patch }, signal, onConnecting);

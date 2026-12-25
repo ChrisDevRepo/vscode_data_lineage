@@ -110,7 +110,7 @@ export function createDacpacConnector(
     if (isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     install(model, project);
-    host.postMessage({ type: 'dacpac-model', model, config, sourceName, projectId: project?.id });
+    host.postMessage({ type: 'model-loaded', model, config, sourceName, projectId: project?.id });
   }
 
   const loadDemo = loadHandler(async (host, live) => {
@@ -131,7 +131,7 @@ export function createDacpacConnector(
       install(model);
       getSession().projectName = 'Demo';
       dacpacLogger.info(`Demo loaded: ${model.nodes.length} nodes`);
-      host.postMessage({ type: 'dacpac-model', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
+      host.postMessage({ type: 'model-loaded', model, config, sourceName: 'AdventureWorks (Demo)', autoVisualize: true, isDemo: true });
     } catch (err) {
       if (live().aborted) return;
       const msg = redactSecrets(errorMessage(err));
@@ -142,7 +142,7 @@ export function createDacpacConnector(
         err,
         { asset: 'assets/demo.dacpac' },
       );
-      host.postMessage({ type: 'db-error', message: `Failed to load demo — ${msg}` });
+      host.postMessage({ type: 'load-error', message: `Failed to load demo — ${msg}` });
     }
   });
 
@@ -182,7 +182,7 @@ export function createDacpacConnector(
         const reason = redactSecrets(errorMessage(err));
         bridgeLogger.error('Load project', err);
         bridgeLogger.debug(`Load project failed: ${connection.path}`);
-        host.postMessage({ type: 'db-error', message: `Could not load ${connection.displayName}: ${reason}` });
+        host.postMessage({ type: 'load-error', message: `Could not load ${connection.displayName}: ${reason}` });
       }
     }
   }
@@ -195,7 +195,7 @@ export function createDacpacConnector(
         if (live().aborted) return;
         if (!file) {
           bridgeLogger.info('Dacpac picker cancelled');
-          host.postMessage({ type: 'db-cancelled' });
+          host.postMessage({ type: 'load-cancelled' });
           return;
         }
         filePath = file.path;
@@ -220,14 +220,14 @@ export function createDacpacConnector(
         const name = (filePath && safeBaseName(filePath)) || 'DACPAC picker';
         dacpacLogger.error('Open dacpac', err);
         if (filePath) dacpacLogger.debug(`Open dacpac failed: ${filePath}`);
-        host.postMessage({ type: 'db-error', message: `Could not open ${name}: ${reason}` });
+        host.postMessage({ type: 'load-error', message: `Could not open ${name}: ${reason}` });
       }
     }),
     'load-demo': loadDemo,
     'dacpac-visualize': loadHandler(async (host, _live, msg) => {
       if (!state.cachedDacpac) {
         bridgeLogger.error('Dacpac visualize', { code: 'session-expired' });
-        host.postMessage({ type: 'db-error', message: 'Session expired. Please reopen the file.' });
+        host.postMessage({ type: 'load-error', message: 'Session expired. Please reopen the file.' });
         return;
       }
       const config = buildExtensionConfig(host.getConfiguration());
@@ -238,7 +238,7 @@ export function createDacpacConnector(
       } catch (err) {
         const reason = redactSecrets(errorMessage(err));
         dacpacLogger.error('Dacpac visualize', err);
-        host.postMessage({ type: 'db-error', message: `Could not build the lineage model: ${reason}` });
+        host.postMessage({ type: 'load-error', message: `Could not build the lineage model: ${reason}` });
       }
     }),
   };

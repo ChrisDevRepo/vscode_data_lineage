@@ -11,7 +11,7 @@ import {
   type StoredConnectionInfo,
 } from '../../engine/shared/bridgeContract';
 
-/** Notices for a failure the webview already shows inline via `db-error`: they only log. */
+/** Notices for a failure the webview already shows inline via `load-error`: they only log. */
 export const inlineNotices = createNotices();
 
 export type ReportLoadError = (
@@ -75,7 +75,7 @@ export function createLoadLifecycle(
   const parseRules = () => requireCapability(ports.parseRules, 'SQL parsing')();
   const inlineError = (host: Pick<LoadHost, 'postMessage'>, logger: Logger): ReportLoadError => (operation, message, error, context) => {
     inlineNotices.notifyError(logger, operation, message, error, context);
-    host.postMessage({ type: 'db-error', message });
+    host.postMessage({ type: 'load-error', message });
   };
 
   /** Binds the new model and clears any detail or connection state it supersedes. */

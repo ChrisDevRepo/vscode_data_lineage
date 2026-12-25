@@ -223,7 +223,7 @@ export function registerCommands(
 
         const panel = getActivePanel();
         if (panel) {
-          void postToWebview(panel, { type: 'dacpac-model', model, config, sourceName: sess.projectName, autoVisualize: true }, configLogger);
+          void postToWebview(panel, { type: 'model-loaded', model, config, sourceName: sess.projectName, autoVisualize: true }, configLogger);
         }
 
         configLogger.info(`Model forced: ${model.nodes.length} nodes, ${model.edges.length} edges`);

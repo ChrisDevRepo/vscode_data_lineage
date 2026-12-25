@@ -109,7 +109,7 @@ describe('a host that omits capability groups', () => {
     const db: NonNullable<HandlerPorts['db']> = { loadQueries: async () => [], connect: async () => { throw new Error('boom'); } };
     const { ports, state, posted } = setup({ db });
     await createLoadHandlers(state, ports)['db-connect']({ type: 'db-connect', loadId: 'l1' });
-    expect(posted).toContainEqual(expect.objectContaining({ type: 'db-error', message: 'boom' }));
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'load-error', message: 'boom' }));
   });
 
   it('loads the project list without migration and refuses a demo load without DACPAC access', async () => {
@@ -119,7 +119,7 @@ describe('a host that omits capability groups', () => {
     expect(posted).toContainEqual(expect.objectContaining({ type: 'projects-list', projects: [] }));
     await handlers['load-demo']({ type: 'load-demo' });
     expect(posted).toContainEqual(expect.objectContaining({
-      type: 'db-error', message: 'Failed to load demo — This host does not support DACPAC files.',
+      type: 'load-error', message: 'Failed to load demo — This host does not support DACPAC files.',
     }));
   });
 });
@@ -148,7 +148,7 @@ it('restores a saved DACPAC project under its chosen name', async () => {
   const handlers = createLoadHandlers(state, ports);
   await handlers['load-project']({ type: 'load-project', id: project.id });
   expect(state.getSession().projectName).toBe(project.name);
-  expect(posted).toContainEqual(expect.objectContaining({ type: 'dacpac-model', projectId: project.id, sourceName: project.name }));
+  expect(posted).toContainEqual(expect.objectContaining({ type: 'model-loaded', projectId: project.id, sourceName: project.name }));
 });
 
 it.each(['rename', 'delete'] as const)('preserves a concurrent %s while reopening a DACPAC', async (edit) => {
@@ -167,7 +167,7 @@ it.each(['rename', 'delete'] as const)('preserves a concurrent %s while reopenin
   resume();
   await pending;
   expect(current.projects.map(p => p.name)).toEqual(edit === 'delete' ? [] : ['Renamed']);
-  const loaded = posted.filter(m => m.type === 'dacpac-model');
+  const loaded = posted.filter(m => m.type === 'model-loaded');
   expect(loaded.map(m => m.sourceName)).toEqual(edit === 'delete' ? [] : ['Renamed']);
 });
 

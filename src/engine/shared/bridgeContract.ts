@@ -640,7 +640,7 @@ export const ProjectReadSchema = z.object({
  * message shape changes in a way an older peer bundle would misread; a stale UI then fails
  * loudly at the receive site instead of silently mis-rendering.
  */
-export const BRIDGE_PROTOCOL_VERSION = 4;
+export const BRIDGE_PROTOCOL_VERSION = 5;
 
 /** Envelope shape read at receive sites before the payload union is parsed. */
 export type BridgeEnvelope = { protocolVersion?: unknown };
@@ -796,8 +796,8 @@ const UiStateSnapshotSchema = z.looseObject({
  * applies.
  */
 export const LOAD_RESULT_TYPES = [
-  'dacpac-schema-preview', 'dacpac-model', 'db-schema-preview', 'db-model',
-  'db-progress', 'db-error', 'db-cancelled', 'last-dacpac-gone',
+  'dacpac-schema-preview', 'db-schema-preview', 'model-loaded',
+  'db-progress', 'load-error', 'load-cancelled', 'last-dacpac-gone',
 ] as const;
 
 /** Scope identifying a loaded workbench revision for persistence acknowledgements. */
@@ -829,15 +829,15 @@ export type SaveViewResultMsg = z.infer<typeof SaveViewResultMsgSchema>;
  * all outgoing communication is validated against it.
  */
 export const HostToUiMsgSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('dacpac-model'), model: DatabaseModelSchema, config: ExtensionConfigSchema, sourceName: z.string(), autoVisualize: z.boolean().optional(), isDemo: z.boolean().optional(), loadId: z.string().optional(), projectId: z.string().optional() }),
-  z.object({ type: z.literal('db-model'), model: DatabaseModelSchema, config: ExtensionConfigSchema, sourceName: z.string(), loadId: z.string().optional(), projectId: z.string().optional() }),
+  /** A model of either connector, or the session's model restored to a new page. */
+  z.object({ type: z.literal('model-loaded'), model: DatabaseModelSchema, config: ExtensionConfigSchema, sourceName: z.string(), autoVisualize: z.boolean().optional(), isDemo: z.boolean().optional(), loadId: z.string().optional(), projectId: z.string().optional() }),
   z.object({ type: z.literal('projects-list'), projects: z.array(ProjectSchema), lastOpenedId: z.string().nullable(), lastWizardView: z.enum(['main', 'projects']).nullish() }),
   z.object({ type: z.literal('detail-closed') }),
   z.object({ type: z.literal('dacpac-schema-preview'), preview: SchemaPreviewSchema, config: ExtensionConfigSchema, sourceName: z.string(), filePath: z.string().optional(), loadId: z.string().optional() }),
   z.object({ type: z.literal('db-schema-preview'), preview: SchemaPreviewSchema, config: ExtensionConfigSchema, sourceName: z.string(), loadId: z.string().optional() }),
   z.object({ type: z.literal('db-progress'), step: z.number().optional(), total: z.number().optional(), label: z.string(), loadId: z.string().optional() }),
-  z.object({ type: z.literal('db-cancelled'), loadId: z.string().optional() }),
-  z.object({ type: z.literal('db-error'), message: z.string(), loadId: z.string().optional(), transient: z.boolean().optional() }),
+  z.object({ type: z.literal('load-cancelled'), loadId: z.string().optional() }),
+  z.object({ type: z.literal('load-error'), message: z.string(), loadId: z.string().optional(), transient: z.boolean().optional() }),
   z.object({ type: z.literal('last-dacpac-gone'), loadId: z.string().optional() }),
   z.object({ type: z.literal('rebuild-config'), config: ExtensionConfigSchema }),
   z.object({ type: z.literal('focus-object'), nodeId: z.string().min(1) }),

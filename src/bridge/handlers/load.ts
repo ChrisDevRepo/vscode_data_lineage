@@ -68,7 +68,7 @@ export function createLoadHandlers(
       if (sess.model && state.current === current) {
         bridgeLogger.info('Restoring the session model');
         bridgeLogger.debug(`Restoring session for project: ${sess.projectName}`);
-        host.postMessage({ type: 'dacpac-model', model: sess.model, config, sourceName: sess.projectName ?? 'Project', autoVisualize: true, projectId: sess.currentProjectId ?? undefined });
+        host.postMessage({ type: 'model-loaded', model: sess.model, config, sourceName: sess.projectName ?? 'Project', autoVisualize: true, projectId: sess.currentProjectId ?? undefined });
       }
     },
     'load-project': lifecycle.loadHandler(async (host, live, msg) => {
@@ -77,7 +77,7 @@ export function createLoadHandlers(
       if (!project) {
         bridgeLogger.error('Load project', { code: 'project-not-found' });
         bridgeLogger.debug(`Project not found: ${msg.id}`);
-        host.postMessage({ type: 'db-error', message: `Project not found: ${msg.id}` });
+        host.postMessage({ type: 'load-error', message: `Project not found: ${msg.id}` });
         return;
       }
       const { connection } = project;
