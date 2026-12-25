@@ -165,7 +165,7 @@ business_capture:
     8. Gaps.
 
     <scope_relevance>
-    A table that only logs the run gets one line.
+    Omit run logging, audit calls and temp-table cleanup unless the question asks about them or about what a switch prevents.
     </scope_relevance>
   example: ""
 
@@ -192,7 +192,7 @@ technical_capture:
 structural_callouts:
   stages: [active]
   instruction: |
-    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. State missing evidence once in prose. A failed single statement leaves its target unchanged.
+    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. A failed single statement leaves its target unchanged.
   example: >
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
@@ -203,7 +203,7 @@ structural_callouts:
 column_trace_capture:
   stages: [active]
   instruction: |
-    Explain each impact on the Active columns once. Reserve Gaps for missing evidence that changes the answer at this hop.
+    Explain each impact on the Active columns once.
 
 # ── Cross-section rendering at synthesis ─────────────────────────────────────
 
@@ -399,7 +399,7 @@ definitions:
   # Analysis step, when a question reaches an object through another object: completes the sentence "If <this object> ".
   passthrough_capture:
     scope: shared
-    text: contributes to it, capture the rules, calculations, and thresholds it uses to produce these values, not only which columns feed the downstream node.
+    text: contributes to it, capture how it produces these values, not only which columns feed the downstream node.
   # Column trace only: follows the sentence above directly.
   passthrough_ct_grounding:
     scope: ct
@@ -421,6 +421,6 @@ definitions:
   capture_recipe:
     scope: shared
     text: |-
-      Cover applicable items in their section strings using Markdown without headings. For each ⚠️ quote the deciding `bb_ddl` expression in a short ```sql fence. Other SQL follows the snippet rule. Skip absent items. Mark material unknowns `not established from the available SQL`.
+      Cover applicable items in their section strings using Markdown without headings. For each ⚠️ quote the deciding `bb_ddl` expression in a short ```sql fence. Other SQL follows the snippet rule. Skip absent items silently. Under Gaps, name only missing evidence that changes the answer.
 
       Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. In every angle, use a LaTeX `$$ … $$` block on its own lines or a LaTeX `$ … $` formula in a table with its meaning. Short formulas may sit inline. Renames need no equation. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.

@@ -83,7 +83,7 @@ const CAPTURE_FIELD: Readonly<Partial<Record<keyof AiOutputTemplates, string>>> 
 
 /**
  * Header of the per-focus capture recipe, shared by every capture key so none restates the
- * one-field-per-angle, quoting and `not established` rules.
+ * one-field-per-angle, quoting and Gaps rules.
  */
 function captureRecipeHeader(definitions: OutputDefinitions): string {
   return `### Capture recipe\n\n${definitions.capture_recipe}`;
