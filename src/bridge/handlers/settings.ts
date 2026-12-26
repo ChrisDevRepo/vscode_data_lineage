@@ -10,6 +10,7 @@ import { formatScreenStateSections } from '../debugDumpScreenState';
 import { summarizeModelConnectivity, formatModelConnectivity } from '../../engine/schemaAdjacency';
 import { formatRenderConnectivity } from '../../engine/renderConnectivity';
 import { redactSecrets } from '../../utils/redact';
+import { errorMessage } from '../../utils/errorMessage';
 import {
   stripFocusNodeLinks,
   type UiToHostMsg,
@@ -181,7 +182,7 @@ export function formatDebugDump(env: DebugDumpEnv, getSession: () => AiSession):
   try {
     add(redactSecrets(JSON.stringify(env.settings(), null, 2)));
   } catch (err) {
-    add(`  Error reading settings: ${err}`);
+    add(`  Error reading settings: ${redactSecrets(errorMessage(err))}`);
   }
   add('');
 

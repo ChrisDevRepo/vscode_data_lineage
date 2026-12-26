@@ -7,7 +7,7 @@ interface ErrorBoundaryProps {
   onError?: (error: Error, errorInfo: ErrorInfo) => void;
   /** Changes when the guarded surface should retry after a previous render failure. */
   resetKey?: string;
-  /** Structured diagnostic context sent to the extension Output channel. */
+  /** Structured diagnostic context sent to the host's diagnostic log. */
   context?: Record<string, unknown>;
 }
 

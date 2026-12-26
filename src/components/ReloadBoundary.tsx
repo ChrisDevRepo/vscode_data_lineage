@@ -16,13 +16,12 @@ function reloadSpent(host: HostTransport): boolean {
   return askedThisPage.has(host) || host.getState?.()?.[RELOAD_REQUESTED_KEY] === true;
 }
 
-/** Asks the host to reload; false when the session already had its one reload. */
-function reloadOnce(host: HostTransport): boolean {
-  if (!host.actions?.reload || reloadSpent(host)) return false;
+/** Asks the host to reload; returns the scheduled timer handle, or `undefined` if already spent. */
+function reloadOnce(host: HostTransport): ReturnType<typeof setTimeout> | undefined {
+  if (!host.actions?.reload || reloadSpent(host)) return undefined;
   askedThisPage.add(host);
   host.setState?.({ ...(host.getState?.() ?? {}), [RELOAD_REQUESTED_KEY]: true });
-  setTimeout(() => host.post({ type: 'reload' }), RELOAD_DELAY_MS);
-  return true;
+  return setTimeout(() => host.post({ type: 'reload' }), RELOAD_DELAY_MS);
 }
 
 interface ReloadBoundaryProps {
@@ -42,14 +41,20 @@ export function ReloadBoundary({ children, recovering, resetKey, context }: Relo
   const host = useHost();
   const scheduled = useRef(false);
   const [stalled, setStalled] = useState(false);
+  const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stallTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(stallTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(reloadTimer.current);
+    clearTimeout(stallTimer.current);
+  }, []);
   return (
     <ErrorBoundary
       resetKey={resetKey}
       context={context}
       onError={() => {
-        if (!reloadOnce(host)) return;
+        const timer = reloadOnce(host);
+        if (timer === undefined) return;
+        reloadTimer.current = timer;
         scheduled.current = true;
         // A refused reload leaves this page alive; the error then replaces the notice.
         stallTimer.current = setTimeout(() => setStalled(true), RELOAD_DELAY_MS + RELOAD_STALL_MS);

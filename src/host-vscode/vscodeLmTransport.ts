@@ -33,7 +33,9 @@ function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
 
 /** The vendor in a selection id that {@link toInfo} built. */
 export function vendorOfSelection(selectionId: string): string {
-  return selectionId.slice(LIVE_MODEL_ID_PREFIX.length, selectionId.indexOf('/'));
+  if (!selectionId.startsWith(LIVE_MODEL_ID_PREFIX)) return '';
+  const slash = selectionId.indexOf('/', LIVE_MODEL_ID_PREFIX.length);
+  return slash < 0 ? '' : selectionId.slice(LIVE_MODEL_ID_PREFIX.length, slash);
 }
 
 /**

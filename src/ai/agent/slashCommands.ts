@@ -62,7 +62,8 @@ function parseTraceStart(text: string): Pick<SlashRoute, 'targetColumns' | 'orig
     const tokens = [...chain[0].matchAll(BRACKET_TOKEN_RE)].map(m => m[0]);
     const column = tokens.length >= 3 ? tokens.pop() : undefined;
     if (chain.index === 0) origin = tokens.join('.');
-    if (column && tokens.join('.') === origin) columns.push(stripBrackets(column).trim());
+    const col = column ? stripBrackets(column).trim() : '';
+    if (col && tokens.join('.') === origin) columns.push(col);
   }
   return { targetColumns: columns.length > 0 ? columns : null, origin };
 }

@@ -12,7 +12,10 @@ export function useSqlColorizing(ref: RefObject<HTMLElement | null>, html: strin
     let disposed = false;
     void import('./colorizeSql')
       .then(({ colorizeSqlBlocks }) => (disposed ? undefined : colorizeSqlBlocks(root)))
-      .catch((err: unknown) => webLog('AI', 'warn', `SQL colorizing failed: ${errorMessage(err)}`));
+      .catch((err: unknown) => {
+        webLog('AI', 'warn', 'SQL colorizing failed');
+        webLog('AI', 'debug', `SQL colorizing error: ${errorMessage(err)}`);
+      });
     return () => { disposed = true; };
   }, [ref, html, active, webLog]);
 }

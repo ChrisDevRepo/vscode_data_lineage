@@ -20,6 +20,7 @@ import {
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 import { withCancellableProgress } from './bridgeHost';
 import { errorMessage } from '../utils/errorMessage';
+import { notifyError } from './notices';
 import { vscodeSettingName } from './settingName';
 
 const WIZARD_TITLE = 'Add Database Connection';
@@ -181,10 +182,7 @@ export async function runAddConnectionFlow(
           } catch (err) {
             const message = errorMessage(err);
             if (isSignInCancelled(err)) logger.info('Account pick cancelled');
-            else {
-              logger.error('Pick Microsoft account', err);
-              void vscode.window.showErrorMessage(message);
-            }
+            else notifyError(logger, 'Pick Microsoft account', message, err);
             return 'back';
           }
           if (account.id !== state.accountId) state.tenantId = undefined;

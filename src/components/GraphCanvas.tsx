@@ -876,7 +876,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
         layoutDirection: activeAiMetadata?.layoutDirection,
       }, graphDiagnostics);
     } catch (err) {
-      webLog('Bridge', 'warn', `Column view unavailable: ${errorMessage(err)}`);
+      webLog('Bridge', 'warn', 'Column view unavailable');
+      webLog('Bridge', 'debug', `Column view error: ${errorMessage(err)}`);
       return null;
     }
   }, [activeAiMetadata, config, flowNodes, flowEdges, model, webLog, graphDiagnostics]);
@@ -1196,7 +1197,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       const base = (sourceName?.replace(/\.dacpac$/i, '') || 'lineage').trim().replace(/[\\/:*?"<>|]/g, '_');
       host.post({ type: 'export-file', data: xml, defaultName: `${base}_lineage.drawio` });
     }).catch((err) => {
-      host.post({ type: 'error', error: `Draw.io export failed: ${err instanceof Error ? err.message : err}` });
+      host.post({ type: 'error', error: `Draw.io export failed: ${errorMessage(err)}` });
     });
   }, [objectNodes, columnViewActive, localEdges, getEdges, availableSchemas, filter.schemas, sourceName, host, model?.identifierCaseSensitive]);
 

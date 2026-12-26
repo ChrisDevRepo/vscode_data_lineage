@@ -113,6 +113,8 @@ export class LineageRuntime {
   private async runTurn(session: AiSession, input: ObservedTurn, segment?: TurnSegment): Promise<SegmentResult> {
     const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
 
+    const startedAt = performance.now();
+    const runFingerprint = sha256(requestKey);
     // The catalog the accepted turn runs on; a segment host may bind it while claiming the turn.
     let catalog: AiSession['model'] | undefined;
     const beginTurn = () => {
@@ -120,10 +122,16 @@ export class LineageRuntime {
       session.modelName = input.model.identity.name;
       segment?.onAccepted?.();
       catalog = session.model;
+      if (!segment?.resume) void this.writeLifecycle({
+        type: 'turn-start',
+        requestId: input.request.id,
+        runFingerprint,
+        sessionFingerprint: sha256(session.id),
+        modelFingerprint: sha256(input.model.identity.id),
+        ...(this.deps.traceWriter?.isVerbose() ? { prompt: input.request.prompt } : {}),
+      });
     };
     if (!segment) beginTurn();
-    const startedAt = performance.now();
-    const runFingerprint = sha256(requestKey);
     let phase = 'turn';
     let toolSequence = 0;
     const eventObserver = input.sink.addObserver((event, sequence) => {
@@ -188,14 +196,6 @@ export class LineageRuntime {
     const completed = new Promise<void>((resolve) => { completeRun = resolve; });
     const activeRun = { runtime, completed };
     this.activeRun = activeRun;
-    if (!segment?.resume) void this.writeLifecycle({
-      type: 'turn-start',
-      requestId: input.request.id,
-      runFingerprint,
-      sessionFingerprint: sha256(session.id),
-      modelFingerprint: sha256(input.model.identity.id),
-      ...(this.deps.traceWriter?.isVerbose() ? { prompt: input.request.prompt } : {}),
-    });
 
     try {
       const outcome = await runtime.run(input.request.prompt, input.request.executionTrigger);

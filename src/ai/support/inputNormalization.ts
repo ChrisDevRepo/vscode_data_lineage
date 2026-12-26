@@ -187,7 +187,13 @@ export function normalizeSubmitFindingsInput(
 
   if (options.hop && Array.isArray(rawInput.column_flow)) {
     const hop = options.hop;
-    const nodeDenotes = (raw: string, id: string): boolean => resolveModelNodeId(raw, new Map([[id, null]]), cs) === id;
+    const candidateMaps = new Map<string, Map<string, null>>();
+    const singleMap = (id: string): Map<string, null> => {
+      let map = candidateMaps.get(id);
+      if (!map) { map = new Map([[id, null]]); candidateMaps.set(id, map); }
+      return map;
+    };
+    const nodeDenotes = (raw: string, id: string): boolean => resolveModelNodeId(raw, singleMap(id), cs) === id;
     const columnDenotes = (raw: string, col: string): boolean => normalizeColName(raw, cs) === normalizeColName(col, cs);
     const served = (...lists: Array<readonly string[] | undefined>): string[] => [...new Set(lists.flatMap(list => list ?? []))];
     const withKey = (object: Record<string, unknown>, key: string, set: readonly string[], denotes: (raw: string, value: string) => boolean, path: string): Record<string, unknown> => {
@@ -203,15 +209,18 @@ export function normalizeSubmitFindingsInput(
 
     const targets = hop.returnTargets ?? [];
     const outCols = targets.length ? served(targets.map(target => target.col)) : served(hop.outCols ?? undefined);
+    const writesToNodes = served(hop.writesToNodeIds);
+    const returnTargetNodes = served(targets.map(target => target.node));
+    const columnSourceNodes = served(hop.columnSourceNodeIds);
     input.column_flow = eachEntry(rawInput.column_flow, 'column_flow', (flow, at) => {
       const entry = withKey(flow, 'out_col', outCols, columnDenotes, at);
       const nested = (key: string, edit: (object: Record<string, unknown>, path: string) => Record<string, unknown>) =>
         isRecord(entry[key]) ? { [key]: edit(entry[key], `${at}.${key}`) } : {};
       return {
         ...entry,
-        ...nested('writes_to', (object, path) => withKey(object, 'node', served(hop.writesToNodeIds), nodeDenotes, path)),
-        ...nested('returns_to', (object, path) => withKey(withKey(object, 'node', served(targets.map(target => target.node)), nodeDenotes, path), 'col', outCols, columnDenotes, path)),
-        ...(Array.isArray(entry.upstream_columns) ? { upstream_columns: eachEntry(entry.upstream_columns, `${at}.upstream_columns`, (ref, refAt) => withKey(ref, 'node', served(hop.columnSourceNodeIds), nodeDenotes, refAt)) } : {}),
+        ...nested('writes_to', (object, path) => withKey(object, 'node', writesToNodes, nodeDenotes, path)),
+        ...nested('returns_to', (object, path) => withKey(withKey(object, 'node', returnTargetNodes, nodeDenotes, path), 'col', outCols, columnDenotes, path)),
+        ...(Array.isArray(entry.upstream_columns) ? { upstream_columns: eachEntry(entry.upstream_columns, `${at}.upstream_columns`, (ref, refAt) => withKey(ref, 'node', columnSourceNodes, nodeDenotes, refAt)) } : {}),
       };
     });
   }

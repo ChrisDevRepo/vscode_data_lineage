@@ -158,12 +158,12 @@ export function createDatabaseConnector(
   const handlers: Pick<MessageHandlers<UiToHostMsg>, DatabaseMessage> = {
     'db-visualize': loadHandler(async (host, _live, msg) => {
       const { previewConnectionInfo } = state;
+      if (!previewConnectionInfo) {
+        bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
+        host.postMessage({ type: 'load-error', message: 'No stored connection info. Please reconnect.' });
+        return;
+      }
       return withDbProgressHost(host, 'Loading selected schemas', async (patch, signal, onConnecting) => {
-        if (!previewConnectionInfo) {
-          bridgeLogger.error('Database visualize', { code: 'no-connection-info' });
-          host.postMessage({ type: 'load-error', message: 'No stored connection info. Please reconnect.' });
-          return undefined;
-        }
         return db().connect({ ...previewConnectionInfo, ...patch }, signal, onConnecting);
       }, async (conn, inputs, signal) => {
         const sourceName = `${conn.connectionInfo.server} / ${conn.connectionInfo.database}`;

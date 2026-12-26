@@ -108,8 +108,8 @@ function GlyphSvg({ transformClass, children }: { transformClass: ColumnTransfor
 }
 
 /**
- * Inline SVG glyph per transform class; the webview ships no icon library. Stroked primitives in
- * a shared 24-unit box. Direction is shown by the line's dash, never by the chip.
+ * Inline SVG glyph per transform class: stroked primitives in a shared 24-unit box. Direction is
+ * shown by the line's dash, never by the chip.
  */
 function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransformClass }) {
   switch (transformClass) {

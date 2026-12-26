@@ -3,7 +3,7 @@ import {
   type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
 } from 'react';
 import { useHost } from '../contexts/HostContext';
-import { panelBorderBox } from './AiDescriptionOverlay';
+import { panelBorderBox } from '../utils/panelBorderBox';
 
 const CHAT_DEFAULT_WIDTH = 440;
 const CHAT_MIN_WIDTH = 280;

@@ -108,10 +108,11 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       await migrateFromWorkspaceState(context, PROJECT_STORE_KEY, outputChannel, reportDroppedProjects);
     },
   };
+  const runStoreLogger = Logger.create(outputChannel, 'AI');
   const traceWriter = new AiTraceWriter(fileTraceSink, (error, firstFailure) => {
-    const message = `[AI] trace writer failed: ${error instanceof Error ? error.name : 'Error'}`;
-    if (firstFailure) logger.warn(message);
-    else logger.debug(message);
+    const message = `trace writer failed: ${error instanceof Error ? error.name : 'Error'}`;
+    if (firstFailure) runStoreLogger.warn(message);
+    else runStoreLogger.debug(message);
   });
   activeTraceWriter = traceWriter;
 
@@ -120,7 +121,6 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   ) === true;
   const aiEnabled = readAiEnabled();
 
-  const runStoreLogger = Logger.create(outputChannel, 'AI');
   const aiToolHost = {
     getStoredRun: (bookmarkId: string) => readStoredRun(context.globalState, bookmarkId, runStoreLogger),
     analysisConfig: () => {

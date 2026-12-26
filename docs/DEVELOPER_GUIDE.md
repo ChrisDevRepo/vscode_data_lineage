@@ -190,8 +190,9 @@ test. Webview errors are sent to the host as an `error` message and logged
 there.
 
 `src/engine/` must not import from `src/components/`; `npm run gate` checks
-this. Engine code reaches the webview log through a callback the webview
-entry point installs, not through `window`.
+this. Engine code reports diagnostics through the `GraphDiagnostics` parameter
+passed to each graph build (from `useHostDiagnostics` in the webview), not
+through `window`.
 
 ## The AI
 

@@ -10,7 +10,7 @@ import type { ModelLane } from '../../../src/ai/providers/modelLanes';
 import { createConfiguredModelPort } from '../../../src/ai/providers/modelPortFactory';
 import { BASE_MODEL_GROUPS, type HostToChatMsg } from '../../../src/engine/shared/chatContract';
 import { vscodeLmLane } from '../../../src/host-vscode/vscodeLmLane';
-import type { LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
+import { vendorOfSelection, type LmModelInfo } from '../../../src/host-vscode/vscodeLmTransport';
 import { readTurnSettings } from '../../../src/configCore';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 import { scriptedChat } from '../ai-core/helpers/scriptedChat';
@@ -122,6 +122,16 @@ describe('a host that registers the VS Code lanes', () => {
     const { controller, runModelCommand } = await host({ lanes: vscodeLanes(), models: [] });
     await controller.receive({ type: 'chat.modelCommand', command: 'manage-vscode' });
     expect(runModelCommand).toHaveBeenCalledExactlyOnceWith('manage-vscode');
+  });
+
+  it('parses only well-formed live selection ids and ignores inactive invalid ai.models', async () => {
+    expect(vendorOfSelection('lm:copilot/gpt-4o')).toBe('copilot');
+    expect(vendorOfSelection('lm:copilot')).toBe('');
+    expect(vendorOfSelection('copilot/gpt-4o')).toBe('');
+    await expect(createConfiguredModelPort(
+      { provider: 'vscode-lm', environment: 'node', lanes: vscodeLanes(), models: [{ id: 'bad', auth: 'sign-in' }], readOnlyCatalog: false },
+      { entryId: 'bad', budget: shippedTurnBudget(1000) },
+    )).rejects.toMatchObject({ code: 'invalid_request', message: expect.not.stringContaining('ai.models') });
   });
 });
 

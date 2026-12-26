@@ -234,6 +234,7 @@ export function hostedFetch(entry: NamedModelEntry, send: HostFetch, baseURL: st
       throw new Error('Unexpected request.');
     }
     request.headers.delete('authorization');
+    request.headers.delete('x-api-key');
     return send(entry, request);
   };
 }

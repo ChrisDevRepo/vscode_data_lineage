@@ -8,7 +8,8 @@
 import { normalizeNodeReferenceText, resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
 import { normalizeColName, schemaKey, splitSqlName, stripBrackets } from '../../../utils/sql';
 import type { AiSession } from '../../session/session';
-import { getNodeColumns, buildNodeMap } from '../../support/graphUtils';
+import { getNodeColumns } from '../../support/graphUtils';
+import { getModelNodeMap } from '../../tools/handlers/toolServices';
 import { NAME_TOKEN } from './startExplorationRules';
 
 export interface StartObjectSpan {
@@ -44,7 +45,7 @@ export function currentCtStartBinding(binding: CtStartBinding, session: AiSessio
 export function resolveCtExplicitOrigin(session: AiSession, text: string): string | null {
   const { model } = session;
   if (!model) return null;
-  const nodes = buildNodeMap(model);
+  const nodes = getModelNodeMap(model);
   const canonical = resolveModelNodeId(text, nodes, model.identifierCaseSensitive);
   const node = canonical === null ? undefined : nodes.get(canonical);
   return node?.type === 'table' || node?.type === 'view' ? canonical : null;
@@ -57,7 +58,7 @@ export function resolveCtExplicitOrigin(session: AiSession, text: string): strin
 function designatedStarts(session: AiSession, prompt: string, spans: readonly StartObjectSpan[]): string[] {
   const model = session.model;
   if (!model) return [];
-  const nodes = buildNodeMap(model);
+  const nodes = getModelNodeMap(model);
   const cs = model.identifierCaseSensitive;
   const ownersOf = (name: string): string[] => {
     const parts = splitSqlName(name);

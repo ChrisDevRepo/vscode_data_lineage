@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { panelBorderBox } from '../../../src/components/AiDescriptionOverlay';
+import { panelBorderBox } from '../../../src/utils/panelBorderBox';
 
 /**
  * GraphCanvas leaves the report panel's measured size free at the dock edge, so the measure is the

@@ -343,8 +343,8 @@ const AINodeTextSchema = z.object({
 }).strict();
 
 /**
- * Column-transform classes carried on a column-lineage edge, aligned to OpenLineage's
- * `ColumnLineageDatasetFacet` transformation types so an exported facet needs no translation table.
+ * Column-transform classes carried on a column-lineage edge, following standard dataset-lineage
+ * transformation categories so an export needs no translation table.
  * Multi-select: one edge is routinely several at once (an aggregate over a computed expression).
  * The single home for the value set (ai, engine and webview all read it here), so no surface
  * carries a value the others reject.
@@ -355,7 +355,7 @@ export type ColumnTransformClass = typeof COLUMN_TRANSFORM_CLASSES[number];
 
 /**
  * Whether a transform class carries the upstream value into the output (DIRECT) or only shaped
- * which rows appear (INDIRECT), in OpenLineage's terms. Exhaustive and load-bearing: no class is
+ * which rows appear (INDIRECT). Exhaustive and load-bearing: no class is
  * both, so a renderer can key a distinct edge treatment off this map alone; a class added to
  * {@link COLUMN_TRANSFORM_CLASSES} without an entry fails to typecheck.
  */

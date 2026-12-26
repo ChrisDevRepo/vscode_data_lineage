@@ -35,7 +35,7 @@ import {
   type PresentNodeIdStateLookup,
 } from '../presentResult';
 import { noteKey, PRESENT_RESULT_GRAPH_EDIT_FIELDS, PRESENT_RESULT_REPAIR_FIELDS, normalizePresentSectionLabel, presentResultSchemaForPhase, PresentResultDraftSchema, type PresentResultRepairField } from '../toolSchemas';
-import { edgeApiType } from '../../support/aiPresenter';
+import { edgesAmong } from '../tools';
 import { prunePreserveOnly } from '../../support/viewPrune';
 import { closeUnclosedFences, logNormalizations, normalizePresentResultNodeIds } from '../../support/inputNormalization';
 import { resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
@@ -661,9 +661,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     } else {
       resolvedNodeIds.push(...toAdd);
       const newSet = new Set(resolvedNodeIds);
-      resolvedEdges = model.edges
-        .filter(e => newSet.has(e.source) && newSet.has(e.target))
-        .map(e => [e.source, e.target, edgeApiType(e, modelNodeMap.get(e.source)?.type ?? '')] as [string, string, string]);
+      resolvedEdges = edgesAmong(model, newSet);
       graphEdited = true;
     }
   }
@@ -1062,7 +1060,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     ? mergeAmendedNotes(retainedNotes, validation.notes)
     : validation.notes.map(n => ({ nodeId: n.node_id, text: n.caption }));
   // Merged after validation: rejection paths and the held draft name only the sent groups.
-  const highlightGroups = committedView.highlight_groups
+  const highlightGroups = committedView.highlight_groups && !keptGroups
     ? mergeHighlightGroups(committedView.highlight_groups, renderedNodeIds, resultGraph.originNodeId, validation.highlight_groups)
     : validation.highlight_groups;
   const aiMetadata: PresentationArtifact['aiMetadata'] = {
@@ -1126,16 +1124,14 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
     resultGraph.edges = resolvedEdges;
   }
   resultGraph.notes = renderedNotes.map(n => ({ nodeId: n.nodeId, summary: n.text }));
-  {
-    resultGraph.description = validation.description ?? undefined;
-    resultGraph.summary = validation.summary ?? undefined;
-    resultGraph.title = renderInput.title ?? undefined;
-    resultGraph.intro = renderInput.intro ?? undefined;
-    resultGraph.closing = renderInput.closing ?? undefined;
-    if (Array.isArray(renderInput.sections)) {
-      resultGraph.sections = renderInput.sections.map(sec => ({ label: sec.label, node_ids: sec.node_ids, text: sec.text }));
-      resultGraph.sectionsRunId = sess.explorationRunId ?? undefined;
-    }
+  resultGraph.description = validation.description ?? undefined;
+  resultGraph.summary = validation.summary ?? undefined;
+  resultGraph.title = renderInput.title ?? undefined;
+  resultGraph.intro = renderInput.intro ?? undefined;
+  resultGraph.closing = renderInput.closing ?? undefined;
+  if (Array.isArray(renderInput.sections)) {
+    resultGraph.sections = renderInput.sections.map(sec => ({ label: sec.label, node_ids: sec.node_ids, text: sec.text }));
+    resultGraph.sectionsRunId = sess.explorationRunId ?? undefined;
   }
   if (repeatedSuccess) {
     s.logger.debug(`[Presentation] repeated present_result in one turn (success #${sess.presentResultAttemptCountThisTurn}) — single-shot guard may have regressed`);

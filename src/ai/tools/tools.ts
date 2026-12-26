@@ -208,7 +208,8 @@ export function searchObjects(
   onDebug?: (msg: string) => void,
 ) {
   const allSchemas = [...new Set(model.nodes.map(n => n.schema).filter(Boolean))];
-  const normalizedQuery = normalizeSearchQueryInput(query, { nodeMap: getModelNodeMap(model), schemas: allSchemas, identifierCaseSensitive: model.identifierCaseSensitive });
+  const nodeMap = getModelNodeMap(model);
+  const normalizedQuery = normalizeSearchQueryInput(query, { nodeMap, schemas: allSchemas, identifierCaseSensitive: model.identifierCaseSensitive });
   if (normalizedQuery.schemaHint || normalizedQuery.query !== query.trim()) {
     onDebug?.(`[Normalize] tool=search_objects field=query from=${JSON.stringify(query)} to=${JSON.stringify(normalizedQuery.query)}${normalizedQuery.schemaHint ? ` schema_hint=${JSON.stringify(normalizedQuery.schemaHint)}` : ''}`);
   }
@@ -265,14 +266,12 @@ export function searchObjects(
   ];
 
   const admits = activeFilter ? userFilterAdmits(model, activeFilter) : null;
-  const hitIds = new Set([...nameHits, ...columnHits.map(h => h.node)].map(n => n.id));
-  const hitNodes = new Map(admits ? model.nodes.filter(n => hitIds.has(n.id)).map(n => [n.id, n]) : []);
   const typeCounts = new Map<string, number>();
   const taggedResults = results.map(r => {
     const row = r as Record<string, unknown>;
     const type = String(row.t);
     typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1);
-    const node = hitNodes.get(String(row.id));
+    const node = admits ? nodeMap.get(String(row.id)) : undefined;
     return {
       ...r,
       in_user_filter: admits && node ? admits(node) : true,

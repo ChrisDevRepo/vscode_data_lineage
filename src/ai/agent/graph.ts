@@ -1,6 +1,6 @@
 import type { RuntimeSecurity } from '../providers/traceSecurity';
 import type { LifecycleReporter } from '../observability/lineageLifecycle';
-import { AIMessage, RemoveMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage, RemoveMessage } from '@langchain/core/messages';
 import { type BaseCheckpointSaver, END, REMOVE_ALL_MESSAGES, START, MemorySaver, StateGraph, interrupt } from '@langchain/langgraph';
 import {
   modelAssistantMessage,
@@ -291,17 +291,14 @@ export function buildAgentGraph(
   // port keeps it at the head of the hop message.
   const recipePlacement: RecipePlacement = deps.model.stablePrefixCache ? 'system' : 'hop';
 
-  let activeInstructionCache: { readonly key: string; readonly instruction: StageSystemInstruction } | null = null;
+  let activeInstructionCache: { readonly key: 'bb' | 'ct'; readonly instruction: StageSystemInstruction } | null = null;
   const getActiveInstructionCached = (
-    state: AgentStateType,
     sess: AiSession,
     ctx: StagePromptContext,
     hopMode: 'bb' | 'ct',
-    focusId: string,
   ): StageSystemInstruction => {
-    const key = `${state.activeHopCount}:${focusId}:${hopMode}`;
-    if (activeInstructionCache?.key !== key) {
-      activeInstructionCache = { key, instruction: buildActiveInstruction(sess, ctx, hopMode, recipePlacement) };
+    if (activeInstructionCache?.key !== hopMode) {
+      activeInstructionCache = { key: hopMode, instruction: buildActiveInstruction(sess, ctx, hopMode, recipePlacement) };
     }
     return activeInstructionCache.instruction;
   };
@@ -950,10 +947,19 @@ export function buildAgentGraph(
       rejections.some(({ code }) => code === REJECTION_CODES.noOpRefine));
     if (unchanged) deps.sink.stream('The plan is unchanged.');
     if (unchanged || res.stop === 'final') {
-      const messages = unchanged ? [] : [modelUserMessage(refine.instruction ?? ''), modelAssistantMessage(res.text)];
+      const last = state.messages.at(-1);
+      const addUser = Boolean(refine.instruction)
+        && !(HumanMessage.isInstance(last) && last.content === refine.instruction);
+      const messages = unchanged ? [] : [
+        ...(addUser ? [modelUserMessage(refine.instruction!)] : []),
+        modelAssistantMessage(res.text),
+      ];
       return { gate: state.gate, messages, gateDecision: null, toolAttempt: null, phase: 'gate' };
     }
-    if (res.stop === 'continue') return { toolAttempt: nextAttempt, phase: 'gate_refine' };
+    if (res.stop === 'continue') {
+      emitRepairProgress('sm_entry', priorAttempt, nextAttempt, 'Refining scope...');
+      return { toolAttempt: nextAttempt, phase: 'gate_refine' };
+    }
     return keepPendingGate('the refinement did not produce a reviewable proposal.');
   };
 
@@ -1037,7 +1043,7 @@ export function buildAgentGraph(
     }
 
     const hopMode = engine.currentAnalysisMode;
-    const systemInstruction = getActiveInstructionCached(state, sess, getCtx(state), hopMode, focusId);
+    const systemInstruction = getActiveInstructionCached(sess, getCtx(state), hopMode);
 
     const progress = engine.hopProgress;
     const focusLabel = stripBrackets(splitSqlName(focusId).at(-1) ?? focusId);

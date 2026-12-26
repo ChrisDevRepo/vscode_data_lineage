@@ -1959,9 +1959,7 @@ export class NavigationEngine {
       Array.from(this.excludedSchemas).sort().join(','),
       Array.from(this.excludedNodeIds).sort().join(','),
     ].join('|');
-    let h = 5381; // DJB2 hash — standard seed
-    for (let i = 0; i < contractParts.length; i++) h = ((h << 5) + h + contractParts.charCodeAt(i)) | 0;
-    const contractHash = Math.abs(h).toString(16).padStart(8, '0').slice(0, 8);
+    const contractHash = sha256(contractParts).slice(0, 8);
     const filtersDigest = `excludeTypes=${this.excludedTypes.size},excludeSchemas=${this.excludedSchemas.size},excludeNodeIds=${this.excludedNodeIds.size}`;
     const nlInterp = (params.excludeNodeIds?.length ?? 0) > 0 ? 'identifiers→nodeIds' : 'none';
     this.log?.debug(`[Contract] hash=${contractHash} origin=${originNode.id} scope=${this.scopeNodeIds.size} filters=${filtersDigest} nl_interp=${nlInterp}`);
@@ -3501,15 +3499,16 @@ export class NavigationEngine {
       }
     }
 
-    const targets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
+    const targets = new Set(this.tracer?.targetColumns.map(name => this.columnKey(name)));
     const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
     // Functions, date parts, types and strings are longer matches, so they equal no column name.
     const name = ANY_IDENT.source, noColumn = `(?:DATE\\w+|(?:TRY_)?CONVERT)\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
-    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream' && joinSqlLines(formula)
-      .match(new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu'))?.some(found => targets.has(this.columnKey(found)));
+    const identRe = new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu');
+    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream'
+      && joinSqlLines(formula).match(identRe)?.some(found => targets.has(this.columnKey(found)));
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => targets.has(this.identifierKey(col.name))
+        ?.filter(col => targets.has(this.columnKey(col.name))
           ? col.defaultExpression || originComputed.has(this.columnKey(col.name))
           : usesTarget(originComputed.get(this.columnKey(col.name))))
         .map(col => [presentColumnCompact(col), originComputed.get(this.columnKey(col.name))].filter(Boolean).join(' AS '))

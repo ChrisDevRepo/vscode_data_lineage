@@ -109,8 +109,9 @@ export async function createConfiguredModelPort(
     if (!chat) throw new ModelPortError('model_not_found', `No live language model matches model entry "${entryId}".`);
     return new ProviderModelPort(chat, portOptions);
   }
+  if (live) throw new ModelPortError('invalid_request', missingModel);
   const { entries, invalid } = parseModelEntries(sources.models, !!sources.hostFetch);
-  const entry = live ? undefined : entries.find((candidate) => candidate.id === entryId);
+  const entry = entries.find((candidate) => candidate.id === entryId);
   if (!entry) {
     const named = invalid.find((candidate) => candidate.name === entryId);
     throw new ModelPortError('invalid_request', named

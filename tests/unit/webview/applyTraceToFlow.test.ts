@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 /**
  * Covers `applyTraceToFlow` — the projection from a BFS trace onto the rendered flow.
  *

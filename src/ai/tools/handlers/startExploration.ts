@@ -65,11 +65,9 @@ export async function executeStartExploration(input: unknown, s: ToolServices, s
   const preCheckLive = sess.phase.kind !== 'idle' && !!prior && prior.status !== 'complete';
   const isRefining = sess.pendingExploration !== null
     && sess.phase.kind === 'awaiting_gate';
-  {
-    const alreadyStarted = evaluateAlreadyStartedRule(preCheckLive, isRefining);
-    if (alreadyStarted) {
-      return s.logAndReturn('lineage_start_exploration', alreadyStarted, loggedInput);
-    }
+  const alreadyStarted = evaluateAlreadyStartedRule(preCheckLive, isRefining);
+  if (alreadyStarted) {
+    return s.logAndReturn('lineage_start_exploration', alreadyStarted, loggedInput);
   }
 
   const parsed = parseToolInput(servedSchema, input);

@@ -43,6 +43,8 @@
 - A mistake in a custom parse rule file gives a warning that names the rule and the reason.
 - Logs redact secrets before shortening long values.
 - Text on dimmed graph nodes, column rows and AI labels stays readable in light, dark and high-contrast themes.
+- AI report and Markdown rendering load lazily when opened instead of during initial graph load.
+- Missing database connection errors stay visible instead of being cleared by a follow-up cancellation message.
 
 ### Dependencies
 - Security updates: dompurify, minimatch, tedious.

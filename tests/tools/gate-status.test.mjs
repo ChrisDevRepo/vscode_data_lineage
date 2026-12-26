@@ -136,3 +136,12 @@ test('classifyFastGate scopes domains and escalates shared contracts and unknown
     assert.equal(classifyFastGate([file]).full, true, file);
   }
 });
+
+test('gate.mjs rejects --base without a value or followed by a flag', () => {
+  const gateScript = join(repoRoot, 'tests', 'tools', 'gate.mjs');
+  for (const args of [['--fast', '--base'], ['--base', '--fast']]) {
+    const run = spawnSync(process.execPath, [gateScript, ...args], { cwd: repoRoot, encoding: 'utf8' });
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stderr, /USAGE: gate\.mjs/);
+  }
+});

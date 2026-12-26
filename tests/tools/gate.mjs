@@ -94,8 +94,15 @@ function changedFilesSince(baseRef = 'HEAD~1') {
 function parseArgs(argv) {
   const fast = argv.includes('--fast');
   const baseIdx = argv.indexOf('--base');
-  const base = baseIdx >= 0 ? argv[baseIdx + 1] : undefined;
-  return { fast, base };
+  if (baseIdx >= 0) {
+    const value = argv[baseIdx + 1];
+    if (!value || value.startsWith('-')) {
+      process.stderr.write('USAGE: gate.mjs [--fast] [--base REF]\n');
+      process.exit(2);
+    }
+    return { fast, base: value };
+  }
+  return { fast, base: undefined };
 }
 
 function buildFastPlan(base) {
@@ -116,11 +123,11 @@ function buildFastPlan(base) {
     ...HYGIENE_STEPS,
   ];
   const scripts = new Map();
-  if (has('parser')) { scripts.set('unit: parser', 'test:parser'); scripts.set('unit: bfs smoke', 'test:bfs'); }
+  if (has('parser')) { scripts.set('unit: parser', 'test:parser'); scripts.set('unit: bfs', 'test:bfs'); }
   if (has('bfs')) scripts.set('unit: bfs', 'test:bfs');
-  if (has('ai')) { scripts.set('unit: agent runtime', 'test:runtime'); scripts.set('unit: bfs smoke', 'test:bfs'); }
+  if (has('ai')) { scripts.set('unit: agent runtime', 'test:runtime'); scripts.set('unit: bfs', 'test:bfs'); }
   if (has('webview')) { scripts.set('unit: webview', 'test:webview'); scripts.set('build: webview', 'build:webview'); }
-  if (has('host')) { scripts.set('unit: bfs smoke', 'test:bfs'); scripts.set('build + integration tsc', 'pretest:integration'); }
+  if (has('host')) { scripts.set('unit: bfs', 'test:bfs'); scripts.set('build + integration tsc', 'pretest:integration'); }
   const phase2 = [...scripts.entries()].map(([name, script]) => npmRun(name, script));
   return { full: false, mode: 'fast', domains: plan.domains, phases: [[phase1, 4], [phase2, 3]] };
 }

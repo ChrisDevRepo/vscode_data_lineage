@@ -16,6 +16,7 @@ import { loadDmvQueries } from './dbHost';
 import { registerAiModelCommands } from './aiModelCommands';
 import { errorMessage } from '../utils/errorMessage';
 import { vscodeSettingName } from './settingName';
+import { OUTPUT_POINTER } from './outputChannel';
 
 /** Registers all user-facing and internal commands; returns their disposables. */
 export function registerCommands(
@@ -264,7 +265,7 @@ async function createYamlScaffold(
   const targetUri = vscode.Uri.joinPath(folder.uri, fileName);
 
   let backupName: string | undefined;
-  let failure = `Data Lineage: Failed to create ${fileName} — check the Output channel for details.`;
+  let failure = `Data Lineage: Failed to create ${fileName} — ${OUTPUT_POINTER}.`;
   try {
     const sourceData = await vscode.workspace.fs.readFile(vscode.Uri.joinPath(context.extensionUri, 'assets', sourceAsset));
     const exists = await vscode.workspace.fs.stat(targetUri).then(() => true, (err: unknown) => {

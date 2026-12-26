@@ -84,7 +84,7 @@ export interface InferencePolicy {
   /** Where the host runs; anything other than `node` refuses keyed named-provider inference. */
   readonly environment?: HostEnvironment;
   readonly submissionRetries?: number;
-  /** The thinking level of a named entry that sets none; absent: `medium`. */
+  /** The thinking level of a named entry that sets none; absent: none (provider default). */
   readonly defaultEffort?: string;
   /** What the provider reports the model takes; `null`: none reported or unknown. */
   readonly capabilities?: ModelCapabilities | null;

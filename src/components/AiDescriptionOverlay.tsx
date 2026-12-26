@@ -9,18 +9,10 @@ import { useMarkdownLinks } from './markdown/useMarkdownLinks';
 import { useSqlColorizing } from './markdown/useSqlColorizing';
 import { ShortcutContext } from '../hooks/useKeyboardShortcut';
 import { SHORTCUT_KEYS, hasShortcutModifier, isTextEntryTarget } from '../ui/keyboardShortcuts';
+import { panelBorderBox } from '../utils/panelBorderBox';
 
 /** Which edge of the canvas the report column is docked against. */
 export type AiDockPosition = 'right' | 'left' | 'bottom';
-
-/**
- * Border-box size in px, padding included. The canvas reserves exactly this space, so a content
- * box would let the graph overlap the panel padding.
- */
-export function panelBorderBox(entry: ResizeObserverEntry): { width: number; height: number } {
-  const box = entry.borderBoxSize[0];
-  return { width: Math.round(box.inlineSize), height: Math.round(box.blockSize) };
-}
 
 const DOCK_CHOICES: ReadonlyArray<{ position: AiDockPosition; label: string }> = [
   { position: 'left', label: 'Dock left' },

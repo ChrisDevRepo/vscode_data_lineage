@@ -107,6 +107,7 @@ function ManageRow({ value, command, label }: { value: string; command: string; 
 /**
  * Model picker in the composer's action row. Long names are cut with an ellipsis and keep the full
  * text in the title. With no model configured, shows the notice and the Add model button.
+ * @internal
  */
 export function ComposerControls() {
   const { state, actions } = useChatContext();

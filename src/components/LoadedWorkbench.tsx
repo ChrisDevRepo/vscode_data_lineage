@@ -853,7 +853,7 @@ export function GraphWorkbench({
   }, [filter, model, config, rebuild]);
 
   /**
-   * Checks a schema selection against `dataLineageViz.maxNodes`; the admission check shows the
+   * Checks a schema selection against `maxNodes`; the admission check shows the
    * refusal warning. Every in-canvas schema-filter handler calls it before committing.
    *
    * @returns `true` when the selection is within the limit.
