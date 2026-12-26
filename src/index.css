@@ -151,7 +151,8 @@
   --ln-fg-disabled: #9ca3af;
   --ln-fg-description: var(--ln-fg-muted);
   --ln-text-link: #2563eb;
-  --ln-border: #e5e7eb;
+  --ln-border-default: #e5e7eb;
+  --ln-border: var(--ln-border-default);
   --ln-border-light: #e5e7eb;
   --ln-input-bg: #ffffff;
   --ln-input-fg: #1f2937;
@@ -166,7 +167,8 @@
   --ln-button-secondary-hover-bg: var(--ln-hover-bg);
   --ln-focus-border: #2563eb;
   --ln-focus-outline: var(--ln-focus-border);
-  --ln-hover-bg: rgba(0, 0, 0, 0.04);
+  --ln-hover-bg-default: rgba(0, 0, 0, 0.04);
+  --ln-hover-bg: var(--ln-hover-bg-default);
   --ln-selection-bg: #2563eb;
   --ln-warning-bg: rgba(255, 200, 0, 0.1);
   --ln-warning-border: #cca700;
@@ -232,7 +234,7 @@
   --ln-node-shadow-dimmed: 0 1px 2px rgba(0, 0, 0, 0.15);
   --ln-node-shadow-elevated: 0 4px 14px rgba(0, 0, 0, 0.55);
   --ln-dropdown-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
-  --ln-hover-bg: rgba(255, 255, 255, 0.08);
+  --ln-hover-bg-default: rgba(255, 255, 255, 0.08);
   --ln-highlight-yellow: #b25000;
   --ln-highlight-yellow-glow: rgba(178, 80, 0, 0.5);
   --ln-highlight-yellow-shadow: rgba(178, 80, 0, 0.35);
@@ -266,7 +268,7 @@
   --ln-node-shadow-dimmed: none;
   --ln-node-shadow-elevated: 0 0 0 3px var(--ln-contrast-border, #6fc3df);
   --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
-  --ln-border: var(--ln-contrast-border, #6fc3df);
+  --ln-border-default: var(--ln-contrast-border, #6fc3df);
   --ln-highlight-yellow: #fbbf24;
   --ln-highlight-yellow-glow: rgba(251, 191, 36, 0.6);
   --ln-highlight-yellow-shadow: rgba(251, 191, 36, 0.4);
@@ -306,7 +308,7 @@
   --ln-node-shadow-dimmed: none;
   --ln-node-shadow-elevated: 0 0 0 3px var(--ln-contrast-border, #0f4a85);
   --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
-  --ln-border: var(--ln-contrast-border, #0f4a85);
+  --ln-border-default: var(--ln-contrast-border, #0f4a85);
   --ln-highlight-yellow: #ca8a04;
   --ln-highlight-yellow-glow: rgba(202, 138, 4, 0.5);
   --ln-highlight-yellow-shadow: rgba(202, 138, 4, 0.35);
@@ -387,14 +389,14 @@ body:has(.ln-root) [data-slot$="-content"] {
 
 /* A host enables reduced motion with `data-ln-reduce-motion` on the body. The spinner keeps its
    animation to distinguish loading from an unresponsive view. */
-body[data-ln-reduce-motion] *,
-body[data-ln-reduce-motion] *::before,
-body[data-ln-reduce-motion] *::after {
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
   transition: none !important;
 }
-body[data-ln-reduce-motion] *:not(.animate-spin),
-body[data-ln-reduce-motion] *:not(.animate-spin)::before,
-body[data-ln-reduce-motion] *:not(.animate-spin)::after {
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin),
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
 }
@@ -402,16 +404,16 @@ body[data-ln-reduce-motion] *:not(.animate-spin)::after {
 /* The same rule for the OS preference: a user who asked the system for reduced motion gets it whether or not the host sets
    the attribute above. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::before,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
     transition: none !important;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  *:not(.animate-spin),
-  *:not(.animate-spin)::before,
-  *:not(.animate-spin)::after {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin),
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::before,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
@@ -1974,12 +1976,11 @@ body[data-ln-reduce-motion] *:not(.animate-spin)::after {
 
 /* #region Color Scheme */
 
-:root {
+:where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) {
   color-scheme: light;
 }
 
-body[data-ln-theme="dark"],
-body[data-ln-theme="contrast-dark"] {
+:where(body[data-ln-theme="dark"], body[data-ln-theme="contrast-dark"]) :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) {
   color-scheme: dark;
 }
 

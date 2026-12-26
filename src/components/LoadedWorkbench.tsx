@@ -461,11 +461,11 @@ export function GraphWorkbench({
     desktop.onInitialGraphReady(model);
   }, [desktop, model, flowNodes.length]);
 
-  const desktopConfig = desktop?.config;
+  const hostConfig = loaded?.config ?? desktop?.config;
   useEffect(() => {
-    if (!desktopConfig) return;
-    setConfig(prev => (JSON.stringify(prev) === JSON.stringify(desktopConfig) ? prev : desktopConfig));
-  }, [desktopConfig]);
+    if (!hostConfig) return;
+    setConfig(prev => (JSON.stringify(prev) === JSON.stringify(hostConfig) ? prev : hostConfig));
+  }, [hostConfig]);
 
   /**
    * Rebuilds on settings change. Stands down while a load is pending, since that load rebuilds with

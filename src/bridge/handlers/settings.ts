@@ -301,8 +301,8 @@ export function createSettingsHandlers(
         ? `Data Lineage hit an error and is reloading the view${pointer}.`
         : `Data Lineage encountered an unexpected error${pointer}.`;
 
-      bridgeLogger.error(`Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}; component=${componentLine}`, err);
-      bridgeLogger.debug(`Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine}`);
+      bridgeLogger.error(`Webview ${sanitizeForLog(source)} — messageType=error; source=${sanitizeForLog(source)}`, err);
+      bridgeLogger.debug(`Webview ${sanitizeForLog(source)} error notification="${userMessage}" context=${contextLine} component=${componentLine}`);
       if (ports.notifier && isFirstToast(ports.notifier, 'Webview error', userMessage)) ports.notifier.error(userMessage);
     },
     'show-warning': (msg) => {

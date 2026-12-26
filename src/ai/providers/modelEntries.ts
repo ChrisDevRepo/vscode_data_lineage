@@ -248,7 +248,7 @@ function entrySchema(item: unknown): typeof OpenAiEntrySchema | typeof NamedEntr
  */
 export function parseModelEntries(raw: unknown, hostRouted = false): ModelEntryRead {
   if (raw === undefined) return { entries: [], invalid: [] };
-  if (!Array.isArray(raw)) return { entries: [], invalid: [{ name: 'ai.models', issues: ['must be a list of entries'] }] };
+  if (!Array.isArray(raw)) return { entries: [], invalid: [{ name: 'model catalog', issues: ['must be a list of entries'] }] };
   const entries: ModelEntry[] = [];
   const invalid: InvalidModelEntry[] = [];
   raw.forEach((item: unknown, index) => {

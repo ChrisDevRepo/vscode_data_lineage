@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   useFloating,
   useInteractions,
+  useListNavigation,
   useDismiss,
   useClick,
   flip,
@@ -67,4 +68,16 @@ export function useDropdown(placement: Placement = 'bottom-start') {
     getReferenceProps,
     getFloatingProps,
   };
+}
+
+/** A dropdown whose menu items use roving focus. */
+export function useMenuDropdown() {
+  const dropdown = useDropdown();
+  const items = useRef<Array<HTMLElement | null>>([]);
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const navigation = useListNavigation(dropdown.context, {
+    listRef: items, activeIndex, onNavigate: setActiveIndex, loop: true,
+  });
+  const nav = useInteractions([navigation]);
+  return { dropdown, items, activeIndex, nav };
 }

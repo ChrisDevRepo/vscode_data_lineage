@@ -1,8 +1,8 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { FloatingFocusManager, FloatingPortal, useInteractions, useListNavigation } from '@floating-ui/react';
+import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react';
 import 'katex/dist/katex.min.css';
 import { Tooltip } from './ui/Tooltip';
-import { useDropdown } from '../hooks/useDropdown';
+import { useMenuDropdown } from '../hooks/useDropdown';
 import { useHost } from '../contexts/HostContext';
 import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkdown';
 import { useMarkdownLinks } from './markdown/useMarkdownLinks';
@@ -105,16 +105,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   const host = useHost();
   const [maximized, setMaximized] = useState(false);
   const [fontScale, setFontScale] = useState<0 | 1 | 2>(0);
-  const dockMenu = useDropdown();
-  const dockMenuItemsRef = useRef<Array<HTMLElement | null>>([]);
-  const [dockMenuActiveIndex, setDockMenuActiveIndex] = useState<number | null>(null);
-  const dockMenuListNav = useListNavigation(dockMenu.context, {
-    listRef: dockMenuItemsRef,
-    activeIndex: dockMenuActiveIndex,
-    onNavigate: setDockMenuActiveIndex,
-    loop: true,
-  });
-  const dockMenuNav = useInteractions([dockMenuListNav]);
+  const { dropdown: dockMenu, items: dockMenuItemsRef, activeIndex: dockMenuActiveIndex, nav: dockMenuNav } = useMenuDropdown();
 
   const anchorRef = useRef<HTMLDivElement | null>(null);
   /** Observes the panel while expanded; re-runs on dock switch to report the new edge's size. */

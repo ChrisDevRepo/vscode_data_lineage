@@ -80,8 +80,7 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
         warn(message, { reason, fallback: 'built-in defaults' });
         return;
       }
-      logger?.warn(`Fallback ${label} custom → built-in: ${reason}`);
-      logger?.debug(`Fallback ${label} custom → built-in: path "${path}"`);
+      logger?.debug(`Fallback ${label} custom → built-in: ${reason}; path "${path}"`);
     };
     if (!override.file) {
       fallback('cannot resolve path');

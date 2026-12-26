@@ -35,7 +35,7 @@ html, body, #root {
   --ln-text-link: var(--vscode-textLink-foreground, #2563eb);
 
   /* Border colors */
-  --ln-border: var(--vscode-panel-border, #e5e7eb);
+  --ln-border: var(--vscode-panel-border, var(--ln-border-default));
   --ln-border-light: var(--vscode-widget-border, #e5e7eb);
 
   /* Input colors */
@@ -58,7 +58,7 @@ html, body, #root {
 
   /* Interactive colors */
   --ln-focus-border: var(--vscode-focusBorder, #2563eb);
-  --ln-hover-bg: var(--vscode-list-hoverBackground, rgba(0, 0, 0, 0.04));
+  --ln-hover-bg: var(--vscode-list-hoverBackground, var(--ln-hover-bg-default));
   --ln-selection-bg: var(--vscode-list-activeSelectionBackground, #2563eb);
 
   /* Warning colors */

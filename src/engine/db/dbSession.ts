@@ -2,6 +2,8 @@
  * Database session contract of the built-in connection.
  */
 
+import type { Logger } from '../../utils/log';
+import { errorMessage } from '../../utils/errorMessage';
 import type { SimpleExecuteResult, IServerInfo } from '../../types/database';
 import type { StoredConnectionInfo } from '../shared/bridgeContract';
 
@@ -115,5 +117,15 @@ export class MicrosoftSignInError extends Error {
   constructor(reason: string) {
     super(`Microsoft sign-in did not complete: ${reason}`);
     this.name = 'MicrosoftSignInError';
+  }
+}
+
+/** Reports a disconnect failure without discarding the operation's original outcome. */
+export async function disposeSession(session: DbSession | undefined, logger: Logger): Promise<void> {
+  try {
+    await session?.dispose();
+  } catch (error) {
+    logger.warn('Disconnect failed');
+    logger.debug(`Disconnect failed — ${errorMessage(error)}`);
   }
 }

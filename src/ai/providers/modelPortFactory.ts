@@ -115,7 +115,7 @@ export async function createConfiguredModelPort(
   if (!entry) {
     const named = invalid.find((candidate) => candidate.name === entryId);
     throw new ModelPortError('invalid_request', named
-      ? `Model entry "${named.name}" is invalid in ai.models.`
+      ? `Model entry "${named.name}" is invalid.`
       : missingModel);
   }
   // Browser pages and workers must never request stored API keys.

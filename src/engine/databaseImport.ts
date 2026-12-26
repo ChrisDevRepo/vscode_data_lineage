@@ -119,10 +119,12 @@ export async function importDatabase(
   const allObjectsQuery = queries.find(q => q.name === 'all-objects');
   const leadSteps = allObjectsQuery ? 2 : 1;
   const uniqueIndexesQuery = queries.find(q => q.name === 'unique-indexes');
-  const trailingSteps = uniqueIndexesQuery ? 1 : 0;
-  const totalSteps = queries.filter(isPhase2Query).length + leadSteps + trailingSteps;
-  onProgress?.(1, totalSteps, 'Detecting database platform');
+  const estimatedSteps = queries.filter(isPhase2Query).length + leadSteps + Number(!!uniqueIndexesQuery);
+  onProgress?.(1, estimatedSteps, 'Detecting database platform');
   const platformInfo = await loadDatabasePlatform(session, queries, channel, timeoutMs, signal);
+  const applicable = platformQueries(queries, platformInfo);
+  const loadUniqueKeys = uniqueIndexesQuery && !isWarehouseEngine(platformInfo);
+  const totalSteps = applicable.filter(isPhase2Query).length + leadSteps + Number(!!loadUniqueKeys);
   const loadOptional = async (query: DmvQuery, label: string, consequence: string): Promise<SimpleExecuteResult | undefined> => {
     try {
       const results = await executeDmvQueries(session, [query], channel, undefined, timeoutMs, signal);
@@ -142,13 +144,13 @@ export async function importDatabase(
     allObjectsResult = await loadOptional(allObjectsQuery, 'Object catalog', 'cross-schema references stay unresolved');
   }
   const resultMap = await executeDmvQueriesFiltered(
-    session, platformQueries(queries, platformInfo), schemas, channel,
-    onProgress && ((step, total, label) => onProgress(step + leadSteps, total + leadSteps + trailingSteps, label)),
+    session, applicable, schemas, channel,
+    onProgress && ((step, _total, label) => onProgress(step + leadSteps, totalSteps, label)),
     timeoutMs,
     signal,
   );
   let uniqueIndexesResult: SimpleExecuteResult | undefined;
-  if (uniqueIndexesQuery && !isWarehouseEngine(platformInfo)) {
+  if (loadUniqueKeys) {
     onProgress?.(totalSteps, totalSteps, 'Loading unique keys');
     uniqueIndexesResult = await loadOptional(uniqueIndexesQuery, 'Unique key query', 'unique keys come from the unique constraints');
   }

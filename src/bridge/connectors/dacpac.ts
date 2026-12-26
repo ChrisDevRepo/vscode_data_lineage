@@ -12,7 +12,7 @@ import type { DacpacConnection } from '../../engine/projectStore';
 import type { UiToHostMsg } from '../../engine/shared/bridgeContract';
 import { buildExtensionConfig } from '../../configCore';
 import {
-  inlineNotices, isModelOverLimit,
+  isModelOverLimit,
   type LoadHost, type LoadLifecycle, type ReportLoadError, type SavedProject,
 } from './lifecycle';
 
@@ -135,14 +135,7 @@ export function createDacpacConnector(
     } catch (err) {
       if (live().aborted) return;
       const msg = redactSecrets(errorMessage(err));
-      inlineNotices.notifyError(
-        dacpacLogger,
-        'Load demo',
-        `Data Lineage: Failed to load demo — ${msg}`,
-        err,
-        { asset: 'assets/demo.dacpac' },
-      );
-      host.postMessage({ type: 'load-error', message: `Failed to load demo — ${msg}` });
+      inlineError(host, dacpacLogger)('Load demo', `Failed to load demo — ${msg}`, err instanceof Error ? err : new Error(msg), { asset: 'assets/demo.dacpac' });
     }
   });
 

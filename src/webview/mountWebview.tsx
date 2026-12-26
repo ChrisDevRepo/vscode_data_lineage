@@ -6,7 +6,7 @@ import { ShortcutContext } from '../hooks/useKeyboardShortcut';
 import type { HostTransport } from '../ports';
 import { DEFAULT_SHORTCUTS, type AppShortcutId } from '../ui/keyboardShortcuts';
 import { errorMessage } from '../utils/errorMessage';
-import { webLog } from '../utils/webLog';
+import { listenForPageErrors } from './pageErrors';
 
 /** What a host supplies to the shared webview bootstrap; the rest is core. */
 export interface WebviewOptions extends Omit<AppProps, 'helpContent'> {
@@ -28,58 +28,45 @@ export interface WebviewOptions extends Omit<AppProps, 'helpContent'> {
  * @param mount - Element whose content the failure message replaces.
  * @param error - The rejection value from the import chain.
  */
-function reportBootstrapFailure(host: HostTransport, surface: 'detail' | 'panel', mount: HTMLElement, error: unknown): void {
+function reportBootstrapFailure(host: HostTransport, surface: 'detail' | 'panel', mount: HTMLElement, error: unknown): HTMLElement {
   host.post({
     type: 'error',
     source: 'window-error',
-    error: `${surface} webview failed to load: ${errorMessage(error)}`,
-    stack: error instanceof Error ? error.stack : undefined,
+    error: surface === 'detail' ? 'detail webview failed to load' : `panel webview failed to load: ${errorMessage(error)}`,
+    stack: surface === 'panel' && error instanceof Error ? error.stack : undefined,
     timestamp: Date.now(),
   });
-  mount.textContent = 'Data Lineage could not load this view.' + (host.actions?.reload ? ' Reload the view and try again.' : '');
-  mount.style.setProperty('padding', '12px');
-  mount.style.setProperty('font-size', '12px');
-  mount.style.setProperty('color', 'var(--ln-error-text)');
-}
-
-/** Forwards otherwise silent page failures to the host. */
-function listenForPageErrors(host: HostTransport): void {
-  window.addEventListener('unhandledrejection', (event) => {
-    const isErr = event.reason instanceof Error;
-    host.post({
-      type: 'error',
-      source: 'unhandled-rejection',
-      error: isErr ? event.reason.message : String(event.reason),
-      stack: isErr ? event.reason.stack : undefined,
-      timestamp: Date.now(),
-    });
-  });
-
-  window.addEventListener('error', (event) => {
-    // Errors without an Error object go to the debug log, not a toast.
-    if (!(event.error instanceof Error)) {
-      webLog('Bridge', 'debug', `Window notice: ${event.message}`, host);
-      return;
-    }
-    host.post({
-      type: 'error',
-      source: 'window-error',
-      error: event.message,
-      stack: event.error.stack,
-      timestamp: Date.now(),
-    });
-  });
+  const notice = mount.ownerDocument.createElement('div');
+  notice.textContent = 'Data Lineage could not load this view.' + (host.actions?.reload ? ' Reload the view and try again.' : '');
+  notice.style.setProperty('padding', '12px');
+  notice.style.setProperty('font-size', '12px');
+  notice.style.setProperty('color', 'var(--ln-error-text)');
+  mount.replaceChildren(notice);
+  return notice;
 }
 
 /**
  * Shared webview bootstrap: marks `root` as `ln-root` (the scope of the stylesheet's global
  * rules) and mounts the lineage application (or the detail view) into it with the host
  * transport, page-level error reporting and crash recovery. Resolves once the first render is
- * scheduled, or the bootstrap failure is shown.
+ * scheduled, or the bootstrap failure is shown. The returned function disposes the mount and listeners.
  */
-export async function mountWebview(root: HTMLElement, options: WebviewOptions): Promise<void> {
+export async function mountWebview(root: HTMLElement, options: WebviewOptions): Promise<() => void> {
   const { host, detail, shortcuts = DEFAULT_SHORTCUTS, loadHelpContent, ...appProps } = options;
+  const hadRootClass = root.classList.contains('ln-root');
   root.classList.add('ln-root');
+  const stop = listenForPageErrors(host, detail);
+  let mounted: ReturnType<typeof createRoot> | undefined;
+  let notice: HTMLElement | undefined;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  const unmount = () => {
+    clearTimeout(closeTimer);
+    stop();
+    notice?.remove();
+    mounted?.unmount();
+    mounted = undefined;
+    if (!hadRootClass) root.classList.remove('ln-root');
+  };
 
   if (detail) {
     try {
@@ -87,13 +74,14 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
         import('../detail/DetailApp'),
         import('../components/ErrorBoundary'),
       ]);
-      createRoot(root).render(
+      mounted = createRoot(root);
+      mounted.render(
         <HostContext.Provider value={host}>
           <ErrorBoundary
             onError={() => {
               // ErrorBoundary already posts the error and the host shows one toast; a second toast
               // would show the crash twice. The delay lets the fallback render before disposal.
-              setTimeout(() => host.post({ type: 'close-detail' }), 800);
+              closeTimer = setTimeout(() => host.post({ type: 'close-detail' }), 800);
             }}
             fallback={
               <div className="px-4 py-3 text-xs" style={{ color: 'var(--ln-fg-description)' }}>
@@ -101,24 +89,24 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
               </div>
             }
           >
-            <DetailApp captureWindowErrors />
+            <DetailApp />
           </ErrorBoundary>
         </HostContext.Provider>,
       );
     } catch (error) {
-      reportBootstrapFailure(host, 'detail', root, error);
+      notice = reportBootstrapFailure(host, 'detail', root, error);
     }
-    return;
+    return unmount;
   }
 
-  listenForPageErrors(host);
   try {
     const [{ App }, { ReloadBoundary }, helpContent] = await Promise.all([
       import('../components/App'),
       import('../components/ReloadBoundary'),
       loadHelpContent?.(),
     ]);
-    createRoot(root).render(
+    mounted = createRoot(root);
+    mounted.render(
       <HostContext.Provider value={host}>
         <ReloadBoundary
           recovering={
@@ -134,6 +122,7 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
       </HostContext.Provider>,
     );
   } catch (error) {
-    reportBootstrapFailure(host, 'panel', root, error);
+    notice = reportBootstrapFailure(host, 'panel', root, error);
   }
+  return unmount;
 }

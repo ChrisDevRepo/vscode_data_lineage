@@ -349,18 +349,20 @@ async function runModelWizard(secrets: vscode.SecretStorage, logger: Logger, exi
       savedId = await addModel(entry, candidate, state.key, secrets);
     }
     logger.info(`Saved AI model provider=${laneOf(entry)}${failure ? ' (connection test failed)' : ''}`);
-    if (endpointChanged) void vscode.window.showInformationMessage('AI model saved. Its endpoint changed. Use "Data Lineage: Update AI Model Key" to set its key.');
-    void (openSettings ? vscode.commands.executeCommand(OPEN_SETTINGS_JSON) : offerSettingsJson());
+    if (openSettings) void vscode.commands.executeCommand(OPEN_SETTINGS_JSON);
+    else void offerModelAction(endpointChanged ? savedId : undefined);
     return savedId;
   }
 }
 
-/** Offers the settings JSON, where the request parameters are written. */
-async function offerSettingsJson(): Promise<void> {
-  const choice = await vscode.window.showInformationMessage(
-    'AI model saved. Its request parameters are in dataLineageViz.ai.models.', OPEN_SETTINGS,
-  );
+/** Offers one next action after saving a model. */
+async function offerModelAction(changedEndpointId?: string): Promise<void> {
+  const updateKey = 'Update API Key';
+  const choice = changedEndpointId
+    ? await vscode.window.showInformationMessage('AI model saved with a new endpoint. Set its API key to use it.', updateKey)
+    : await vscode.window.showInformationMessage('AI model saved. Its request parameters are in dataLineageViz.ai.models.', OPEN_SETTINGS);
   if (choice === OPEN_SETTINGS) await vscode.commands.executeCommand(OPEN_SETTINGS_JSON);
+  if (choice === updateKey && changedEndpointId) await vscode.commands.executeCommand(UPDATE_AI_MODEL_KEY_COMMAND, changedEndpointId);
 }
 
 /** The entry an argument names by id, or the picked one. Invalid entries are warned about, not

@@ -5,7 +5,7 @@ import { mutateStore, requireCapability, type HandlerState, type PortsFor } from
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList } from '../handlers/projects';
 import { type DatabaseModel, DEFAULT_CONFIG } from '../../engine/types';
-import type { DbSession } from '../../engine/db/dbSession';
+import { disposeSession, type DbSession } from '../../engine/db/dbSession';
 import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import { assertPermittedCatalogSql } from '../../engine/catalogQueryGuard';
@@ -122,12 +122,7 @@ export function createDatabaseConnector(
           host.postMessage({ type: 'load-error', message });
         }
       } finally {
-        if (session) {
-          await session.dispose().catch((err: unknown) => {
-            dbLogger.warn('Disconnect failed');
-            dbLogger.debug(`Disconnect failed — ${errorMessage(err)}`);
-          });
-        }
+        await disposeSession(session, dbLogger);
       }
     });
   }

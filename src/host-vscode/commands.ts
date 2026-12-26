@@ -302,7 +302,7 @@ async function createYamlScaffold(
     logger.info('Create YAML scaffold — created');
     logger.debug(`Created ${fileName} in the workspace root; setting dataLineageViz.${settingName}`);
     if (backupName) {
-      notifyInfo(logger, 'Create YAML scaffold', `Data Lineage: Created a new ${fileName}. The previous file was saved as ${backupName}.`, { fileName, backupName });
+      vscode.window.setStatusBarMessage(`Created ${fileName}. Previous file saved as ${backupName}.`, 5000);
     } else {
       vscode.window.setStatusBarMessage(`Created ${fileName}. Set "dataLineageViz.${settingName}" to "${fileName}" to use it.`, 5000);
     }

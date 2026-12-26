@@ -12,7 +12,7 @@ import {
 } from '../../engine/shared/bridgeContract';
 
 /** Notices for a failure the webview already shows inline via `load-error`: they only log. */
-export const inlineNotices = createNotices();
+const inlineNotices = createNotices();
 
 export type ReportLoadError = (
   operation: string, message: string, error: Error, context: Record<string, unknown>,

@@ -647,9 +647,10 @@ export class ChatController {
     const { provider, lanes = [] } = modelSources();
     const live = liveLaneOf(lanes, provider);
     const saved = this.picks.modelFor(live !== undefined);
-    this.implicitModelId = saved ?? this.implicitModelId ?? choices[0]?.id;
     this.picks.prune(choices, live);
-    const selected = choices.find(choice => choice.id === saved) ?? choices[0];
+    const picked = choices.find(choice => choice.id === saved);
+    const selected = picked ?? choices[0];
+    this.implicitModelId = picked?.id ?? this.implicitModelId ?? selected?.id;
     return {
       type: 'chat.state',
       provider: provider ?? 'api-key',

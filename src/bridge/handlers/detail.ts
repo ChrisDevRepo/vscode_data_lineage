@@ -2,12 +2,11 @@ import { Logger } from '../../utils/log';
 import { requireCapability, type HandlerState, type DetailPanel, type PortsFor } from '../host';
 import { dispatch, type MessageHandlers } from '../dispatch';
 import { DEFAULT_CONFIG, type LineageNode } from '../../engine/types';
-import type { DbSession } from '../../engine/db/dbSession';
+import { disposeSession, type DbSession } from '../../engine/db/dbSession';
 import { sameDatabaseEndpoint } from '../../engine/db/connectionSettings';
 import { profileTable } from '../../engine/profilingEngine';
 import { projectObject } from '../../engine/shared/objectDetail';
 import { quoteIdentifier } from '../../utils/sql';
-import { errorMessage } from '../../utils/errorMessage';
 import { answerTableStats, type TableStatsRequest } from '../tableStats';
 import {
   DetailToHostMsgSchema,
@@ -104,12 +103,7 @@ export function createDetailHandlers(
       });
       if (state.detailPanel === panel && getSession().model === model) void panel.post(reply, logger);
     } finally {
-      if (session) {
-        await session.dispose().catch((err: unknown) => {
-          logger.warn('Disconnect failed');
-          logger.debug(`Disconnect failed: ${errorMessage(err)}`);
-        });
-      }
+      await disposeSession(session, logger);
     }
   }
 

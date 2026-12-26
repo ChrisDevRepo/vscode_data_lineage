@@ -1,7 +1,7 @@
 import { memo, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { FloatingFocusManager, FloatingPortal, useInteractions, useListNavigation } from '@floating-ui/react';
+import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react';
 import { ShortcutContext, useAppShortcut } from '../hooks/useKeyboardShortcut';
-import { useDropdown } from '../hooks/useDropdown';
+import { useMenuDropdown } from '../hooks/useDropdown';
 import type { ObjectType, AnalysisType, GraphMode } from '../engine/types';
 import { Button } from './ui/Button';
 import { Tooltip } from './ui/Tooltip';
@@ -246,16 +246,7 @@ export const Toolbar = memo(function Toolbar({
     handledBackRequest.current = backRequest;
     requestBackRef.current();
   }, [backRequest]);
-  const analysis = useDropdown();
-  const analysisItemsRef = useRef<Array<HTMLElement | null>>([]);
-  const [analysisActiveIndex, setAnalysisActiveIndex] = useState<number | null>(null);
-  const analysisListNav = useListNavigation(analysis.context, {
-    listRef: analysisItemsRef,
-    activeIndex: analysisActiveIndex,
-    onNavigate: setAnalysisActiveIndex,
-    loop: true,
-  });
-  const analysisNav = useInteractions([analysisListNav]);
+  const { dropdown: analysis, items: analysisItemsRef, activeIndex: analysisActiveIndex, nav: analysisNav } = useMenuDropdown();
   const shortcuts = useContext(ShortcutContext);
   const hint = (id: AppShortcutId) => shortcuts.has(id) ? ` (${shortcutCaption(id)})` : '';
   useAppShortcut('exitMode', analysis.close, false, { priority: ESC_PRIORITY.overlay, active: analysis.isOpen });

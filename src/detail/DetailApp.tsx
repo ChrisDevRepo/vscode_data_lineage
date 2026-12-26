@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useHost } from '../contexts/HostContext';
 import { reportFrameRejection } from '../contexts/bridgeRejection';
-import { webLog } from '../utils/webLog';
+import { listenForPageErrors } from '../webview/pageErrors';
 import type { LineageNode } from '../engine/types';
 import type { TableStatsState } from '../components/TableDetailPanel';
 import type { StatsMode } from '../engine/profilingEngine';
@@ -26,22 +26,7 @@ interface DetailState {
 export function DetailApp({ captureWindowErrors = false }: { captureWindowErrors?: boolean }) {
   const host = useHost();
   useEffect(() => {
-    if (!captureWindowErrors) return;
-    const onError = (event: ErrorEvent) => {
-      // A browser notice with nothing thrown behind it goes to the log, not a toast.
-      if (!(event.error instanceof Error)) {
-        webLog('Detail', 'debug', 'Window notice', host);
-        return;
-      }
-      host.post({ type: 'error', source: 'window-error', error: '[Detail] Uncaught error' });
-    };
-    const onRejection = () => host.post({ type: 'error', source: 'unhandled-rejection', error: '[Detail] Unhandled rejection' });
-    window.addEventListener('error', onError);
-    window.addEventListener('unhandledrejection', onRejection);
-    return () => {
-      window.removeEventListener('error', onError);
-      window.removeEventListener('unhandledrejection', onRejection);
-    };
+    if (captureWindowErrors) return listenForPageErrors(host, true);
   }, [captureWindowErrors, host]);
 
   const nodeRef    = useRef<DetailState['node'] | undefined>(undefined);
