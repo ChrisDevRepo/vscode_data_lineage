@@ -1,5 +1,4 @@
 import type { ReportAction } from '../ports';
-export type { ReportAction } from '../ports';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react';
 import 'katex/dist/katex.min.css';

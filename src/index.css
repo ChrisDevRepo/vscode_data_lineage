@@ -389,13 +389,19 @@ body:has(.ln-root) [data-slot$="-content"] {
 
 /* A host enables reduced motion with `data-ln-reduce-motion` on the body. The spinner keeps its
    animation to distinguish loading from an unresponsive view. */
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]),
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::before,
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::after,
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
   transition: none !important;
 }
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin),
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin),
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::before,
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::after,
 body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
@@ -404,15 +410,21 @@ body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has
 /* The same rule for the OS preference: a user who asked the system for reduced motion gets it whether or not the host sets
    the attribute above. */
 @media (prefers-reduced-motion: reduce) {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]),
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::before,
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::before,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::after,
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
     transition: none !important;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin),
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin),
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::before,
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::before,
+  :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::after,
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

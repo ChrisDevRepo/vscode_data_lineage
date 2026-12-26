@@ -66,26 +66,33 @@ describe('neutral theme attributes read by core', () => {
   it('drops transitions under data-ln-reduce-motion and under prefers-reduced-motion', () => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(CSS);
-    const reduced = (rules: CSSRuleList, element: Element) => Array.from(rules).some(rule =>
-      rule instanceof CSSStyleRule && rule.style.getPropertyValue('transition') === 'none'
-      && rule.style.getPropertyPriority('transition') === 'important' && element.matches(rule.selectorText));
+    const reduced = (rules: CSSRuleList, element: Element, property = 'transition', value = 'none') =>
+      Array.from(rules).some(rule => rule instanceof CSSStyleRule && rule.style.getPropertyValue(property) === value
+        && rule.style.getPropertyPriority(property) === 'important' && element.matches(rule.selectorText));
     const root = document.createElement('div'), inner = document.createElement('div'), outside = document.createElement('div');
+    const popup = document.createElement('div');
     root.className = 'ln-root';
     root.append(inner);
-    document.body.append(root, outside);
+    popup.dataset.slot = 'model-selector-content';
+    document.body.append(root, outside, popup);
     try {
       document.body.setAttribute('data-ln-reduce-motion', '');
       expect(reduced(sheet.cssRules, inner)).toBe(true);
       expect(reduced(sheet.cssRules, outside)).toBe(false);
+      expect(reduced(sheet.cssRules, popup)).toBe(true);
+      expect(reduced(sheet.cssRules, popup, 'animation-duration', '0.01ms')).toBe(true);
       document.body.removeAttribute('data-ln-reduce-motion');
       expect(reduced(sheet.cssRules, inner)).toBe(false);
       const media = Array.from(sheet.cssRules).filter((rule): rule is CSSMediaRule =>
         rule instanceof CSSMediaRule && rule.conditionText === '(prefers-reduced-motion: reduce)');
       expect(media.some(rule => reduced(rule.cssRules, inner))).toBe(true);
       expect(media.some(rule => reduced(rule.cssRules, outside))).toBe(false);
+      expect(media.some(rule => reduced(rule.cssRules, popup))).toBe(true);
+      expect(media.some(rule => reduced(rule.cssRules, popup, 'animation-duration', '0.01ms'))).toBe(true);
     } finally {
       root.remove();
       outside.remove();
+      popup.remove();
     }
   });
 

@@ -117,7 +117,7 @@ export function App({
     if (!loader.model || loader.isLoading) return;
 
     if (loader.pendingAutoVisualize) {
-      setSourceName(loader.fileName || 'Demo');
+      setSourceName(loader.fileName);
       setView('visualizing');
       setLoadingPhase('parse');
       handleVisualize(loader.model, new Set(loader.model.schemas.map(s => s.name)));

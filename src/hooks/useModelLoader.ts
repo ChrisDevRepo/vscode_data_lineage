@@ -160,11 +160,10 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
 
       if (msg.type === 'dacpac-schema-preview') {
         onConfigReceived(mergeConfig(msg.config));
-        const name = msg.sourceName || 'dacpac';
         isDatabaseSourceRef.current = false;
         setModel(null); // a stale model would route visualize() to the wrong path
         setFilePath(msg.filePath ?? null);
-        applySchemaPreview(msg.preview, name);
+        applySchemaPreview(msg.preview, msg.sourceName);
         setIsLoading(false);
         setLoadingContext(null);
         return;
@@ -188,10 +187,9 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
 
       if (msg.type === 'db-schema-preview') {
         onConfigReceived(mergeConfig(msg.config));
-        const name = msg.sourceName || 'Database';
         setModel(null);
         setFilePath(null);
-        applySchemaPreview(msg.preview, name);
+        applySchemaPreview(msg.preview, msg.sourceName);
         isDatabaseSourceRef.current = true;
         setIsLoading(false);
         setLoadingContext('database');

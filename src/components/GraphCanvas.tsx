@@ -86,7 +86,8 @@ import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engin
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { computedColumns } from '../engine/shared/columnFacts';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
-import type { AiReportSection, AiDockPosition, ReportAction } from './AiDescriptionOverlay';
+import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
+import type { ReportAction } from '../ports';
 import { subscribeMainView } from '../contexts/mainViewFrames';
 import { errorMessage } from '../utils/errorMessage';
 import { useHostDiagnostics } from '../hooks/useHostDiagnostics';

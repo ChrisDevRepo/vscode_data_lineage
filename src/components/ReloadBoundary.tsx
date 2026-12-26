@@ -16,12 +16,16 @@ function reloadSpent(host: HostTransport): boolean {
   return askedThisPage.has(host) || host.getState?.()?.[RELOAD_REQUESTED_KEY] === true;
 }
 
-/** Asks the host to reload; returns the scheduled timer handle, or `undefined` if already spent. */
+/** Schedules the reload request; returns the timer handle, or `undefined` if already spent. */
 function reloadOnce(host: HostTransport): ReturnType<typeof setTimeout> | undefined {
   if (!host.actions?.reload || reloadSpent(host)) return undefined;
-  askedThisPage.add(host);
-  host.setState?.({ ...(host.getState?.() ?? {}), [RELOAD_REQUESTED_KEY]: true });
-  return setTimeout(() => host.post({ type: 'reload' }), RELOAD_DELAY_MS);
+  // Spent only when the request is sent: an unmount before that cancels the timer.
+  return setTimeout(() => {
+    if (reloadSpent(host)) return;
+    askedThisPage.add(host);
+    host.setState?.({ ...(host.getState?.() ?? {}), [RELOAD_REQUESTED_KEY]: true });
+    host.post({ type: 'reload' });
+  }, RELOAD_DELAY_MS);
 }
 
 interface ReloadBoundaryProps {
@@ -52,7 +56,7 @@ export function ReloadBoundary({ children, recovering, resetKey, context }: Relo
       resetKey={resetKey}
       context={context}
       onError={() => {
-        const timer = reloadOnce(host);
+        const timer = scheduled.current ? undefined : reloadOnce(host);
         if (timer === undefined) return;
         reloadTimer.current = timer;
         scheduled.current = true;
