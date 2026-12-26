@@ -20,7 +20,7 @@ import {
   buildOriginalQuestionBlock,
   buildRecentRejectionsBlock,
 } from '../prompting/prompts';
-import { buildDeleteOnlyRelevanceCheck, buildSmProtocol, SELF_PRUNE_LEAD, selfPruneTaskQuestion } from '../prompting/smPrompts';
+import { buildDeleteOnlyRelevanceCheck, buildSmProtocol, SELF_PRUNE_LEAD, selfPruneTaskQuestion, UNTRACED_PRUNE_LEAD } from '../prompting/smPrompts';
 import { resolveDiscoveryPrompt, resolveStagePrompt, type StagePromptResult, type StageRenderScope } from '../prompting/templateRenderer';
 import { escapeDelimitedJson } from '../support/text';
 import { faultLineAppliesToSchema } from '../support/toolErrorEnvelope';
@@ -217,12 +217,13 @@ export function buildActiveHopInstruction(
     }
   }
   const hopColumns = isCtMode ? engine.hopSubmitColumns : undefined;
+  const activeColumns = isCtMode ? engine.columnAspect?.active_columns : undefined;
   const currentTask = buildCurrentTaskBlock(
     questions,
-    isCtMode ? engine.columnAspect?.active_columns : undefined,
+    activeColumns,
     engine.pendingLineageQuestions,
     Boolean(hopColumns?.outCols),
-    canPrune ? SELF_PRUNE_LEAD : '',
+    !canPrune ? '' : activeColumns?.length === 0 ? UNTRACED_PRUNE_LEAD : SELF_PRUNE_LEAD,
     // Its text is about a written column, so not where every written table is out of scope.
     hopColumns?.writesTo && hopColumns.writesToNodeIds?.length !== 0,
     sess.outputDefinitions,

@@ -40,6 +40,10 @@ export function buildPassthroughReAnchor(
 export const SELF_PRUNE_LEAD =
   'First decide whether this object\'s SQL contributes anything to the question (<original_question> and any <sub_question> below). If not, call `lineage_prune_current` as the whole hop outcome; if so, do the task below with `lineage_submit_findings`.';
 
+/** Lead where a table forwards no traced column: a column trace does not follow such an object. */
+export const UNTRACED_PRUNE_LEAD =
+  'No traced column was passed to this object, so the column trace does not follow it: call `lineage_prune_current` as the whole hop outcome.';
+
 /**
  * The sub-question a self-pruning hop serves for a task. A task forwarded without a question
  * names its carrier only: the hop's lead already asks whether the original question applies, and a
