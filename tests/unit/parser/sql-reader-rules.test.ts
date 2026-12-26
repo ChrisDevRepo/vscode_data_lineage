@@ -109,6 +109,7 @@ describe('a changed table is read where MAIN shows it', () => {
     ['DELETE with OUTPUT deleted', 'DELETE FROM dbo.T1 OUTPUT deleted.a INTO dbo.T2 (a)', 'p>t1:delete p>t2 t1>p'],
     ['UPDATE', 'UPDATE dbo.T1 SET a = a + 1 WHERE b = 1', 'p>t1'],
     ['UPDATE alias', 'UPDATE t SET a = 1 FROM dbo.T1 t', 'p>t1 t1>p'],
+    ['a later SELECT names no target of an UPDATE', 'UPDATE t SET a = 1; SELECT b FROM dbo.T1', 't1>p'],
     ['UPDATE alias behind an old-style hint', 'UPDATE t SET a = 1 FROM dbo.T1 (NOLOCK) t', 'p>t1 t1>p'],
     ['UPDATE alias with a join', 'UPDATE t SET a = s.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p t1>p'],
     ['UPDATE naming itself in FROM', 'UPDATE dbo.T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],
@@ -138,6 +139,7 @@ describe('a changed table is read where MAIN shows it', () => {
 
   it.each<Row>([
     ['DELETE FROM', 'DELETE FROM T1', 'p>t1:delete'],
+    ['DELETE with WHERE', 'DELETE T1 WHERE a = 1', 'p>t1:delete'],
     ['UPDATE', 'UPDATE T1 SET a = 1 WHERE b = 1', 'p>t1'],
     ['UPDATE alias', 'UPDATE t SET a = 1 FROM T1 t', 'p>t1 t1>p'],
     ['UPDATE bare, FROM with schema', 'UPDATE T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],

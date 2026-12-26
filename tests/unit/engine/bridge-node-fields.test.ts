@@ -9,7 +9,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import { postToDetail } from '../../../src/host-vscode/bridgeHost';
-import type { HostToDetailMsg } from '../../../src/engine/shared/bridgeContract';
+import { HostToDetailMsgSchema, type HostToDetailMsg } from '../../../src/engine/shared/bridgeContract';
 import type { LineageNode } from '../../../src/engine/types';
 import { Logger } from '../../../src/utils/log';
 
@@ -52,5 +52,11 @@ describe('bridge node fields', () => {
 
     expect(sent).toHaveLength(1);
     expect((sent[0] as { node: unknown }).node).toEqual(node);
+  });
+
+  it('rejects a definitionUnreadable that is no boolean', () => {
+    const parse = (extra: object) => HostToDetailMsgSchema.safeParse({ type: 'detail-update', config: detailConfig,
+      node: { id: 'a', schema: 'dbo', name: 'a', fullName: '[dbo].[a]', type: 'procedure', ...extra } }).success;
+    expect([parse({}), parse({ definitionUnreadable: 'yes' })]).toEqual([true, false]);
   });
 });
