@@ -17,7 +17,7 @@ import { buildDeleteOnlyRelevanceCheck, buildEffectQuestion, buildPassthroughReA
 import type { OutputDefinitions } from '../prompting/outputDefinitions';
 import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
 import { computedColumns } from '../../engine/shared/columnFacts';
-import { tokenizeSql } from '../../engine/shared/sqlTokens';
+import { ANY_IDENT, PASS1_CLEANSE_RE } from '../../engine/shared/sqlRegex';
 import { joinSqlLines } from '../../engine/shared/sqlSpans';
 import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
@@ -71,10 +71,6 @@ const CALLER_CONTEXT_CHANGED = "Exploration stopped: a queued function investiga
 const SCALAR_BINDING_CHANGED = "Exploration stopped: a queued scalar function return no longer matches its caller's declared column binding. Start a new analysis.";
 /** User-facing reason when a queued column investigation carries no qualified source column. */
 const COLUMN_SOURCE_MISSING = 'Exploration stopped: a queued column investigation has no qualified source column to continue from. Start a new analysis.';
-
-const NON_COLUMN_FIRST_ARGUMENT = new Set([
-  'CONVERT', 'TRY_CONVERT', 'DATEADD', 'DATEDIFF', 'DATEDIFF_BIG', 'DATENAME', 'DATEPART', 'DATETRUNC', 'DATE_BUCKET',
-]);
 
 /** Kept-verdict fields a held draft restores when a retry omits them; `reason` is never held. */
 const HELD_CARRIED_FIELDS = ['prune_neighbors', 'questions', 'column_flow'] as const;
@@ -2210,7 +2206,7 @@ export class NavigationEngine {
       const routes = this.submissionRouteFaults(merged);
       const faults = routes.length ? [shape.error, buildRouteValidationRejection(routes)] : [shape.error];
       const paths = faults.flatMap(fault => fault.issuePaths ?? []);
-      // The state machine receives sections by angle. The held draft uses the submitted field names.
+      // The state machine receives sections by angle. Held drafts use the submitted field names.
       const { verdict, summary, questions, prune_neighbors, column_flow, sections } = merged;
       const fields: Record<string, unknown> = { verdict, summary, questions, prune_neighbors, column_flow };
       if (Array.isArray(sections) && !paths.includes('sections')) {
@@ -3517,17 +3513,13 @@ export class NavigationEngine {
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.columnKey(name)));
     const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
-    const usesTarget = (formula = '') => {
-      if (this.effectiveDirection() === 'upstream') return false;
-      const tokens = tokenizeSql(joinSqlLines(formula));
-      return tokens.some((token, index) => {
-        const name = token.parts.at(-1);
-        if (!name || tokens[index + 1]?.key === '(' || tokens[index - 1]?.key === 'AS') return false;
-        // These built-ins take a date part or type as their first argument. Other functions take values.
-        if (tokens[index - 1]?.key === '(' && NON_COLUMN_FIRST_ARGUMENT.has(tokens[index - 2]?.key)) return false;
-        return targets.has(this.columnKey(name));
-      });
-    };
+    // Functions, date parts, types and strings are longer matches, so they equal no column name.
+    const name = ANY_IDENT.source;
+    const nonValueFirstArg = 'DATEADD|DATEDIFF|DATEDIFF_BIG|DATENAME|DATEPART|DATETRUNC|DATE_BUCKET|(?:TRY_)?CONVERT';
+    const noColumn = `(?:${nonValueFirstArg})\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
+    const identRe = new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu');
+    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream'
+      && joinSqlLines(formula).match(identRe)?.some(found => targets.has(this.columnKey(found)));
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
         ?.filter(col => targets.has(this.columnKey(col.name))

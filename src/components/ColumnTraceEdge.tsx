@@ -73,6 +73,7 @@ function markedTransformClasses(transforms: readonly ColumnTransformClass[] | un
  * Marker chip tooltip: class names, then the model's note or the structural fallback. A
  * `pass_through`-only column edge renders no chip, so it never reaches here. Exported for tests
  * without hover.
+ * @internal
  */
 export function describeColumnEdge(data: Pick<ColumnTraceEdgeData, 'sourceColumn' | 'targetColumn' | 'transforms' | 'note' | 'columns'>): string {
   const classes = markedTransformClasses(data.transforms, !!data.columns);
