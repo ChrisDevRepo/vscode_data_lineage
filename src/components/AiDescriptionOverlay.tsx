@@ -1,3 +1,5 @@
+import type { ReportAction } from '../ports';
+export type { ReportAction } from '../ports';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingFocusManager, FloatingPortal } from '@floating-ui/react';
 import 'katex/dist/katex.min.css';
@@ -77,11 +79,6 @@ interface AiDescriptionOverlayProps {
   onPanelResize?: (width: number, height: number) => void;
   /** Tooltip and accessible name of the report action; absent: no action. */
   reportAction?: ReportAction;
-}
-
-/** A host's report action: it receives the report markdown as an `ai-report` message. */
-export interface ReportAction {
-  label: string;
 }
 
 /**
