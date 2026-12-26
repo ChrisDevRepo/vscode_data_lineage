@@ -11,7 +11,7 @@
  * Every non-external node's dependencies are declared through the structured `BodyDependencies`
  * relationship, placed on the *dependent* node and referencing its upstream node — the same shape
  * `dacpacExtractor.ts` reads directly. An external-ref carrier procedure instead gets an
- * `OPENROWSET` body and no `BodyDependencies`; the file of its parsed body becomes the virtual node.
+ * `OPENROWSET` body and no `BodyDependencies`; its parsed file becomes the virtual node.
  */
 
 import JSZip from 'jszip';

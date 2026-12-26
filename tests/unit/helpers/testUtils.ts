@@ -47,7 +47,7 @@ export async function loadAdventureWorksModel(): Promise<DatabaseModel> {
 
 // ─── Parse Rules Loading ────────────────────────────────────────────────────
 
-/** The compiled rules of assets/defaultParseRules.yaml: an empty list, so the built-in reader alone reads a body. */
+/** The compiled rules of assets/defaultParseRules.yaml: none, so only the built-in reader reads. */
 export const PARSE_RULES = compileParseRules(
   yaml.load(readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8')) as RawParseRulesConfig,
 ).rules;
