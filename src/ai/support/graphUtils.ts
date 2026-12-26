@@ -10,7 +10,7 @@ import type {
 } from '../../engine/types';
 import { projectGraphNode } from '../../engine/shared/graphNodeAttributes';
 import { projectObject, type NodeSnapshotStore } from '../../engine/shared/objectDetail';
-import { normalizeBodyScript, normalizeColName, splitSqlName } from '../../utils/sql';
+import { normalizeBodyScript, normalizeColName, schemaKey, splitSqlName } from '../../utils/sql';
 
 /** Directed traversal graph of a DatabaseModel, with the visual graph's node attributes. */
 export function buildBareGraph(model: DatabaseModel): Graph {
@@ -61,11 +61,13 @@ export function matchDeclaredColumns(
   caseSensitive = false,
 ): { resolved: string[]; unmatched: string[] } {
   const key = (name: string) => normalizeColName(name, caseSensitive);
-  const byName = new Map(declared.map(name => [key(name), name]));
+  // Catalog names are already decoded; delimiters and whitespace can belong to their identity.
+  const byName = new Map(declared.map(name => [schemaKey(name, caseSensitive), name]));
   const resolved = new Set<string>();
   const unmatched: string[] = [];
   for (const raw of requested) {
-    const column = byName.get(key(raw)) ?? byName.get(key(splitSqlName(raw).at(-1) ?? raw));
+    const column = byName.get(schemaKey(raw, caseSensitive))
+      ?? byName.get(key(raw)) ?? byName.get(key(splitSqlName(raw).at(-1) ?? raw));
     if (column === undefined) unmatched.push(raw);
     else resolved.add(column);
   }

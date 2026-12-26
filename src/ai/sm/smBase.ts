@@ -6,7 +6,7 @@ import { heldSubmissionFields, hopColumnFlowSchema, hopQuestionSchema, PruneNeig
 import type Graph from 'graphology';
 import { z, type ZodType } from 'zod';
 import { bfsFromNode } from 'graphology-traversal';
-import { SCRIPT_TYPES, type DatabaseModel, type LineageNode } from '../../engine/types';
+import { SCRIPT_TYPES, type ColumnDef, type DatabaseModel, type LineageNode } from '../../engine/types';
 import type { ColumnStore } from '../../engine/columnStore';
 import { filterExclusions } from '../../engine/shared/modelFilters';
 import { bothSidesClosed, directionFromDepth, resolveDepthBorder, type DepthSideValue } from '../../engine/shared/explorationDepthContract';
@@ -3512,20 +3512,35 @@ export class NavigationEngine {
     }
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.columnKey(name)));
-    const originComputed = computedColumns(this.nodeMap.get(this.originNodeId!), this.model.identifierCaseSensitive);
+    const origin = this.nodeMap.get(this.originNodeId!);
+    const catalogTargets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
+    const isComputed = (col: ColumnDef) => origin?.type === 'table' && col.extra === 'COMPUTED';
     // Functions, date parts, types and strings are longer matches, so they equal no column name.
     const name = ANY_IDENT.source;
     const nonValueFirstArg = 'DATEADD|DATEDIFF|DATEDIFF_BIG|DATENAME|DATEPART|DATETRUNC|DATE_BUCKET|(?:TRY_)?CONVERT';
     const noColumn = `(?:${nonValueFirstArg})\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
     const identRe = new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu');
-    const usesTarget = (formula = '') => this.effectiveDirection() !== 'upstream'
-      && joinSqlLines(formula).match(identRe)?.some(found => targets.has(this.columnKey(found)));
+    const usesTarget = (formula = '') => joinSqlLines(formula).match(identRe)?.some(found => targets.has(this.columnKey(found)));
+    const usesTargetColumn = (col: ColumnDef) => {
+      if (!origin || !isComputed(col) || this.effectiveDirection() === 'upstream') return false;
+      // Older DMV results may identify only the referenced object. Such rows do not say
+      // which local columns occur in its arguments. Keep the text fallback for that shape.
+      let hasColumnReferences = false;
+      for (const dep of col.expressionDependencies ?? []) {
+        const parts = splitSqlName(dep.reference).map(part => this.identifierKey(stripBrackets(part)));
+        if (dep.externalSource !== undefined || parts.length !== 3) continue;
+        hasColumnReferences = true;
+        if (parts[0] === this.identifierKey(origin.schema) && parts[1] === this.identifierKey(origin.name)
+          && catalogTargets.has(parts[2])) return true;
+      }
+      return !hasColumnReferences && usesTarget(col.computedExpression);
+    };
     const targetColumnDefaults = targets.size
       ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => targets.has(this.columnKey(col.name))
-          ? col.defaultExpression || originComputed.has(this.columnKey(col.name))
-          : usesTarget(originComputed.get(this.columnKey(col.name))))
-        .map(col => [presentColumnCompact(col), originComputed.get(this.columnKey(col.name))].filter(Boolean).join(' AS '))
+        ?.filter(col => catalogTargets.has(this.identifierKey(col.name))
+          ? col.defaultExpression || isComputed(col)
+          : usesTargetColumn(col))
+        .map(col => [presentColumnCompact(col), isComputed(col) && col.computedExpression].filter(Boolean).join(' AS '))
       : undefined;
     return {
       status: 'complete',
