@@ -2,12 +2,15 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { changedIn, defaultRemoteBase } from './git-changes.mjs';
 import { classifyFastGate, stepOutcome } from './gate-status.mjs';
 import { nodeBin, npmCommand } from './npm-launcher.mjs';
 
 /** Where a failing step's captured output is written, so a red gate stays diagnosable. */
 const LOG_DIR = join('test-results', 'gate');
+// Each unit suite also spawns workers. Keep builds off its CPUs on smaller runners.
+const buildAndUnitConcurrency = availableParallelism() <= 4 ? 1 : 3;
 
 /**
  * Runs one step, buffering its output so parallel steps do not interleave.
@@ -106,7 +109,7 @@ function buildFastPlan(base = defaultRemoteBase(process.cwd())) {
   if (has('webview')) { scripts.set('unit: webview', 'test:webview'); scripts.set('build: webview', 'build:webview'); }
   if (has('host')) { scripts.set('unit: bfs', 'test:bfs'); scripts.set('build + integration tsc', 'pretest:integration'); }
   const phase2 = [...scripts.entries()].map(([name, script]) => npmRun(name, script));
-  return { full: false, mode: 'fast', domains: plan.domains, phases: [[phase1, 4], [phase2, 3]] };
+  return { full: false, mode: 'fast', domains: plan.domains, phases: [[phase1, 4], [phase2, buildAndUnitConcurrency]] };
 }
 
 const { fast, base } = parseArgs(process.argv.slice(2));
@@ -114,7 +117,7 @@ const fastPlan = fast ? buildFastPlan(base) : null;
 if (fast && fastPlan.full) process.stdout.write(`FAST GATE: escalating to full 17-step gate (${fastPlan.reason})\n`);
 const PHASES = fast && !fastPlan.full
   ? fastPlan.phases
-  : [[PHASE_1_STATIC, 4], [PHASE_2_BUILD_AND_UNIT, 3], [PHASE_3_ARTIFACT_CHECKS, 2]];
+  : [[PHASE_1_STATIC, 4], [PHASE_2_BUILD_AND_UNIT, buildAndUnitConcurrency], [PHASE_3_ARTIFACT_CHECKS, 2]];
 const STEPS = PHASES.flatMap(([steps]) => steps);
 
 mkdirSync(LOG_DIR, { recursive: true });

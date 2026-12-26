@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
@@ -23,11 +24,9 @@ export default defineConfig({
     // A missing stored file fails like a different one, also outside CI; `-u` writes it.
     update: 'none',
     testTimeout: 10_000,
-    // The default is availableParallelism - 1 (17 workers on the development host). Parallel
-    // jsdom/React imports at that width starve their own fake-timer `act` transactions when a local
-    // model uses the same machine. Four workers keep the deterministic gate bounded under that
-    // supported concurrent workload without weakening assertions or extending timeouts.
-    maxWorkers: 4,
+    // Coverage and UI workers also perform CPU-intensive transforms. Reserve capacity for those
+    // transforms on small runners and retain the four-worker cap on development machines.
+    maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
     // `.tsx` alongside `.ts` for the component tests that mount a webview leaf; the unit tsconfig
     // already includes `**/*.tsx` and inherits `jsx: react-jsx`. Same lane, not a new one.
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
