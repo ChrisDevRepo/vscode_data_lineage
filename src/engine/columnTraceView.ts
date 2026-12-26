@@ -257,6 +257,8 @@ export const COLUMN_NODE_BORDER_WIDTH = 2;
  * Space for the AI badge and note, which render outside the node box and are invisible to Dagre.
  * Added to the separation, not the node height, since Dagre returns centred boxes. Shared with the
  * object view via {@link AI_BADGE_BAND} and {@link AI_NOTE_BAND}.
+ *
+ * @internal
  */
 export const COLUMN_AI_ANNOTATION_BAND = AI_BADGE_BAND + AI_NOTE_BAND;
 
@@ -338,6 +340,7 @@ export function columnThread(index: ColumnThreadIndex, startKey: string): Set<st
  * second resolver would be a second governor of the same glyph.
  *
  * @param hopNode - Hop node id, compared under the source identifier policy.
+ * @internal
  */
 export function resolveVerdictLineState(
   hopNode: string,
