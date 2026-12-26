@@ -23,32 +23,18 @@ function expectedEdgeCount(gt: SyntheticDacpacResult): number {
 const vsCodeSettingName = (key: string) => `dataLineageViz.${key}`;
 
 describe('formatObjectLimitMessage', () => {
-  it('renders the VS Code refusal text through the host setting name, byte-identical', () => {
-    expect(formatObjectLimitMessage(2001, 2000, vsCodeSettingName)).toBe(
-      '2,001 objects selected (limit 2,000, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.',
-    );
-  });
-
-  it('names the setting as the host prefixes it', () => {
-    expect(formatObjectLimitMessage(2001, 2000, key => `X.${key}`)).toBe(
-      '2,001 objects selected (limit 2,000, set by X.maxNodes). Select fewer schemas or raise the setting.',
-    );
-  });
-
-  it('names the bare key when the host gives no setting name', () => {
-    expect(formatObjectLimitMessage(2001, 2000)).toBe(
-      '2,001 objects selected (limit 2,000, set by maxNodes). Select fewer schemas or raise the setting.',
+  it.each<[string, ((key: string) => string) | undefined, string]>([
+    ['through the VS Code setting name, byte-identical', vsCodeSettingName, 'dataLineageViz.maxNodes'],
+    ['as the host prefixes it', key => `X.${key}`, 'X.maxNodes'],
+    ['as the bare key when the host gives no setting name', undefined, 'maxNodes'],
+  ])('names the setting %s', (_case, settingName, setting) => {
+    expect(formatObjectLimitMessage(2001, 2000, settingName)).toBe(
+      `2,001 objects selected (limit 2,000, set by ${setting}). Select fewer schemas or raise the setting.`,
     );
   });
 
   it('stays within the status banner body length for a seven-digit count, so the setting name is never truncated', () => {
     expect(formatObjectLimitMessage(1234567, 2000, vsCodeSettingName).length).toBeLessThanOrEqual(120);
-  });
-
-  it('formats the count with toLocaleString at larger scale', () => {
-    expect(formatObjectLimitMessage(12345, 2000, vsCodeSettingName)).toBe(
-      '12,345 objects selected (limit 2,000, set by dataLineageViz.maxNodes). Select fewer schemas or raise the setting.',
-    );
   });
 });
 
@@ -57,12 +43,6 @@ describe('checkObjectLimit', () => {
     const model = { nodes: new Array(2000).fill(0), edges: [] } as never;
     const result = checkObjectLimit(model, 2000);
     expect(result).toEqual({ ok: true, model });
-  });
-
-  it('refuses a model one object over the limit', () => {
-    const model = { nodes: new Array(2001).fill(0), edges: [] } as never;
-    const result = checkObjectLimit(model, 2000);
-    expect(result).toEqual({ ok: false, count: 2001, limit: 2000 });
   });
 });
 
@@ -95,28 +75,15 @@ describe('DACPAC extraction at the object-count boundary', () => {
     );
   });
 
-  it('1,990 objects + 20 external references: every reference is created (no silent budget), pushing the total over the limit', async () => {
-    const gt = await buildSyntheticDacpac({ objectCount: 1990, schemaCount: 4, externalRefCount: 20 });
+  it.each([[1990, 2010], [1980, 2000]])('%i objects + 20 external references: every reference is created (no silent budget) and counts to the limit', async (objectCount, total) => {
+    const gt = await buildSyntheticDacpac({ objectCount, schemaCount: 4, externalRefCount: 20 });
     const model = await extractDacpac(PARSE_RULES, gt.buffer, undefined, { externalRefsEnabled: true });
 
     const externalNodes = model.nodes.filter(n => n.type === 'external' && n.externalType === 'file');
     expect(externalNodes, 'every one of the 20 distinct external references became a node — not just the first 10 a budget would have allowed').toHaveLength(20);
-    expect(model.nodes).toHaveLength(2010);
+    expect(model.nodes).toHaveLength(total);
 
-    const check = checkObjectLimit(model, MAX_NODES);
-    expect(check).toEqual({ ok: false, count: 2010, limit: MAX_NODES });
-  });
-
-  it('1,980 objects + 20 external references land exactly at the limit and are admitted', async () => {
-    const gt = await buildSyntheticDacpac({ objectCount: 1980, schemaCount: 4, externalRefCount: 20 });
-    const model = await extractDacpac(PARSE_RULES, gt.buffer, undefined, { externalRefsEnabled: true });
-
-    expect(model.nodes).toHaveLength(2000);
-    const externalNodes = model.nodes.filter(n => n.type === 'external' && n.externalType === 'file');
-    expect(externalNodes).toHaveLength(20);
-
-    const check = checkObjectLimit(model, MAX_NODES);
-    expect(check.ok).toBe(true);
+    expect(checkObjectLimit(model, MAX_NODES)).toEqual(total > MAX_NODES ? { ok: false, count: total, limit: MAX_NODES } : { ok: true, model });
   });
 
   it('extractDacpacFiltered (Phase 2 path) matches extractDacpac on the same boundary', async () => {

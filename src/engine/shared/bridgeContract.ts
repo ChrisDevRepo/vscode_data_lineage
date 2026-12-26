@@ -643,7 +643,7 @@ export const ProjectReadSchema = z.object({
 export const BRIDGE_PROTOCOL_VERSION = 5;
 
 /** Envelope shape read at receive sites before the payload union is parsed. */
-export type BridgeEnvelope = { protocolVersion?: unknown };
+type BridgeEnvelope = { protocolVersion?: unknown };
 
 /**
  * Validated host→UI frame: the parsed payload or a classified rejection. The single owner of

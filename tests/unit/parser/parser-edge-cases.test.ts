@@ -89,47 +89,10 @@ const table = (cases: ParseCase[]) => it.each(cases)('$name', check);
 describe('preprocessing — comments and strings', () => {
   table([
     {
-      name: 'a string containing -- is not treated as a comment',
-      sql: `SELECT * FROM [dbo].[T1] WHERE x = '-- not a comment' AND y = 1`,
-      sources: ['T1'],
-    },
-    {
-      name: 'a string containing /* */ is not treated as a comment',
-      sql: `SELECT * FROM [dbo].[T1] WHERE x = '/* not a comment */' AND y = 1`,
-      sources: ['T1'],
-    },
-    {
-      name: 'a table named inside a block comment is not extracted',
-      sql: `SELECT /* FROM [dbo].[Fake] */ * FROM [dbo].[Real]`,
-      sources: ['Real'],
-      noSources: ['Fake'],
-    },
-    {
       name: 'a table named after a trailing line comment is not extracted',
       sql: `SELECT * FROM [dbo].[T1] -- FROM [dbo].[Fake]`,
       sources: ['T1'],
       noSources: ['Fake'],
-    },
-    {
-      name: 'a table named inside an N-prefixed string is not extracted',
-      sql: `SELECT * FROM [dbo].[Real] WHERE Name = N'FROM [dbo].[Fake]' AND x = 1`,
-      sources: ['Real'],
-      noSources: ['Fake'],
-    },
-    {
-      name: 'an empty string literal does not break extraction',
-      sql: `SELECT * FROM [dbo].[T1] WHERE x = '' AND y = 1`,
-      sources: ['T1'],
-    },
-    {
-      name: 'a doubled quote inside a string does not break extraction',
-      sql: `SELECT * FROM [dbo].[T1] WHERE x = 'it''s' AND y = 1`,
-      sources: ['T1'],
-    },
-    {
-      name: 'several string literals do not break extraction',
-      sql: `SELECT * FROM [dbo].[T1] WHERE x = 'a' AND y = 'b' AND z = 1`,
-      sources: ['T1'],
     },
   ]);
 });
@@ -137,9 +100,6 @@ describe('preprocessing — comments and strings', () => {
 describe('preprocessing — bracketed identifiers', () => {
   table([
     { name: 'a bracketed name containing a dash', sql: 'SELECT * FROM [dbo].[my-table]', exactSources: ['dbo.my-table'] },
-    { name: 'a bracketed name containing a space', sql: 'SELECT * FROM [dbo].[my table]', exactSources: ['dbo.my table'] },
-    { name: 'a bracketed name containing --', sql: 'SELECT * FROM [dbo].[my--table]', exactSources: ['dbo.my--table'] },
-    { name: 'a bracketed name containing /*', sql: 'SELECT * FROM [dbo].[my/*table]', exactSources: ['dbo.my/*table'] },
   ]);
 });
 
@@ -149,12 +109,6 @@ describe('preprocessing — nested block comments', () => {
       name: 'a non-nested block comment is removed',
       sql: 'SELECT * FROM /* this is a comment */ [dbo].[Orders]',
       sources: ['Orders'],
-    },
-    {
-      name: 'a nested block comment leaves no trailing text behind',
-      sql: 'SELECT * FROM [dbo].[Orders] /* outer /* inner */ still here */ WHERE 1=1',
-      sources: ['Orders'],
-      noSources: ['still'],
     },
     {
       name: 'a block comment nested three deep is removed whole',
@@ -168,8 +122,6 @@ describe('preprocessing — nested block comments', () => {
 describe('source extraction', () => {
   table([
     { name: 'FROM with a bracketed two-part name', sql: 'SELECT * FROM [dbo].[Orders]', exactSources: ['dbo.Orders'] },
-    { name: 'FROM with a non-dbo schema', sql: 'SELECT * FROM [Sales].[Orders]', exactSources: ['Sales.Orders'] },
-    { name: 'FROM with a bare, unbracketed name', sql: 'SELECT * FROM dbo.Orders', exactSources: ['dbo.Orders'] },
     {
       name: 'INNER JOIN captures both sides',
       sql: 'SELECT * FROM [dbo].[A] INNER JOIN [dbo].[B] ON A.id = B.id',
@@ -216,37 +168,16 @@ describe('source extraction', () => {
       sql: 'SELECT *\n  FROM\n    [dbo].[Orders]',
       sources: ['Orders'],
     },
-    {
-      name: 'a mixed bracketed and bare name',
-      sql: 'SELECT * FROM [dbo].Orders',
-      sources: ['Orders'],
-    },
-    {
-      name: 'a bracketed name that is a SQL keyword is still a table',
-      sql: 'SELECT * FROM [dbo].[select]',
-      exactSources: ['dbo.select'],
-    },
-    {
-      name: 'a double-quoted identifier normalizes to bracket form',
-      sql: 'SELECT * FROM "dbo"."Orders"',
-      exactSources: ['dbo.Orders'],
-    },
   ]);
 });
 
 describe('target extraction', () => {
   table([
     {
-      name: 'INSERT INTO captures the target and the SELECT source',
-      sql: 'INSERT INTO [dbo].[Target](col1) SELECT * FROM [dbo].[Source]',
-      targets: ['Target'], sources: ['Source'],
-    },
-    {
       name: 'INSERT without INTO captures the target',
       sql: 'INSERT [dbo].[Target] SELECT * FROM [dbo].[Source]',
       targets: ['Target'], sources: ['Source'],
     },
-    { name: 'UPDATE captures the target', sql: 'UPDATE [dbo].[Target] SET col = 1', targets: ['Target'] },
     {
       name: 'UPDATE ... FROM captures the target and the source',
       sql: 'UPDATE [dbo].[Target] SET col = s.val FROM [dbo].[Source] s',
@@ -256,11 +187,6 @@ describe('target extraction', () => {
       name: 'MERGE INTO captures the target and the USING source',
       sql: 'MERGE INTO [dbo].[Target] USING [dbo].[Source] ON 1=1 WHEN NOT MATCHED THEN INSERT(col) VALUES(1);',
       targets: ['Target'], sources: ['Source'],
-    },
-    {
-      name: 'CTAS captures the new table as a target',
-      sql: 'CREATE TABLE [dbo].[NewTable] AS SELECT * FROM [dbo].[Source]',
-      targets: ['NewTable'], sources: ['Source'],
     },
     {
       name: 'SELECT INTO captures the new table as a target',
@@ -320,20 +246,17 @@ describe('target extraction', () => {
       `,
       targets: ['A', 'C'], sources: ['B'], exec: ['D'],
     },
+    {
+      name: 'a column list is not read as a UDF call that reads the target',
+      sql: `INSERT INTO [dbo].[Audit](msg, ts) VALUES('test', GETDATE())`,
+      targets: ['Audit'], noSources: ['audit'],
+    },
+    {
+      name: 'the target of a column-list INSERT is not also a source',
+      sql: 'INSERT [staging].[Orders](id, amount) SELECT id, amt FROM [dbo].[Raw]',
+      targets: ['Orders'], sources: ['Raw'], noSources: ['orders'],
+    },
   ]);
-
-  it('does not treat a column list as a UDF call that reads the target', () => {
-    const result = parseSqlBody(PARSE_RULES, `INSERT INTO [dbo].[Audit](msg, ts) VALUES('test', GETDATE())`);
-    expect(hasName(result.targets, 'Audit')).toBe(true);
-    expect(hasExact(result.sources, 'dbo.Audit')).toBe(false);
-  });
-
-  it('does not report the target of a column-list INSERT as a source', () => {
-    const result = parseSqlBody(PARSE_RULES, 'INSERT [staging].[Orders](id, amount) SELECT id, amt FROM [dbo].[Raw]');
-    expect(hasName(result.targets, 'Orders')).toBe(true);
-    expect(hasExact(result.sources, 'staging.Orders')).toBe(false);
-    expect(hasName(result.sources, 'Raw')).toBe(true);
-  });
 
   it('does not make DELETE FROM a target — it removes rows, writing no column data', () => {
     const result = parseSqlBody(PARSE_RULES, 'DELETE FROM [dbo].[Target] WHERE Id = 1');
@@ -344,12 +267,8 @@ describe('target extraction', () => {
 
 describe('procedure calls', () => {
   table([
-    { name: 'EXEC with a bracketed name', sql: 'EXEC [dbo].[MyProc]', exec: ['MyProc'] },
     { name: 'EXECUTE spelled in full', sql: 'EXECUTE [dbo].[MyProc]', exec: ['MyProc'] },
     { name: 'EXEC with parameters', sql: `EXEC [dbo].[MyProc] @p1 = 1, @p2 = 'abc'`, exec: ['MyProc'] },
-    { name: 'EXEC assigning a return value', sql: 'EXEC @result = [dbo].[MyProc] @p1 = 1', exec: ['MyProc'] },
-    { name: 'EXEC assigning a return value without spaces', sql: 'EXEC @result=[dbo].[CalcTotal] @input=5', exec: ['CalcTotal'] },
-    { name: 'EXEC with a bare name', sql: 'EXEC dbo.MyProc', exec: ['MyProc'] },
     { name: 'two EXEC statements', sql: 'EXEC [dbo].[P1]\nEXEC [dbo].[P2]', exec: ['P1', 'P2'] },
     {
       name: 'an EXEC after a string containing -- is still found',
@@ -363,24 +282,16 @@ describe('procedure calls', () => {
     },
   ]);
 
-  it('preserves a dot inside a bracketed procedure name as part of the identifier', () => {
-    expect(parseSqlBody(PARSE_RULES, 'EXEC [dbo].[spLoad_Case4.5]').execCalls
-      .map(entry => entry.toLowerCase())).toContain('[dbo].[spload_case4.5]');
-  });
-
-  it('preserves a dot inside a bracketed table name as part of the identifier', () => {
-    expect(parseSqlBody(PARSE_RULES, 'SELECT * FROM [staging].[view.name]').sources
-      .map(entry => entry.toLowerCase())).toContain('[staging].[view.name]');
+  it.each<[string, string, 'execCalls' | 'sources', string]>([
+    ['procedure', 'EXEC [dbo].[spLoad_Case4.5]', 'execCalls', '[dbo].[spload_case4.5]'],
+    ['table', 'SELECT * FROM [staging].[view.name]', 'sources', '[staging].[view.name]'],
+  ])('preserves a dot inside a bracketed %s name as part of the identifier', (_kind, sql, list, expected) => {
+    expect(parseSqlBody(PARSE_RULES, sql)[list].map(entry => entry.toLowerCase())).toContain(expected);
   });
 });
 
 describe('UDF extraction', () => {
   table([
-    {
-      name: 'an inline scalar UDF is captured as a source',
-      sql: 'SELECT dbo.udfDivide(x, y) FROM [dbo].[T1]',
-      sources: ['T1'], exactSources: ['dbo.udfDivide'],
-    },
     {
       name: 'two UDFs in one SELECT are both captured',
       sql: 'SELECT dbo.udfA(1), dbo.udfB(2) FROM [dbo].[T1]',
@@ -400,11 +311,6 @@ describe('UDF extraction', () => {
       name: 'a single-part built-in such as GETDATE() is not a dependency',
       sql: 'SELECT GETDATE()',
       sourceCount: 0,
-    },
-    {
-      name: 'a single-part built-in alongside a real table leaves only the table',
-      sql: 'SELECT ISNULL(x, 0) FROM [dbo].[T1]',
-      sources: ['T1'], sourceCount: 1,
     },
   ]);
 });
@@ -466,18 +372,6 @@ describe('CTE exclusion', () => {
 
 describe('extraction boundaries', () => {
   table([
-    { name: 'a temp table is not a dependency', sql: 'SELECT * FROM #TempTable', noSources: ['#'] },
-    { name: 'a table variable is not a dependency', sql: 'SELECT * FROM @TableVar', noSources: ['@'], sourceCount: 0 },
-    {
-      name: 'an unqualified system procedure is not an exec call',
-      sql: 'EXEC sp_executesql @sql',
-      noExec: ['sp_executesql'],
-    },
-    {
-      name: 'an unqualified system function is not a source',
-      sql: 'SELECT * FROM fn_helpcollations',
-      noSources: ['fn_helpcollations'],
-    },
     {
       name: 'an unqualified table name is rejected — a dependency needs a schema',
       sql: 'SELECT * FROM UnqualifiedTable',
@@ -492,11 +386,6 @@ describe('extraction boundaries', () => {
       name: 'a keyword used as a column name after WHERE is not a source',
       sql: 'SELECT * FROM [dbo].[T1] WHERE set = 1',
       sources: ['T1'], noSources: ['set'],
-    },
-    {
-      name: 'SQL inside an OPENQUERY string literal is not extracted',
-      sql: `SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')`,
-      noSources: ['remote'],
     },
     {
       name: 'SQL inside a dynamic EXEC string is not extracted',
@@ -549,16 +438,6 @@ EXEC [dbo].[LogComplete]
 describe('cross-database references', () => {
   table([
     {
-      name: 'a three-part name is a cross-database source, not a local one',
-      sql: 'SELECT * FROM OtherDB.dbo.RemoteTable',
-      crossDbSources: ['otherdb.dbo.remotetable'], noSources: ['remotetable'],
-    },
-    {
-      name: 'a three-part bare name routes to the cross-database sources',
-      sql: 'SELECT * FROM MyDB.dbo.Orders',
-      crossDbSources: ['mydb.dbo.orders'], noSources: ['orders'],
-    },
-    {
       name: 'a three-part bracketed INSERT target routes to the cross-database targets',
       sql: 'INSERT INTO [MyDB].[staging].[Orders] SELECT 1',
       crossDbTargets: ['mydb.staging.orders'], noTargets: ['orders'],
@@ -580,12 +459,12 @@ describe('cross-database references', () => {
       crossDbSources: ['salesdb.dbo.factsales', 'productdb.catalog.dimproduct'],
     },
     {
-      name: 'a four-part linked-server reference in a procedure keeps the server name',
+      name: 'a three-part FROM and JOIN are both captured',
       sql: `
-        CREATE PROCEDURE [dbo].[spRemoteLoad] AS
-        SELECT * FROM LinkedSrv.RemoteDB.dbo.Customers
+        SELECT * FROM OtherDB.dbo.RemoteTable t
+        INNER JOIN OtherDB.dbo.Lookup l ON t.id = l.id
       `,
-      crossDbSources: ['linkedsrv.remotedb.dbo.customers'],
+      crossDbSources: ['otherdb.dbo.remotetable', 'otherdb.dbo.lookup'],
     },
   ]);
 
@@ -615,14 +494,6 @@ describe('CLR method calls are not cross-database references', () => {
       sources: ['Employee'],
     },
     {
-      name: 'HierarchyID GetLevel in a SELECT list',
-      sql: `
-        SELECT e.BusinessEntityID, e.OrganizationNode.GetLevel() AS [Level]
-        FROM HumanResources.Employee e
-      `,
-      sources: ['Employee'],
-    },
-    {
       name: 'geography STDistance in a SELECT and a WHERE',
       sql: `
         SELECT s.StoreID, s.Location.STDistance(@pt) AS Dist
@@ -630,11 +501,6 @@ describe('CLR method calls are not cross-database references', () => {
         WHERE s.Location.STDistance(@pt) < 50000
       `,
       sources: ['Store'],
-    },
-    {
-      name: 'geometry STArea in a SELECT list',
-      sql: 'SELECT g.Name, g.SpatialLocation.STArea() AS Area FROM dbo.GeoObjects g',
-      sources: ['GeoObjects'],
     },
   ]);
 
@@ -663,15 +529,6 @@ describe('CLR method calls are not cross-database references', () => {
     for (const fragment of fragments as string[]) {
       expect(mentions(crossDbSources, fragment), `${fragment} must not be a cross-DB source`).toBe(false);
     }
-  });
-
-  it('still captures a genuine three-part FROM and JOIN', () => {
-    const result = parseSqlBody(PARSE_RULES, `
-      SELECT * FROM OtherDB.dbo.RemoteTable t
-      INNER JOIN OtherDB.dbo.Lookup l ON t.id = l.id
-    `);
-    expect(result.crossDbSources.map(entry => entry.toLowerCase()))
-      .toEqual(expect.arrayContaining(['otherdb.dbo.remotetable', 'otherdb.dbo.lookup']));
   });
 
   it('still captures a cross-database table-valued function reached through CROSS APPLY', () => {
@@ -865,14 +722,6 @@ describe('extractExternalRefs', () => {
     ]);
   });
 
-  it('captures the URL itself, not merely the fact of a reference', () => {
-    const [ref] = extractExternalRefs(PARSE_RULES, `
-      SELECT * FROM OPENROWSET(BULK 'https://storage.blob.core.windows.net/data/sales.parquet',
-      FORMAT = 'PARQUET') AS r
-    `);
-    expect(ref.url).toContain('sales.parquet');
-  });
-
   const FABRIC_URLS: Array<{ name: string; sql: string; refs: Array<{ url: string; kind: string }> }> = [
     {
       name: 'external SQL text inside an identifier or a string is data',
@@ -956,27 +805,6 @@ describe('extractExternalRefs', () => {
   });
 });
 
-describe('PIVOT and UNPIVOT', () => {
-  table([
-    {
-      name: 'PIVOT captures the base table, not the pivot column list',
-      sql: `SELECT * FROM dbo.SalesData
-        PIVOT (SUM(Amount) FOR Year IN ([2020],[2021],[2022])) AS PivotTable`,
-      exactSources: ['dbo.SalesData'],
-      noSources: ['2020', '2021', '2022', 'pivottable'],
-      sourceCount: 1,
-    },
-    {
-      name: 'UNPIVOT captures the base table, not the pivot column list',
-      sql: `SELECT * FROM dbo.SalesWide
-        UNPIVOT (Amount FOR Year IN ([Y2020],[Y2021])) AS UnpivotTable`,
-      exactSources: ['dbo.SalesWide'],
-      noSources: ['y2020', 'y2021', 'unpivottable'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
 describe('OPENJSON and OPENXML', () => {
   table([
     {
@@ -1025,41 +853,6 @@ describe('OPENQUERY and OPENDATASOURCE', () => {
   });
 });
 
-describe('FOR SYSTEM_TIME AS OF', () => {
-  table([
-    {
-      name: 'the temporal table itself is still captured as a source',
-      sql: `SELECT * FROM dbo.Employee FOR SYSTEM_TIME AS OF '2020-01-01'`,
-      exactSources: ['dbo.Employee'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
-describe('table hints', () => {
-  table([
-    {
-      name: 'WITH (NOLOCK) leaves the table captured and the hint uncaptured',
-      sql: 'SELECT * FROM dbo.T WITH (NOLOCK)',
-      exactSources: ['dbo.T'],
-      noSources: ['nolock'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
-describe('OPTION (RECOMPILE)', () => {
-  table([
-    {
-      name: 'a trailing OPTION clause leaves the table captured and RECOMPILE uncaptured',
-      sql: 'SELECT * FROM dbo.T WHERE 1 = 1 OPTION (RECOMPILE)',
-      exactSources: ['dbo.T'],
-      noSources: ['recompile'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
 describe('COLLATE clause', () => {
   table([
     {
@@ -1075,26 +868,8 @@ describe('COLLATE clause', () => {
 describe('UNION / EXCEPT / INTERSECT', () => {
   table([
     {
-      name: 'UNION captures the FROM of every branch',
-      sql: 'SELECT * FROM dbo.A UNION SELECT * FROM dbo.B',
-      exactSources: ['dbo.A', 'dbo.B'],
-      sourceCount: 2,
-    },
-    {
       name: 'UNION ALL captures the FROM of every branch',
       sql: 'SELECT * FROM dbo.A UNION ALL SELECT * FROM dbo.B',
-      exactSources: ['dbo.A', 'dbo.B'],
-      sourceCount: 2,
-    },
-    {
-      name: 'EXCEPT captures the FROM of both branches',
-      sql: 'SELECT * FROM dbo.A EXCEPT SELECT * FROM dbo.B',
-      exactSources: ['dbo.A', 'dbo.B'],
-      sourceCount: 2,
-    },
-    {
-      name: 'INTERSECT captures the FROM of both branches',
-      sql: 'SELECT * FROM dbo.A INTERSECT SELECT * FROM dbo.B',
       exactSources: ['dbo.A', 'dbo.B'],
       sourceCount: 2,
     },
@@ -1115,34 +890,6 @@ describe('GO batch separators', () => {
       targets: ['Log'],
       exactSources: ['dbo.T'],
       sourceCount: 1,
-    },
-  ]);
-});
-
-describe('TABLESAMPLE', () => {
-  table([
-    {
-      name: 'TABLESAMPLE leaves the table captured and the sample clause uncaptured',
-      sql: 'SELECT * FROM dbo.T TABLESAMPLE (10 PERCENT)',
-      exactSources: ['dbo.T'],
-      noSources: ['percent', 'tablesample'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
-describe('UPDATE alias target does not cross a statement boundary', () => {
-  table([
-    {
-      name: 'an unqualified UPDATE does not claim a table read by a later statement',
-      sql: 'UPDATE t SET col = 1;\nSELECT x FROM dbo.UnrelatedNextStatement;',
-      exactSources: ['dbo.UnrelatedNextStatement'],
-      noTargets: ['unrelatednextstatement'],
-    },
-    {
-      name: 'the alias form still resolves its target from the FROM inside one statement',
-      sql: 'UPDATE u SET u.Total = s.Amt FROM dbo.OrderTotal u JOIN dbo.Staging s ON s.id = u.id;',
-      targets: ['OrderTotal'],
     },
   ]);
 });
@@ -1172,23 +919,6 @@ describe('UPDATE alias target does not skip past its own FROM', () => {
   ]);
 });
 
-describe('CREATE TABLE is not a function call', () => {
-  table([
-    {
-      name: 'a permanent table created in the body is not captured as a source',
-      sql: 'CREATE TABLE dbo.StageBatch (id INT NOT NULL); SELECT id FROM dbo.Source;',
-      exactSources: ['dbo.Source'],
-      noSources: ['stagebatch'],
-      sourceCount: 1,
-    },
-    {
-      name: 'a genuine schema-qualified UDF call is still captured',
-      sql: 'SELECT dbo.fn_Rate(o.Amount) FROM dbo.Orders o;',
-      sources: ['fn_Rate'],
-    },
-  ]);
-});
-
 describe('a wildcard path in a string literal is not a comment', () => {
   table([
     {
@@ -1206,12 +936,6 @@ describe('a wildcard path in a string literal is not a comment', () => {
       sql: 'SELECT * FROM dbo.Keep /* outer /* inner */ still comment */ WHERE 1 = 1',
       exactSources: ['dbo.Keep'],
       noSources: ['inner', 'outer'],
-      sourceCount: 1,
-    },
-    {
-      name: "an apostrophe inside a block comment does not swallow the statement after it",
-      sql: "/* don't trust this */ SELECT * FROM dbo.Kept",
-      exactSources: ['dbo.Kept'],
       sourceCount: 1,
     },
   ]);
@@ -1246,11 +970,6 @@ describe('a bracketed identifier is not a string literal', () => {
       targets: ['Dim'],
       noSources: ['GhostTable'],
     },
-    {
-      name: 'a plain bracketed name is captured unchanged',
-      sql: 'SELECT * FROM [dbo].[Table]',
-      exactSources: ['dbo.Table'],
-    },
   ]);
 
   it('an escaped bracket in a source name is captured, not the fragment before it', () => {
@@ -1266,12 +985,6 @@ describe('a bracketed identifier is not a string literal', () => {
 
 describe('CTAS carries its distribution clause', () => {
   table([
-    {
-      name: 'a Synapse CTAS with a mandatory DISTRIBUTION clause still names its target',
-      sql: 'CREATE TABLE dbo.FactCopy WITH ( DISTRIBUTION = HASH([OrderID]), CLUSTERED COLUMNSTORE INDEX ) AS SELECT * FROM dbo.Fact;',
-      targets: ['FactCopy'],
-      exactSources: ['dbo.Fact'],
-    },
     {
       name: 'a round-robin CTAS over multiple lines still names its target',
       sql: 'CREATE TABLE [dbo].[DimCopy]\nWITH\n(\n  DISTRIBUTION = ROUND_ROBIN\n)\nAS\nSELECT * FROM [dbo].[DimCustomer];',

@@ -32,18 +32,13 @@ suite('Bare environment — no model entry or database extension', () => {
     );
   });
 
-  test('activation completes and reports no error', async () => {
+  test('activation completes and the CORE product is fully registered despite every integration being absent', async () => {
     const extension = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(extension, 'extension must be present in the Extension Development Host');
-
     // `activate()` must resolve rather than reject; an optional AI surface failure would surface
     // here.
     await extension.activate();
     assert.strictEqual(extension.isActive, true, 'extension must be active in a bare host');
-  });
-
-  test('the CORE product is fully registered despite every integration being absent', async () => {
-    await vscode.extensions.getExtension(EXTENSION_ID)?.activate();
     const commands = await vscode.commands.getCommands(true);
 
     // Core lineage commands depend on neither AI nor a database. `openDemo` is the strongest: it

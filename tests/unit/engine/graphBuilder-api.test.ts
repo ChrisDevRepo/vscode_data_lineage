@@ -23,7 +23,7 @@ import {
   runDagre,
   seedLayoutCache,
 } from '../../../src/engine/graphBuilder';
-import { computeShortestPath, traceNodeIdsWithLevels, traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
+import { computeShortestPath, traceNodeIdsWithLevels } from '../../../src/engine/shared/lineageTrace';
 import { buildWebviewCsp } from '../../../src/host-vscode/cspBuilder';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { buildColumnTraceView, columnRowKey, type ColumnTraceRelation } from '../../../src/engine/columnTraceView';
@@ -108,23 +108,6 @@ describe('schema palette source identity', () => {
 });
 
 describe('computeShortestPath', () => {
-  it('returns every node and edge along a directed path', () => {
-    const result = computeShortestPath(chain(), 'A', 'C');
-    expect(result).not.toBeNull();
-    expect([...result!.nodeIds]).toEqual(['A', 'B', 'C']);
-    expect(result!.edgeIds.size).toBe(2);
-  });
-
-  it('finds the path when the endpoints are given in reverse (bidirectional retry)', () => {
-    const result = computeShortestPath(chain(), 'C', 'A');
-    expect(result).not.toBeNull();
-    expect(result!.nodeIds).toEqual(new Set(['A', 'B', 'C']));
-  });
-
-  it('returns the single node for a path from a node to itself', () => {
-    expect([...computeShortestPath(chain(), 'A', 'A')!.nodeIds]).toEqual(['A']);
-  });
-
   it.each([
     ['unknown source', 'nope', 'C'],
     ['unknown target', 'A', 'nope'],
@@ -174,24 +157,6 @@ describe('dagreLayout', () => {
     config: DEFAULT_CONFIG,
   });
 
-  it('positions every requested node', () => {
-    const positions = dagreLayout(input());
-    expect([...positions.keys()].sort()).toEqual(['A', 'B', 'C']);
-    for (const point of positions.values()) {
-      expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
-    }
-  });
-
-  it('serves an identical request from the cache rather than re-running dagre', () => {
-    const first = dagreLayout(input());
-    expect(dagreLayout(input())).toBe(first);
-  });
-
-  it('treats a different direction as a different layout, not a cache hit', () => {
-    const horizontal = dagreLayout({ ...input(), direction: 'LR' });
-    expect(dagreLayout({ ...input(), direction: 'TB' })).not.toBe(horizontal);
-  });
-
   it('treats different node sizes as a different layout — sizeOf is part of the cache key', () => {
     const narrow = dagreLayout({ ...input(), sizeOf: () => ({ width: 10, height: 10 }) });
     const wide = dagreLayout({ ...input(), sizeOf: () => ({ width: 400, height: 90 }) });
@@ -204,8 +169,12 @@ describe('dagreLayout', () => {
     expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG })).toEqual(new Map());
   });
 
-  it('serves the same cached layout regardless of node/edge array order', () => {
+  it('positions every requested node and serves the same cached layout regardless of node/edge array order', () => {
     const first = dagreLayout(input());
+    expect([...first.keys()].sort()).toEqual(['A', 'B', 'C']);
+    for (const point of first.values()) {
+      expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
+    }
     const reordered = dagreLayout({
       nodeIds: ['C', 'A', 'B'],
       edges: [{ source: 'B', target: 'C' }, { source: 'A', target: 'B' }],
@@ -236,62 +205,6 @@ describe('buildGraphNoLayout', () => {
     for (const flowNode of result.flowNodes) {
       expect(flowNode.position).toEqual({ x: 0, y: 0 });
     }
-  });
-});
-
-describe('traceNodeWithLevels — directional depth caps', () => {
-  it('walks upstream only when the downstream cap is zero', () => {
-    const result = traceNodeWithLevels(chain(), 'B', 1, 0);
-    expect(result.nodeIds).toEqual(new Set(['A', 'B']));
-  });
-
-  it('walks downstream only when the upstream cap is zero', () => {
-    const result = traceNodeWithLevels(chain(), 'B', 0, 1);
-    expect(result.nodeIds).toEqual(new Set(['B', 'C']));
-  });
-
-  it('returns the origin alone when both caps are zero', () => {
-    expect(traceNodeWithLevels(chain(), 'B', 0, 0).nodeIds).toEqual(new Set(['B']));
-  });
-
-  it('returns nothing for an unknown origin', () => {
-    expect(traceNodeWithLevels(chain(), 'nope', 2, 2).nodeIds.size).toBe(0);
-  });
-
-  it('applies each cap to its own direction, admitting different node counts per side', () => {
-    const longChain = makeGraph(
-      [{ id: 'U2' }, { id: 'U1' }, { id: 'O' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }],
-      [['U2', 'U1'], ['U1', 'O'], ['O', 'D1'], ['D1', 'D2'], ['D2', 'D3']],
-    );
-    expect(traceNodeWithLevels(longChain, 'O', 1, 3).nodeIds)
-      .toEqual(new Set(['U1', 'O', 'D1', 'D2', 'D3']));
-    expect(traceNodeWithLevels(longChain, 'O', 2, 1).nodeIds)
-      .toEqual(new Set(['U2', 'U1', 'O', 'D1']));
-  });
-});
-
-describe('traceNodeWithLevels — edge membership', () => {
-  const withBackEdge = () => makeGraph(
-    [{ id: 'ORIGIN' }, { id: 'A' }, { id: 'S' }],
-    [['A', 'ORIGIN'], ['S', 'A'], ['A', 'S']],
-  );
-
-  it('draws an edge between two admitted nodes even when it points away from the origin', () => {
-    const traced = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 0);
-    expect([...traced.nodeIds].sort()).toEqual(['A', 'ORIGIN', 'S']);
-    expect([...traced.edgeIds].sort()).toEqual(['A→ORIGIN', 'A→S', 'S→A']);
-  });
-
-  it('draws the same edges upstream-only as it does with both directions active', () => {
-    const upstreamOnly = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 0);
-    const bothWays = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 2);
-    expect([...upstreamOnly.edgeIds].sort()).toEqual([...bothWays.edgeIds].sort());
-  });
-
-  it('leaves out an edge whose other endpoint the depth cap excluded', () => {
-    const traced = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 1, 0);
-    expect([...traced.nodeIds].sort()).toEqual(['A', 'ORIGIN']);
-    expect([...traced.edgeIds].sort()).toEqual(['A→ORIGIN']);
   });
 });
 

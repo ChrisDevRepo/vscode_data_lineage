@@ -40,15 +40,6 @@ function makeResult(over: Partial<SmResult> = {}): SmResult {
 }
 
 describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesis user message', () => {
-  it('wraps the escaped JSON line in the synthesis_envelope delimiters', () => {
-    const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
-    const message = buildSynthesisEnvelopeMessage(envelope);
-    const lines = message.split('\n');
-
-    expect(lines[0]).toBe('<synthesis_envelope>');
-    expect(lines[lines.length - 1]).toBe('</synthesis_envelope>');
-  });
-
   it('escapes a hostile instruction embedded in a captured section instead of delivering it live', () => {
     const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
     const message = buildSynthesisEnvelopeMessage(envelope);
@@ -58,11 +49,13 @@ describe('buildSynthesisEnvelopeMessage — untrusted-JSON wrap for the synthesi
     expect(message.split('</synthesis_envelope>').length - 1, 'exactly one real closing tag').toBe(1);
   });
 
-  it('returns the captured section text unchanged after the escape is decoded', () => {
+  it('wraps one escaped JSON line that decodes back to the captured section text', () => {
     const envelope = buildSmCompletionEnvelope(makeResult(), 'What feeds Sales?');
     const message = buildSynthesisEnvelopeMessage(envelope);
     const lines = message.split('\n');
     const escapedJson = lines[2];
+    expect(lines[0]).toBe('<synthesis_envelope>');
+    expect(lines[lines.length - 1]).toBe('</synthesis_envelope>');
 
     // escapeDelimitedJson only substitutes `<` for its unicode escape; JSON.parse decodes it
     // back to the original characters, so the hostile text returns byte for byte.

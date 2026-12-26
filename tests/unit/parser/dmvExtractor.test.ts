@@ -269,7 +269,7 @@ function testFallbackBodyDirection() {
   expect(readEdge !== undefined, 'Fallback: unqualified FROM → READ edge (table → SP)').toBe(true);
 }
 
-function testCrossSchemaUnresolved() {
+function testCrossSchemaReference() {
 
   const nodesRows = [
     ['HumanResources', 'uspUpdateEmployeePersonalInfo', 'P ',
@@ -280,35 +280,23 @@ function testCrossSchemaUnresolved() {
     ['HumanResources', 'uspUpdateEmployeePersonalInfo', 'dbo', 'uspLogError'],
   ];
 
-  const results: DmvResults = {
+  const unlisted: DmvResults = {
     nodes: makeDmvResult(dmvColumnNames.nodes, nodesRows),
     columns: makeDmvResult(dmvColumnNames.columns, []),
     dependencies: makeDmvResult(dmvColumnNames.dependencies, depsRows),
   };
 
-  const model = buildModelFromDmv(PARSE_RULES, results);
+  const unresolved = buildModelFromDmv(PARSE_RULES, unlisted);
 
-  const detail = model.parseStats?.spDetails.find(d => d.name.toLowerCase() === 'humanresources.uspupdateemployeepersonalinfo');
-  expect(detail !== undefined, 'spDetails entry found for SP').toBe(true);
-  const hasUnresolved = detail?.unrelated.some(r => r.toLowerCase().includes('usplogerror'));
+  const missing = unresolved.parseStats?.spDetails.find(d => d.name.toLowerCase() === 'humanresources.uspupdateemployeepersonalinfo');
+  expect(missing !== undefined, 'spDetails entry found for SP').toBe(true);
+  const hasUnresolved = missing?.unrelated.some(r => r.toLowerCase().includes('usplogerror'));
   expect(hasUnresolved === true,
-    `spDetails.unrelated contains uspLogError (got: ${JSON.stringify(detail?.unrelated)})`).toBe(true);
+    `spDetails.unrelated contains uspLogError (got: ${JSON.stringify(missing?.unrelated)})`).toBe(true);
 
-  const logErrId = '[dbo].[usplogerror]';
-  expect(model.neighborIndex[logErrId] === undefined,
+  const unknownId = '[dbo].[usplogerror]';
+  expect(unresolved.neighborIndex[unknownId] === undefined,
     'No neighborIndex entry for unknown dbo.uspLogError').toBe(true);
-}
-
-function testCrossSchemaKnownViaCatalog() {
-
-  const nodesRows = [
-    ['HumanResources', 'uspUpdateEmployeePersonalInfo', 'P ',
-      'CREATE PROCEDURE [HumanResources].[uspUpdateEmployeePersonalInfo] AS BEGIN EXECUTE [dbo].[uspLogError]; END'],
-  ];
-
-  const depsRows = [
-    ['HumanResources', 'uspUpdateEmployeePersonalInfo', 'dbo', 'uspLogError'],
-  ];
 
   const allObjectsCols = ['schema_name', 'object_name', 'type_code'];
   const allObjectsRows = [
@@ -347,11 +335,17 @@ function testExternalTableNodes() {
     ['ext', 'ExternalSales', 'ET', null],
     ['dbo', 'uspLoadSales', 'P ',
       'CREATE PROCEDURE [dbo].[uspLoadSales] AS\nINSERT INTO [dbo].[LocalOrders]\nSELECT * FROM [ext].[ExternalSales]'],
+    ['dbo', 'SourceData', 'U ', null],
+    ['ext', 'ExportTarget', 'ET', null],
+    ['dbo', 'uspExportData', 'P ',
+      'CREATE PROCEDURE [dbo].[uspExportData] AS\nINSERT INTO [ext].[ExportTarget]\nSELECT * FROM [dbo].[SourceData]'],
   ];
 
   const depsRows = [
     ['dbo', 'uspLoadSales', 'dbo', 'LocalOrders'],
     ['dbo', 'uspLoadSales', 'ext', 'ExternalSales'],
+    ['dbo', 'uspExportData', 'dbo', 'SourceData'],
+    ['dbo', 'uspExportData', 'ext', 'ExportTarget'],
   ];
 
   const results: DmvResults = {
@@ -362,11 +356,11 @@ function testExternalTableNodes() {
 
   const model = buildModelFromDmv(PARSE_RULES, results);
 
-  expect(model.nodes.length, 'Should have 3 nodes (1 table, 1 external, 1 SP)').toBe(3);
+  expect(model.nodes.length, '2 tables, 2 external, 2 SPs').toBe(6);
   const extNodes = model.nodes.filter(n => n.type === 'external');
-  expect(extNodes.length, 'Should have 1 external node').toBe(1);
+  expect(extNodes.length, 'Should have 2 external nodes').toBe(2);
 
-  const extNode = extNodes[0];
+  const extNode = extNodes.find(n => n.name === 'ExternalSales');
   expect(extNode !== undefined, 'External node exists').toBe(true);
   expect(extNode?.schema, 'External node has correct schema').toBe('ext');
   expect(extNode?.name, 'External node has correct name (original casing)').toBe('ExternalSales');
@@ -377,7 +371,7 @@ function testExternalTableNodes() {
 
   const extSchema = model.schemas.find(s => s.name === 'ext');
   expect(extSchema !== undefined, 'ext schema present in schemas').toBe(true);
-  expect(extSchema?.types?.external ?? 0, 'ext schema counts 1 external node').toBe(1);
+  expect(extSchema?.types?.external ?? 0, 'ext schema counts 2 external nodes').toBe(2);
 
   const extId = '[ext].[externalsales]';
   const catEntry = model.catalog[extId];
@@ -400,40 +394,10 @@ function testExternalTableNodes() {
   expect(extNeighbors !== undefined, 'neighborIndex entry for external node').toBe(true);
   expect(extNeighbors?.out.includes(spId),
     `External node out-neighbors include SP (got: ${JSON.stringify(extNeighbors?.out)})`).toBe(true);
-}
 
-function testExternalTableWriteDirection() {
-
-  const nodesRows = [
-    ['dbo', 'SourceData', 'U ', null],
-    ['ext', 'ExportTarget', 'ET', null],
-    ['dbo', 'uspExportData', 'P ',
-      'CREATE PROCEDURE [dbo].[uspExportData] AS\nINSERT INTO [ext].[ExportTarget]\nSELECT * FROM [dbo].[SourceData]'],
-  ];
-
-  const depsRows = [
-    ['dbo', 'uspExportData', 'dbo', 'SourceData'],
-    ['dbo', 'uspExportData', 'ext', 'ExportTarget'],
-  ];
-
-  const results: DmvResults = {
-    nodes: makeDmvResult(dmvColumnNames.nodes, nodesRows),
-    columns: makeDmvResult(dmvColumnNames.columns, []),
-    dependencies: makeDmvResult(dmvColumnNames.dependencies, depsRows),
-  };
-
-  const model = buildModelFromDmv(PARSE_RULES, results);
-
-  const extId = '[ext].[exporttarget]';
-  const spId = '[dbo].[uspexportdata]';
-  const srcId = '[dbo].[sourcedata]';
-
-  const writeEdge = model.edges.find(e => e.source === spId && e.target === extId);
-  expect(writeEdge !== undefined,
-    `Write edge SP → ExportTarget exists (edges: ${model.edges.map(e => `${e.source}→${e.target}`).join(', ')})`).toBe(true);
-
-  const readEdge = model.edges.find(e => e.source === srcId && e.target === spId);
-  expect(readEdge !== undefined, 'Read edge SourceData → SP exists').toBe(true);
+  const links = model.edges.map(e => `${e.source}→${e.target}`);
+  expect(links, 'write edge SP → external table').toContain('[dbo].[uspexportdata]→[ext].[exporttarget]');
+  expect(links, 'read edge local table → SP').toContain('[dbo].[sourcedata]→[dbo].[uspexportdata]');
 }
 
 function buildConstraintsResult(): SimpleExecuteResult {
@@ -565,10 +529,8 @@ it('builds a model from DMV results', testBuildModelFromDmv);
 it('validates query results against their required columns', testValidateQueryResult);
 it('formats column types', testFormatColumnType);
 it('falls back to body-derived edge direction', testFallbackBodyDirection);
-it('leaves an unresolved cross-schema reference unresolved', testCrossSchemaUnresolved);
-it('resolves a cross-schema reference known to the catalog', testCrossSchemaKnownViaCatalog);
-it('creates external table nodes', testExternalTableNodes);
-it('preserves external table write direction', testExternalTableWriteDirection);
+it('resolves a cross-schema reference only when the catalog knows the object', testCrossSchemaReference);
+it('creates external table nodes and keeps their read and write direction', testExternalTableNodes);
 it('derives cross-database dependencies from DMV rows', testCrossDbDepsFromDmv);
 it.each([
   ['with', [['dbo', 'spRun', 'dbo', 'uspStep', 'MyDB']]],
@@ -663,7 +625,22 @@ function testYamlQueriesHavePlaceholder() {
     expect(q.sql.includes('{{SCHEMAS}}'), `YAML Phase 2 query '${q.name}' has {{SCHEMAS}} placeholder`).toBe(true);
 
     const expanded = expandSchemaPlaceholder(q.sql, ['dbo', 'Sales']);
-    expect(!expanded.includes('{{SCHEMAS}}'), `YAML '${q.name}': no placeholder remnants after expansion`).toBe(true);
+    expect(!expanded.includes('{{'), `'${q.name}': no {{ remnants`).toBe(true);
+    expect(!expanded.includes('}}'), `'${q.name}': no }} remnants`).toBe(true);
+
+    let depth = 0;
+    let balanced = true;
+    for (const ch of expanded) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      if (depth < 0) { balanced = false; break; }
+    }
+    expect(balanced && depth === 0, `'${q.name}': balanced parentheses (depth=${depth})`).toBe(true);
+
+    if (/^\s*WITH\s+/i.test(q.sql)) {
+      expect(/^\s*WITH\s+/i.test(expanded), `'${q.name}': CTE structure preserved after expansion`).toBe(true);
+      expect(/\bSELECT\b/i.test(expanded), `'${q.name}': CTE has final SELECT`).toBe(true);
+    }
   }
 
   const phase1 = config.queries.filter(q => q.phase === 1);
@@ -699,34 +676,6 @@ function testPhase2QueryPredicate() {
 
   expect(sweep.length + 1,
     'Progress total = sweep size + 1 platform step').toBe(config.queries.length - excluded.length + 1);
-}
-
-function testExpandedSqlStructure() {
-
-  const yamlContent = readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8');
-  const config = yaml.load(yamlContent) as { queries: Array<{ name: string; sql: string; phase?: number }> };
-  const phase2 = config.queries.filter(q => (q.phase ?? 2) !== 1);
-
-  for (const q of phase2) {
-    const expanded = expandSchemaPlaceholder(q.sql, ['dbo', 'Sales']);
-
-    expect(!expanded.includes('{{'), `'${q.name}': no {{ remnants`).toBe(true);
-    expect(!expanded.includes('}}'), `'${q.name}': no }} remnants`).toBe(true);
-
-    let depth = 0;
-    let balanced = true;
-    for (const ch of expanded) {
-      if (ch === '(') depth++;
-      else if (ch === ')') depth--;
-      if (depth < 0) { balanced = false; break; }
-    }
-    expect(balanced && depth === 0, `'${q.name}': balanced parentheses (depth=${depth})`).toBe(true);
-
-    if (/^\s*WITH\s+/i.test(q.sql)) {
-      expect(/^\s*WITH\s+/i.test(expanded), `'${q.name}': CTE structure preserved after expansion`).toBe(true);
-      expect(/\bSELECT\b/i.test(expanded), `'${q.name}': CTE has final SELECT`).toBe(true);
-    }
-  }
 }
 
 function makePlatformInfo(engineEdition: number, majorVersion: number, edition: string): SimpleExecuteResult {
@@ -800,6 +749,7 @@ function testPkOrdinalFromDmv() {
 
   const nodesRows = [
     ['dbo', 'OrderDetail', 'U ', null],
+    ['dbo', 'Product', 'U ', null],
   ];
 
   const columnsRows = [
@@ -809,6 +759,8 @@ function testPkOrdinalFromDmv() {
       'int', '4', '10', '0', '0', '0', '0', '2'],
     ['dbo', 'OrderDetail', '3', 'Name',
       'nvarchar', '200', '0', '0', '1', '0', '0', null],
+    ['dbo', 'Product', '1', 'Id', 'int', '4', '10', '0', '0', '1', '0', '1'],
+    ['dbo', 'Product', '2', 'Name', 'nvarchar', '200', '0', '0', '1', '0', '0', null],
   ];
 
   const emptyDeps = makeDmvResult(dmvColumnNames.dependencies, []);
@@ -836,26 +788,8 @@ function testPkOrdinalFromDmv() {
   expect(name !== undefined, 'Name column found').toBe(true);
   expect(name!.pkOrdinal === undefined, 'Name: no pkOrdinal (not a PK column)').toBe(true);
 
-  const singlePkRows = [
-    ['dbo', 'Product', '1', 'Id',
-      'int', '4', '10', '0', '0', '1', '0', '1'],
-    ['dbo', 'Product', '2', 'Name',
-      'nvarchar', '200', '0', '0', '1', '0', '0', null],
-  ];
-  const singlePkNodeRows = [
-    ['dbo', 'Product', 'U ', null],
-  ];
-  const singleResults: DmvResults = {
-    nodes: makeDmvResult(dmvColumnNames.nodes, singlePkNodeRows),
-    columns: makeDmvResult(pkColumns, singlePkRows),
-    dependencies: emptyDeps,
-  };
-  const singleModel = buildModelFromDmv(PARSE_RULES, singleResults);
-  const product = singleModel.nodes.find(n => n.name === 'Product');
-  const productId = product?.columns?.find(c => c.name === 'Id');
-  expect(productId?.pkOrdinal, 'Single PK: Id.pkOrdinal = 1').toBe(1);
-  expect(product?.columns?.find(c => c.name === 'Name')?.pkOrdinal === undefined,
-    'Single PK: Name column has no pkOrdinal').toBe(true);
+  const product = model.nodes.find(n => n.name === 'Product')?.columns;
+  expect(product?.map(c => c.pkOrdinal), 'a single-column identity key').toEqual([1, undefined]);
 
   const noPkRows = [
     ['dbo', 'Legacy', '1', 'Id',
@@ -934,9 +868,8 @@ function testPkOrdinalFromDmv() {
   });
 
   it('expands schema placeholders', testExpandSchemaPlaceholder);
-  it('keeps placeholders in configured queries', testYamlQueriesHavePlaceholder);
+  it('keeps placeholders in configured queries and their SQL structure after expansion', testYamlQueriesHavePlaceholder);
   it('classifies phase-two queries', testPhase2QueryPredicate);
-  it('preserves expanded SQL structure', testExpandedSqlStructure);
   it('maps database platforms from DMV results', testDbPlatformFromDmv);
   it('maps primary-key ordinals from DMV results', testPkOrdinalFromDmv);
 });

@@ -81,13 +81,9 @@ describe('applyTraceToFlow — out-of-filter synthesis', () => {
     tracedEdgeIds: new Set(['A→HIDDEN', 'HIDDEN→B']),
   });
 
-  it('injects a traced object the current filter hid', () => {
+  it('injects a traced object the current filter hid, with its degrees from the synthesized edges', () => {
     const result = applyTraceToFlow([node('A'), node('B')], [], pathTrace(), DEFAULT_CONFIG, hiddenModel);
     expect(result.nodes.map(entry => entry.id).sort()).toEqual(['A', 'B', 'HIDDEN']);
-  });
-
-  it('gives an injected object its degrees from the synthesized edges, not zero', () => {
-    const result = applyTraceToFlow([node('A'), node('B')], [], pathTrace(), DEFAULT_CONFIG, hiddenModel);
     const injected = result.nodes.find(entry => entry.id === 'HIDDEN');
     expect(injected?.data.inDegree).toBe(1);
     expect(injected?.data.outDegree).toBe(1);

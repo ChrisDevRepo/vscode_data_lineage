@@ -74,6 +74,11 @@ describe('mountWebview', () => {
     delete document.body.dataset.autoVisualize;
   });
 
+  it('a component outside any host provider throws instead of reading a global host', () => {
+    function Probe() { useHost(); return null; }
+    expect(() => renderToString(<Probe />)).toThrow(/HostContext/);
+  });
+
   it('mounts the detail view in detail mode, inside the host transport', async () => {
     const root = await mount({ detail: true });
     expect(root.textContent).toBe('detail with host');

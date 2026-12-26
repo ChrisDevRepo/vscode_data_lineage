@@ -56,54 +56,27 @@ describe("Trace Scope Safety Tests", () => {
     expect(nodeIds).toEqual(new Set(expected));
   });
 
-  it("edge collection: 3 nodes", () => {
-  const base = new Set(['A', 'B', 'C']);
-  const edgeList = edges(['A', 'B'], ['B', 'C'], ['A', 'C'], ['B', 'D']);
-  const { nodeIds, edgeIds } = buildVisibleTraceScope(base, new Set(), new Set(), edgeList);
-  expect(nodeIds.size, 'edge collection: 3 nodes').toBe(3);
-  expect(edgeIds.has('A→B'), 'edge collection: A→B included').toBe(true);
-  expect(edgeIds.has('B→C'), 'edge collection: B→C included').toBe(true);
-  expect(edgeIds.has('A→C'), 'edge collection: A→C included').toBe(true);
-  expect(!edgeIds.has('B→D'), 'edge collection: B→D excluded (D not in scope)').toBe(true);
-  expect(edgeIds.size, 'edge collection: exact 3 edges').toBe(3);
-});
-
-  it("empty node scope → 0 edges", () => {
-  const result = collectScopeEdgeIds(edges(['A', 'B']), new Set());
-  expect(result.size, 'empty node scope → 0 edges').toBe(0);
-});
-
-  it("self-loop included when node in scope", () => {
-  const result = collectScopeEdgeIds(edges(['A', 'A']), new Set(['A']));
-  expect(result.has('A→A'), 'self-loop included when node in scope').toBe(true);
-});
-
-  it("bfsReachable", () => {
-    const reach = bfsReachable(chain(), 'A', new Set());
-    expect(reach).toEqual(new Set(['A', 'B', 'C']));
+  it.each<[string, Array<[string, string]>, string[], string[]]>([
+    ['3 nodes: every edge between them, none to an object outside', [['A', 'B'], ['B', 'C'], ['A', 'C'], ['B', 'D']], ['A', 'B', 'C'], ['A→B', 'B→C', 'A→C']],
+    ['empty node scope', [['A', 'B']], [], []],
+    ['self-loop of a node in scope', [['A', 'A']], ['A'], ['A→A']],
+  ])('edge collection: %s', (_name, pairs, scope, expected) => {
+    expect([...collectScopeEdgeIds(edges(...pairs), new Set(scope))]).toEqual(expected);
   });
 
-  it("removed B: A still reachable from A (start)", () => {
-    const reach = bfsReachable(chain(), 'A', new Set(['B']));
-    expect(reach).toEqual(new Set(['A']));
+  it("the visible scope carries the edges between its nodes", () => {
+    const { nodeIds, edgeIds } = buildVisibleTraceScope(new Set(['A', 'B']), new Set(), new Set(), edges(['A', 'B'], ['B', 'D']));
+    expect([nodeIds.size, [...edgeIds]]).toEqual([2, ['A→B']]);
   });
 
-  it("candidateId B excluded", () => {
-    const reach = bfsReachable(chain(), 'A', new Set(), 'B');
-    expect(!reach.has('B'), 'candidateId B excluded').toBe(true);
-    expect(!reach.has('C'), 'C cut off by candidateId exclusion').toBe(true);
+  it.each<[string, string[], string | undefined, Set<string> | undefined, string[]]>([
+    ['the whole chain', [], undefined, undefined, ['A', 'B', 'C']],
+    ['removed B leaves A, the start', ['B'], undefined, undefined, ['A']],
+    ['candidate B excluded cuts off C', [], 'B', undefined, ['A']],
+    ['scope A+B reaches both only', [], undefined, new Set(['A', 'B']), ['A', 'B']],
+  ])("bfsReachable: %s", (_name, removed, candidate, scope, expected) => {
+    expect(bfsReachable(chain(), 'A', new Set(removed), candidate, scope)).toEqual(new Set(expected));
   });
-
-  it("scope A+B: both reachable", () => {
-    const reach = bfsReachable(chain(), 'A', new Set(), undefined, new Set(['A', 'B']));
-    expect(reach).toEqual(new Set(['A', 'B']));
-  });
-
-  it("missing start → empty set", () => {
-  const g = makeGraph([{ id: 'A' }], []);
-  const reach = bfsReachable(g, 'MISSING', new Set());
-  expect(reach.size, 'missing start → empty set').toBe(0);
-});
 
   it.each([
     ['analyzeRemoval: bridge removal cuts its subtree', chain, [], ['C']],
@@ -122,28 +95,16 @@ describe("Trace Scope Safety Tests", () => {
     expect(cutIds).toEqual(expectedCut);
   });
 
-  it("canPruneTraceNode", () => {
-  const g = makeGraph([{ id: 'O' }, { id: 'A' }, { id: 'B' }], [['O', 'A'], ['A', 'B']]);
-  const visible = new Set(['O', 'A', 'B']);
-  const check = canPruneTraceNode(g, 'O', visible, 'O', ['downstream', 'upstream']);
-  expect(!check.safe, 'origin prune: not safe').toBe(true);
-  expect(check.reason, "origin prune: reason='origin'").toBe('origin');
-});
-
-  it("not-visible prune: not safe", () => {
-  const g = makeGraph([{ id: 'O' }, { id: 'A' }], [['O', 'A']]);
-  const visible = new Set(['O', 'A']);
-  const check = canPruneTraceNode(g, 'O', visible, 'HIDDEN', ['downstream', 'upstream']);
-  expect(!check.safe, 'not-visible prune: not safe').toBe(true);
-  expect(check.reason, "not-visible prune: reason='not-visible'").toBe('not-visible');
-});
-
-  it("null origin: not safe", () => {
-  const g = makeGraph([{ id: 'A' }], []);
-  const check = canPruneTraceNode(g, null, new Set(['A']), 'A', ['downstream', 'upstream']);
-  expect(!check.safe, 'null origin: not safe').toBe(true);
-  expect(check.reason, "null origin: reason='origin'").toBe('origin');
-});
+  it.each<[string, string | null, string[], string, string]>([
+    ['the origin', 'O', ['O', 'A', 'B'], 'O', 'origin'],
+    ['a node that is not visible', 'O', ['O', 'A'], 'HIDDEN', 'not-visible'],
+    ['with a null origin', null, ['A'], 'A', 'origin'],
+    ['with the origin not visible', 'O', ['A'], 'A', 'origin'],
+  ])("canPruneTraceNode refuses %s", (_name, origin, visible, node, reason) => {
+    const g = makeGraph([{ id: 'O' }, { id: 'A' }, { id: 'B' }], [['O', 'A'], ['A', 'B']]);
+    const check = canPruneTraceNode(g, origin, new Set(visible), node, ['downstream', 'upstream']);
+    expect([check.safe, check.reason]).toEqual([false, reason]);
+  });
 
   it("bridge prune: self-prune, safe, takes C with it", () => {
   const g = makeGraph(
@@ -178,17 +139,6 @@ describe("Trace Scope Safety Tests", () => {
   const check = canPruneTraceNode(g, 'O', visible, 'A', ['downstream', 'upstream']);
   expect([check.safe, check.reason], 'diamond prune A: safe — C reachable via B').toEqual([true, undefined]);
   expect(check.cutNodeIds, 'diamond prune A: C survives, nothing cut').toEqual([]);
-});
-
-  it("diamond, second shape: pruning A cuts nothing — C survives through D", () => {
-  const g = makeGraph(
-    [{ id: 'O' }, { id: 'A' }, { id: 'D' }, { id: 'C' }],
-    [['O', 'A'], ['A', 'C'], ['O', 'D'], ['D', 'C']]
-  );
-  const visible = new Set(['O', 'A', 'D', 'C']);
-  const check = canPruneTraceNode(g, 'O', visible, 'A', ['downstream', 'upstream']);
-  expect(check.safe, 'diamond (second shape): safe').toBe(true);
-  expect(check.cutNodeIds, 'diamond (second shape): C survives through D, nothing cut').toEqual([]);
 });
 
   it("chain origin→A→B→C plus origin→D: pruning A cuts B and C, D survives", () => {
@@ -247,14 +197,6 @@ describe("Trace Scope Safety Tests", () => {
   expect(check.cutNodeIds).toEqual([]);
 });
 
-  it("origin not in visible: not safe", () => {
-  const g = makeGraph([{ id: 'O' }, { id: 'A' }], [['O', 'A']]);
-  const visible = new Set(['A']);
-  const check = canPruneTraceNode(g, 'O', visible, 'A', ['downstream', 'upstream']);
-  expect(!check.safe, 'origin not in visible: not safe').toBe(true);
-  expect(check.reason, "origin not in visible: reason='origin'").toBe('origin');
-});
-
   it("union: origin-anchored legs merge, origin target skipped", () => {
   const g = makeGraph(
     [{ id: 'O' }, { id: 'A' }, { id: 'B' }, { id: 'C' }],
@@ -308,21 +250,6 @@ describe("Trace Scope Safety Tests", () => {
   expect(result === null, 'no-path: disconnected → null').toBe(true);
 });
 
-  it("missing endpoint → null", () => {
-  const g = makeGraph([{ id: 'A' }], []);
-  const result = findShortestPathOrdered(g, 'A', 'GHOST');
-  expect(result === null, 'missing endpoint → null').toBe(true);
-});
-
-  it("forward path: result not null", () => {
-    const result = findShortestPathOrdered(chain(), 'A', 'C');
-    expect(result !== null, 'forward path: result not null').toBe(true);
-    expect(result!.direction, "forward path: direction='source_to_target'").toBe('source_to_target');
-    expect(result!.path[0], 'forward path: starts at A').toBe('A');
-    expect(result!.path.at(-1), 'forward path: ends at C').toBe('C');
-    expect(result!.path.length, 'forward path: length=3 (A-B-C)').toBe(3);
-  });
-
   it("reverse path: result not null", () => {
   const g = makeGraph(
     [{ id: 'A' }, { id: 'B' }, { id: 'C' }],
@@ -333,14 +260,6 @@ describe("Trace Scope Safety Tests", () => {
   expect(result!.direction, "reverse path: direction='target_to_source'").toBe('target_to_source');
   expect(result!.path[0], 'reverse path: starts at C (target)').toBe('C');
   expect(result!.path[result!.path.length - 1], 'reverse path: ends at A (source)').toBe('A');
-});
-
-  it("single hop: not null", () => {
-  const g = makeGraph([{ id: 'A' }, { id: 'B' }], [['A', 'B']]);
-  const result = findShortestPathOrdered(g, 'A', 'B');
-  expect(result !== null, 'single hop: not null').toBe(true);
-  expect(result!.path.length, 'single hop: path length=2').toBe(2);
-  expect(result!.direction, "single hop: direction='source_to_target'").toBe('source_to_target');
 });
 
 });

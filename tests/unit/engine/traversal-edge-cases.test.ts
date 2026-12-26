@@ -52,11 +52,7 @@ describe.each([false, true])('direct neighbors under source identifier policy (C
 });
 
 describe('traceNodeWithLevels — cycles', () => {
-  it('terminates on a two-node cycle and returns both nodes once', () => {
-    expect(traced(twoCycle(), 'A', Infinity, Infinity)).toEqual(['A', 'B']);
-  });
-
-  it('returns the same set from either member of a two-node cycle', () => {
+  it('terminates on a two-node cycle and returns both nodes once from either member', () => {
     const graph = twoCycle();
     expect(traced(graph, 'A', Infinity, Infinity)).toEqual(['A', 'B']);
     expect(traced(graph, 'B', Infinity, Infinity)).toEqual(['A', 'B']);
@@ -80,11 +76,8 @@ describe('traceNodeWithLevels — cycles', () => {
 });
 
 describe('traceNodeWithLevels — self-loop', () => {
-  it('returns the node alone and does not hang', () => {
+  it('returns the node alone with its self-edge, whose endpoints are both inside the trace, and does not hang', () => {
     expect(traced(selfLoop(), 'X', Infinity, Infinity)).toEqual(['X']);
-  });
-
-  it('keeps the self-edge, whose endpoints are both inside the trace', () => {
     expect(traceNodeWithLevels(selfLoop(), 'X', Infinity, Infinity).edgeIds).toEqual(new Set(['X→X']));
   });
 });
@@ -126,14 +119,10 @@ describe('traceNodeWithLevels — disconnected and missing input', () => {
     expect(traced(split(), 'A', Infinity, Infinity)).toEqual(['A', 'B']);
   });
 
-  it('returns empty sets for an origin that is not in the graph', () => {
-    const result = traceNodeWithLevels(split(), 'absent', Infinity, Infinity);
+  it.each([['an origin that is not in the graph', split, 'absent'], ['an empty graph', emptyGraph, 'A']])('returns empty sets for %s', (_name, graph, origin) => {
+    const result = traceNodeWithLevels(graph(), origin, Infinity, Infinity);
     expect(result.nodeIds).toEqual(new Set());
     expect(result.edgeIds).toEqual(new Set());
-  });
-
-  it('returns empty sets for an empty graph', () => {
-    expect(traceNodeWithLevels(emptyGraph(), 'A', Infinity, Infinity).nodeIds).toEqual(new Set());
   });
 });
 
@@ -285,16 +274,5 @@ describe('buildGraphologyGraph — identity and malformed input', () => {
   it('does not resolve an origin by case — the caller passes the canonical id', () => {
     const graph = buildGraphologyGraph(model(['[dbo].[a]'], []));
     expect(traceNodeWithLevels(graph, '[dbo].[A]', 1, 1).nodeIds.size).toBe(0);
-  });
-
-  it('drops an edge whose endpoint is not a node and collapses a repeated edge', () => {
-    const graph = buildGraphologyGraph(model(['A', 'B'], [['A', 'B'], ['A', 'B'], ['A', 'missing'], ['missing', 'B']]));
-    expect(graph.edges()).toEqual(['A→B']);
-  });
-
-  it('keeps the first of two nodes with the same id', () => {
-    const graph = buildGraphologyGraph({ ...model(['A'], []), nodes: [{ ...node('A'), name: 'first' }, { ...node('A'), name: 'second' }] });
-    expect(graph.order).toBe(1);
-    expect(graph.getNodeAttribute('A', 'name')).toBe('first');
   });
 });

@@ -239,6 +239,8 @@ describe.each(LOADS)('objects and names of the model, loaded through %s', path =
       database: 'Own',
     });
     expect(model.catalog['[hr].[files]']).toMatchObject({ schema: 'hr', name: 'Files' });
+    // Only the builder input carries the external kind of an object that is not loaded.
+    if (path === 'model') expect(model.catalog['[hr].[files]']?.externalType).toBe('et');
     expect(lineageOf(model)).toEqual(['hr.files>p~']);
   });
 

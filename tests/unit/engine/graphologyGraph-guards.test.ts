@@ -63,22 +63,13 @@ describe('buildGraphologyGraph — defensive guards', () => {
     ]);
   });
 
-  it('drops an edge whose source is not a node in the graph, without warning', () => {
+  it.each([
+    ['source', '[dbo].[missing]', '[dbo].[table1]'],
+    ['target', '[dbo].[table1]', '[dbo].[missing]'],
+  ])('drops an edge whose %s is not a node in the graph, without warning', (_end, source, target) => {
     const model = modelOf({
       nodes: [node({ id: '[dbo].[table1]' })],
-      edges: [{ source: '[dbo].[missing]', target: '[dbo].[table1]', type: 'body' }],
-    });
-
-    const graph = buildGraphologyGraph(model, diagnostics);
-
-    expect(graph.size).toBe(0);
-    expect(logged).toEqual([]);
-  });
-
-  it('drops an edge whose target is not a node in the graph, without warning', () => {
-    const model = modelOf({
-      nodes: [node({ id: '[dbo].[table1]' })],
-      edges: [{ source: '[dbo].[table1]', target: '[dbo].[missing]', type: 'body' }],
+      edges: [{ source, target, type: 'body' }],
     });
 
     const graph = buildGraphologyGraph(model, diagnostics);

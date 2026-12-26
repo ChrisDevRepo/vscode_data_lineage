@@ -43,7 +43,8 @@ describe.each([false, true])('resolveModelNodeId with identifierCaseSensitive=%s
     expect(resolveModelNodeId('sALES.oRDERdETAILS', simpleCatalog, caseSensitive)).toBe(caseSensitive ? null : id);
   });
 
-  it.each(['', ' \t\r\n', '\u200b\ufeff', '.', '[]', '[Sales.Order.Detail', '[Sales].[Missing]', 'Order.Detail'])
+  it.each(['', ' \t\r\n', '\u200b\ufeff', '.', '[]', '[Sales.Order.Detail', '[Sales].[Missing]', 'Order.Detail',
+    '[', '"unterminated', '[dbo].[Missing', '[dbo].[Missing]]'])
     ('returns null for empty, malformed or absent catalog name %s', (raw) => {
       expect(resolveModelNodeId(raw, catalog, caseSensitive)).toBeNull();
     });
@@ -74,12 +75,6 @@ describe('legacy CI canonical maps', () => {
     expect(resolveModelNodeId(raw, catalog)).toBe('[Sales].[Orders]');
     expect(resolveModelNodeId(raw, catalog, false)).toBe('[Sales].[Orders]');
   });
-});
-
-it.each(['[', '"unterminated', '[dbo].[Missing', '[dbo].[Missing]]'])('keeps an unknown malformed identifier %s unresolved in CI and checked CS', raw => {
- const nodes = new Map([['[dbo].[Known]', {}], ['[dbo].[known]', {}]]);
- expect(resolveModelNodeId(raw, nodes)).toBeNull();
- expect(resolveModelNodeId(raw, nodes, true)).toBeNull();
 });
 
 describe('createSavedReferenceResolver', () => {

@@ -12,10 +12,6 @@ describe("tool-error-envelope", () => {
     expect(readToolError(JSON.parse(JSON.stringify(makeRejection(input))))).toEqual({ ...input, reason });
   });
 
-  it("readToolError: an object carrying an unrecognized key is not a rejection", () => {
-    expect(readToolError({ code: 'x', reason: 'y', extra: 1 })).toBeNull();
-  });
-
   it("typed fields ride the rejection, never a walk over detail", () => {
     const made = makeRejection({
       code: 'validation',
@@ -33,6 +29,7 @@ describe("tool-error-envelope", () => {
     expect(readToolError({}) === null, 'empty object → null').toBe(true);
     expect(readToolError(null) === null, 'null → null').toBe(true);
     expect(readToolError('a string') === null, 'non-object → null').toBe(true);
+    expect(readToolError({ code: 'x', reason: 'y', extra: 1 }), 'an unrecognized key → null').toBeNull();
   });
 
   it("the consent gate is separable from a real rejection", () => {
@@ -186,17 +183,16 @@ describe("tool-error-envelope", () => {
       1,
     ).split('\n');
 
-    it('nothing held: the failed field and the fields that reject their empty form', () => {
-      expect(render('mission')).toContain('Nothing is held: resend the full call with /mission, /origin, /ids, /sections.');
-    });
-
-    it('a field with no empty form (number, enum) is named only when it failed', () => {
-      expect(render('depth')).toContain('Nothing is held: resend the full call with /depth, /origin, /ids, /sections.');
-    });
-
-    // Every field is served required, so a held field is kept by its empty form.
-    it('held: the required clause lists the same fields', () => {
-      expect(render('mission', ['/note', '/tags', '/label'])).toContain('Required fields: /mission, /origin, /ids, /sections; an empty string, [] or null keeps a held field, any other value replaces it: /note, /tags, /label.');
+    it.each<[string, string, string[], string]>([
+      ['nothing held: the failed field and the fields that reject their empty form', 'mission', [],
+        'Nothing is held: resend the full call with /mission, /origin, /ids, /sections.'],
+      ['a field with no empty form (number, enum) is named only when it failed', 'depth', [],
+        'Nothing is held: resend the full call with /depth, /origin, /ids, /sections.'],
+      // Every field is served required, so a held field is kept by its empty form.
+      ['held: the required clause lists the same fields', 'mission', ['/note', '/tags', '/label'],
+        'Required fields: /mission, /origin, /ids, /sections; an empty string, [] or null keeps a held field, any other value replaces it: /note, /tags, /label.'],
+    ])('%s', (_name, failedPath, held, line) => {
+      expect(render(failedPath, held)).toContain(line);
     });
   });
 });

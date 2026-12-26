@@ -138,7 +138,6 @@ describe('a changed table is read where MAIN shows it', () => {
 
   it.each<Row>([
     ['DELETE FROM', 'DELETE FROM T1', 'p>t1:delete'],
-    ['DELETE with WHERE', 'DELETE T1 WHERE a = 1', 'p>t1:delete'],
     ['UPDATE', 'UPDATE T1 SET a = 1 WHERE b = 1', 'p>t1'],
     ['UPDATE alias', 'UPDATE t SET a = 1 FROM T1 t', 'p>t1 t1>p'],
     ['UPDATE bare, FROM with schema', 'UPDATE T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],

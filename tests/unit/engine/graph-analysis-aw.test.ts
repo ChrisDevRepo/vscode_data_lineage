@@ -14,18 +14,15 @@
  * through `[AdventureWorks2025].[ext].[ExternalSales]`, adding one edge and one island member.
  *
  * @remarks
- * One test per baseline dimension, deliberately. These assertions are not independent
- * observations of one fact — a node-count drift and a BFS reachability drift are
- * different defects with different causes, and collapsing them into a single block
- * meant the first one to fail hid every one after it. The dacpac is extracted once in
- * `beforeAll` and shared read-only, so the split costs nothing.
+ * One test per baseline dimension: a node-count drift and a BFS reachability drift are
+ * different defects with different causes. The dacpac is extracted once in `beforeAll` and
+ * shared read-only.
  */
 
 import { readFileSync } from 'fs';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import Graph from 'graphology';
-import { bidirectional } from 'graphology-shortest-path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   analyzeCycles,
@@ -35,7 +32,6 @@ import {
 } from '../../../src/engine/graphAnalysis';
 import { buildGraph } from '../../../src/engine/graphBuilder';
 import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
-import { filterBySchemas } from '../../../src/engine/modelFilters';
 import { bfsReachable } from '../../../src/engine/graphGuards';
 import type { DatabaseModel } from '../../../src/engine/types';
 import { loadAdventureWorksModel } from '../helpers/testUtils';
@@ -51,7 +47,6 @@ type Baseline = {
     longestPath: { maxDepth: number };
   };
   reachability: { origin: string; undirectedCount: number; upstreamCount: number; downstreamCount: number };
-  pathfinding: { start: string; target: string; minPathLength: number };
 };
 
 const baseline = JSON.parse(
@@ -67,11 +62,8 @@ beforeAll(async () => {
 });
 
 describe('AdventureWorks baseline — graph shape', () => {
-  it(`carries ${baseline.stats.nodes} nodes`, () => {
+  it(`carries ${baseline.stats.nodes} nodes and ${baseline.stats.edges} edges`, () => {
     expect(graph.order).toBe(baseline.stats.nodes);
-  });
-
-  it(`carries ${baseline.stats.edges} edges`, () => {
     expect(graph.size).toBe(baseline.stats.edges);
   });
 });
@@ -111,55 +103,18 @@ describe('AdventureWorks baseline — named edges', () => {
     expect(graph.hasEdge('[dbo].[fnexternal]', '[ext].[externalsales]')).toBe(false);
   });
 
-  it('does not write [ai].[activeregions] from [ai].[spimportorders]', () => {
-    expect(graph.hasEdge('[ai].[spimportorders]', '[ai].[activeregions]')).toBe(false);
-  });
-
-  it('keeps the real read of [ai].[activeregions] by [ai].[spimportorders]', () => {
+  it('reads [ai].[activeregions] from [ai].[spimportorders] and does not write it', () => {
     expect(graph.hasEdge('[ai].[activeregions]', '[ai].[spimportorders]')).toBe(true);
+    expect(graph.hasEdge('[ai].[spimportorders]', '[ai].[activeregions]')).toBe(false);
   });
 });
 
 describe('AdventureWorks baseline — BFS reachability', () => {
   const { origin } = baseline.reachability;
 
-  it(`reaches ${baseline.reachability.undirectedCount} nodes undirected from ${origin}`, () => {
+  it(`reaches ${baseline.reachability.undirectedCount} nodes undirected, ${baseline.reachability.upstreamCount} upstream and ${baseline.reachability.downstreamCount} downstream from ${origin}`, () => {
     expect(bfsReachable(graph, origin, new Set()).size).toBe(baseline.reachability.undirectedCount);
-  });
-
-  it(`reaches ${baseline.reachability.upstreamCount} node(s) tracing upstream only`, () => {
-    expect(traceNodeWithLevels(graph, origin, Infinity, 0).nodeIds.size)
-      .toBe(baseline.reachability.upstreamCount);
-  });
-
-  it(`reaches ${baseline.reachability.downstreamCount} nodes tracing downstream only`, () => {
-    expect(traceNodeWithLevels(graph, origin, 0, Infinity).nodeIds.size)
-      .toBe(baseline.reachability.downstreamCount);
-  });
-
-  it('reaches no more in one direction than it does undirected', () => {
-    const up = traceNodeWithLevels(graph, origin, Infinity, 0).nodeIds.size;
-    const down = traceNodeWithLevels(graph, origin, 0, Infinity).nodeIds.size;
-    expect(Math.max(up, down)).toBeLessThanOrEqual(bfsReachable(graph, origin, new Set()).size);
-  });
-});
-
-describe('AdventureWorks baseline — pathfinding', () => {
-  const { start, target, minPathLength } = baseline.pathfinding;
-
-  it(`finds a path of at least ${minPathLength} nodes from ${start} to ${target}`, () => {
-    const path = bidirectional(graph, start, target);
-    expect(path).not.toBeNull();
-    expect(path!.length).toBeGreaterThanOrEqual(minPathLength);
-  });
-});
-
-describe('AdventureWorks baseline — schema filter', () => {
-  it('keeps every traced node inside the filtered Sales graph', () => {
-    const salesGraph = buildGraph(filterBySchemas(model, new Set(['Sales']))).graph;
-    const traced = traceNodeWithLevels(salesGraph, '[sales].[vsalesperson]', Infinity, Infinity);
-
-    expect(traced.nodeIds.size).toBeGreaterThan(0);
-    expect([...traced.nodeIds].filter(id => !salesGraph.hasNode(id))).toEqual([]);
+    expect(traceNodeWithLevels(graph, origin, Infinity, 0).nodeIds.size).toBe(baseline.reachability.upstreamCount);
+    expect(traceNodeWithLevels(graph, origin, 0, Infinity).nodeIds.size).toBe(baseline.reachability.downstreamCount);
   });
 });

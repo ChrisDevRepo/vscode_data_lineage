@@ -174,7 +174,7 @@ it.each(['rename', 'delete'] as const)('preserves a concurrent %s while reopenin
 describe('the webview error toast', () => {
   const frame = { type: 'error', error: 'boom', source: 'window-error' } as const;
 
-  it('names no place unless the host gives a pointer and promises reload only when supplied', async () => {
+  it('names no place without a host pointer, appends a given one and promises reload only when supplied', async () => {
     const openSettings = vi.fn();
     const { ports, state, toasts } = setup({ panel: { openSettings } });
     const handlers = createSettingsHandlers(state, ports);
@@ -183,11 +183,8 @@ describe('the webview error toast', () => {
     await expect(Promise.resolve().then(() => handlers.reload({ type: 'reload' }))).rejects.toThrow('reloading the panel');
     await handlers.error({ type: 'error', error: 'boom', source: 'error-boundary' });
     expect(toasts).toEqual(['Data Lineage encountered an unexpected error.']);
-  });
-
-  it('appends the pointer the host gives', async () => {
-    const { ports, state, toasts } = setup({ diagnosticsPointer: 'see the "X" Output channel for details' });
-    await createSettingsHandlers(state, ports).error(frame);
-    expect(toasts).toEqual(['Data Lineage encountered an unexpected error — see the "X" Output channel for details.']);
+    const pointed = setup({ diagnosticsPointer: 'see the "X" Output channel for details' });
+    await createSettingsHandlers(pointed.state, pointed.ports).error(frame);
+    expect(pointed.toasts).toEqual(['Data Lineage encountered an unexpected error — see the "X" Output channel for details.']);
   });
 });

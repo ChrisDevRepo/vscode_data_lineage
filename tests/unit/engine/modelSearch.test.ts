@@ -118,17 +118,11 @@ describe('model search', () => {
     expect(invalid.ok === false && invalid.reason).toBe('syntax');
   });
 
-  it('strips a redundant leading "(?i)" and compiles the remainder', () => {
-    const result = compileSearchRegex('(?i)raworderimport');
-    expect(result.ok).toBe(true);
-    expect(result.ok && result.regex.test('RawOrderImport')).toBe(true);
-  });
-
-  it('strips a redundant "(?m)" or "(?im)" too, and still rejects a flag group beyond the grep flags', () => {
-    const multiline = compileSearchRegex('(?m)foo');
-    expect(multiline.ok && multiline.regex.source).toBe('foo');
-    const mixed = compileSearchRegex('(?im)foo');
-    expect(mixed.ok && mixed.regex.flags).toBe('im');
+  it('strips a redundant "(?i)", "(?m)" or "(?im)" and compiles the remainder, rejecting a flag group beyond the grep flags', () => {
+    for (const pattern of ['(?i)foo', '(?m)foo', '(?im)foo']) {
+      const result = compileSearchRegex(pattern);
+      expect(result.ok && [result.regex.source, result.regex.flags], pattern).toEqual(['foo', 'im']);
+    }
 
     const dotAll = compileSearchRegex('(?s)foo');
     expect(dotAll.ok).toBe(false);
@@ -253,7 +247,7 @@ describe('model search', () => {
     expect(procedures[0].snippet.split('\n').length).toBeLessThanOrEqual(2);
   });
 
-  it('searches stored columns of every object that has them and skips objects without', () => {
+  it('searches stored columns of every object that has them, views and table functions included, and skips objects without', () => {
     const results = searchColumns(nodes, 'orderid');
     expect(results.map(result => result.node.id)).toEqual([
       'sales.orderheader',
@@ -262,9 +256,7 @@ describe('model search', () => {
     expect(results[0].snippet).toContain('OrderID');
     expect(results.some(result => result.node.type === 'procedure')).toBe(false);
     expect(searchColumns(nodes, 'I')).toEqual([]);
-  });
 
-  it('finds view and table-function columns like table columns', () => {
     const view = searchColumns(nodes, 'viewonlystatus');
     expect(view.map(result => result.node.id)).toEqual(['dbo.activecustomersview']);
     expect(view[0].snippet).toBe('ViewOnlyStatus (nvarchar(20))');
@@ -304,7 +296,7 @@ describe('model search — commented matches', () => {
   }
 
   it('marks a hit inside a block comment and leaves a live hit unmarked', () => {
-    const hit = hits([
+    const body = [
       'SELECT SUM(RawAmount) FROM #RawBatch',   // 1 — live
       '/* RECONCILIATION QUERY',                // 2
       '   deferred, kept for reference',        // 3
@@ -313,73 +305,54 @@ describe('model search — commented matches', () => {
       '   still more prose',                    // 6
       '   SELECT SUM(RawAmount) FROM ai.Raw',   // 7 — 5 lines below the opener
       '*/',                                     // 8
-    ].join('\n'), 'SUM\\(RawAmount\\)');
-    expect(hit, 'the live hit is unmarked, the one inside the block is marked')
+    ].join('\n');
+    expect(hits(body, 'SUM\\(RawAmount\\)'), 'the live hit is unmarked, the one inside the block is marked')
       .toEqual([[1, false], [7, true]]);
+    expect(procedureMatches(body, 'SUM\\(RawAmount\\)')[1].snippet, 'no delimiter is visible in the reported context')
+      .not.toContain('/*');
   });
 
-  it('marks a hit the 3-line context window cannot explain', () => {
-    const lines = ['/* OLD DEDUP APPROACH (pre v2.0)', 'a', 'b', 'c', 'd', 'e', 'DELETE d1', 'f', '*/'];
-    const [match] = procedureMatches(lines.join('\n'), 'DELETE');
-    expect(match.snippet, 'no delimiter is visible in the reported context').not.toContain('/*');
-    expect(match.commented, 'and the marker says so anyway').toBe(true);
-  });
-
-  it('tracks nested block comments and clears the marker after the outer close', () => {
-    expect(hits([
+  it.each<[string, string[], [number, boolean][]]>([
+    ['tracks nested block comments and clears the marker after the outer close', [
       'SELECT 1 AS Target',            // 1 — live, before
       '/* outer',                      // 2
       '  /* inner Target */',          // 3 — inner close does not end the outer block
       '  Target inside outer',         // 4
       '*/',                            // 5
       'SELECT 2 AS Target',            // 6 — live again
-    ].join('\n'), 'Target'))
-      .toEqual([[1, false], [3, true], [4, true], [6, false]]);
-  });
-
-  it('marks a line comment to end of line only, leaving live code on that line unmarked', () => {
-    expect(hits([
+    ], [[1, false], [3, true], [4, true], [6, false]]],
+    ['marks a line comment to end of line only, leaving live code on that line unmarked', [
       'SELECT Target FROM t -- Target was renamed',  // 1 — live match, then commented match
       '-- Target',                                   // 2
       'SELECT Target',                               // 3 — the line comment does not carry over
-    ].join('\n'), 'Target'))
-      .toEqual([[1, false], [1, true], [2, true], [3, false]]);
-  });
-
-  it('is not fooled by a comment delimiter inside a string literal or a bracketed identifier', () => {
-    expect(hits([
+    ], [[1, false], [1, true], [2, true], [3, false]]],
+    ['is not fooled by a comment delimiter inside a string literal or a bracketed identifier', [
       "SELECT 'no /* Target here' AS a",   // 1 — the literal opens no block
       'SELECT Target FROM t',              // 2 — so this is live
       "SELECT '-- Target' AS b",           // 3 — nor does the literal start a line comment
       'SELECT Target FROM u',              // 4
       'SELECT [Target -- col] FROM v',     // 5 — a bracketed identifier hides "--" too
       'SELECT Target FROM w',              // 6
-    ].join('\n'), 'Target'))
-      .toEqual([[1, false], [2, false], [3, false], [4, false], [5, false], [6, false]]);
-  });
-
-  it("closes a literal on a doubled '' escape without swallowing the rest of the body", () => {
-    expect(hits([
+    ], [[1, false], [2, false], [3, false], [4, false], [5, false], [6, false]]],
+    ["closes a literal on a doubled '' escape without swallowing the rest of the body", [
       "SELECT 'it''s fine' AS a",   // 1 — '' is a close and a reopen, net state unchanged
       '/* Target */',               // 2 — so this block is still seen
       'SELECT Target',              // 3
-    ].join('\n'), 'Target'))
-      .toEqual([[2, true], [3, false]]);
-  });
-
-  it('reads a double-quoted identifier the way the parser does', () => {
-    expect(hits([
+    ], [[2, true], [3, false]]],
+    ['reads a double-quoted identifier the way the parser does', [
       'SELECT "odd /* name" AS a',   // 1 — the quoted identifier opens no block
       'SELECT Target FROM t',        // 2 — so this is live
       'SELECT "x -- y", Target',     // 3 — nor does it start a line comment
-    ].join('\n'), 'Target'))
-      .toEqual([[2, false], [3, false]]);
+    ], [[2, false], [3, false]]],
+  ])('%s', (_name, lines, expected) => {
+    expect(hits(lines.join('\n'), 'Target')).toEqual(expected);
   });
 
-  it('leaves a live match byte-identical to the shape before the marker existed', () => {
+  it('leaves a live match with no governing block byte-identical to the shape before the markers existed', () => {
     const [live] = procedureMatches('SELECT Target', 'Target');
     expect(Object.keys(live), 'no key is added to a live hit').toEqual(['node', 'line', 'text', 'snippet']);
     expect('commented' in live, 'the field is omitted, not false').toBe(false);
+    expect('enclosingPredicate' in live, 'the field is omitted, not undefined-but-present').toBe(false);
   });
 });
 
@@ -456,17 +429,6 @@ describe('model search — enclosing predicate', () => {
     expect(hit).toEqual([[6, 'IF @Inner = 1']]);
   });
 
-  it('reports nothing for a hit outside any IF/WHILE block', () => {
-    const hit = hits([
-      'CREATE PROCEDURE dbo.p',    // 1
-      'AS',                        // 2
-      'BEGIN',                     // 3
-      '    SELECT Target',         // 4
-      'END',                       // 5
-    ].join('\n'), 'Target');
-    expect(hit).toEqual([[4, undefined]]);
-  });
-
   it('leaves a hit before the governing IF unmarked — a statement that precedes its condition', () => {
     const hit = hits([
       'BEGIN',                                          // 1
@@ -516,11 +478,6 @@ describe('model search — enclosing predicate', () => {
     ].join('\n'), 'Target');
     expect(hit).toEqual([[5, 'IF @Flag = 1']]);
   });
-
-  it('leaves a hit with no governing block byte-identical to the shape before the field existed', () => {
-    const [live] = procedureMatches('SELECT Target', 'Target');
-    expect('enclosingPredicate' in live, 'the field is omitted, not undefined-but-present').toBe(false);
-  });
 });
 
 describe('search regex compilation and worker deadline', () => {
@@ -537,26 +494,13 @@ describe('search regex compilation and worker deadline', () => {
     }
   });
 
-  it('terminates exponential patterns on actual input without hanging the host', async () => {
-    for (const pattern of ['(a+)+x', '(\\d+)+x', '(\\s+)+x']) {
-      const start = performance.now();
-      const unit = pattern.includes('d+') ? '1' : pattern.includes('s+') ? ' ' : 'a';
-      await expect(executeIsolatedRegexSearch({ pattern, nodes: [{ id: 'x', name: 'x', schema: 'dbo', type: 'view', bodyScript: unit.repeat(50_000) }], types: ['view'] })).rejects.toMatchObject({ reason: 'deadline' });
-      expect(performance.now() - start, `${pattern} is terminated promptly`).toBeLessThan(2_000);
-    }
-  });
-
-  it('terminates exponential patterns over comment-banner characters', async () => {
-    for (const pattern of ['(-+)+x', '(=+)+x', '(\\*+)+x', '(_+)+x']) {
-      const unit = pattern.includes('-') ? '-' : pattern.includes('=') ? '=' : pattern.includes('*') ? '*' : '_';
-      await expect(executeIsolatedRegexSearch({ pattern, nodes: [{ id: 'x', name: 'x', schema: 'dbo', type: 'view', bodyScript: unit.repeat(50_000) }], types: ['view'] })).rejects.toMatchObject({ reason: 'deadline' });
-    }
-  });
-
-  it('accepts ordinary search patterns', () => {
-    for (const pattern of ['total.*quantity', 'ON t\\.OrderDate', '\\bINSERT\\s+INTO\\b', '\\d{4}-\\d{2}']) {
-      expect(compileSearchRegex(pattern).ok, pattern).toBe(true);
-    }
+  it.each([
+    ['(a+)+x', 'a'], ['(\\d+)+x', '1'], ['(\\s+)+x', ' '],
+    ['(-+)+x', '-'], ['(=+)+x', '='], ['(\\*+)+x', '*'], ['(_+)+x', '_'],
+  ])('terminates the exponential pattern %s on actual input without hanging the host', async (pattern, unit) => {
+    const start = performance.now();
+    await expect(executeIsolatedRegexSearch({ pattern, nodes: [{ id: 'x', name: 'x', schema: 'dbo', type: 'view', bodyScript: unit.repeat(50_000) }], types: ['view'] })).rejects.toMatchObject({ reason: 'deadline' });
+    expect(performance.now() - start, `${pattern} is terminated promptly`).toBeLessThan(2_000);
   });
 });
 

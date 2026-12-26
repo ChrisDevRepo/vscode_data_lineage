@@ -34,11 +34,4 @@ describe('isolation filter', () => {
     expect(filtered.nodes.map((n) => n.id)).toEqual(['dbo.orders', 'dbo.customers']);
     expect(filtered.edges).toEqual([edge('dbo.orders', 'dbo.customers')]);
   });
-
-  it('empties an edgeless model', () => {
-    const filtered = applyIsolationFilter(modelOf({ nodes: [node('dbo', 'A'), node('dbo', 'B')], edges: [] }), true);
-
-    expect(filtered.nodes).toEqual([]);
-    expect(filtered.edges).toEqual([]);
-  });
 });

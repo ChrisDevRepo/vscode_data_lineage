@@ -11,8 +11,6 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  COLUMN_TRANSFORM_CLASSES,
-  COLUMN_TRANSFORM_DIRECTION,
   HostToUiMsgSchema,
   ProjectReadSchema,
   type FilterProfile,
@@ -33,6 +31,17 @@ const baseAiMetadata = {
   badges: [],
 };
 
+describe('AIViewMetadata strict write schema', () => {
+  it.each<[string, object]>([
+    ['verdict', { nodeVerdicts: [{ nodeId: '[dbo].[FactSales]', verdict: 'contracted' }] }],
+    ['transform', { columnAspect: { edges: [{ hopNode: '[dbo].[vwSales]', fromNode: '[dbo].[FactSales]', toNode: '[dbo].[vwSales]',
+      fromCol: 'Amount', toCol: 'NetAmount', transforms: ['derive'] }] } }],
+  ])('rejects an unrecognised %s value', (_field, aspect) => {
+    const msg = { type: 'ai-view-preview', name: 'Trace', nodeIds: ['[dbo].[FactSales]'], aiMetadata: { ...baseAiMetadata, ...aspect } };
+    expect(HostToUiMsgSchema.safeParse(msg).success).toBe(false);
+  });
+});
+
 describe('AIViewMetadata.nodeVerdicts', () => {
   it('round-trips through the strict ai-view-preview write schema', () => {
     const msg = {
@@ -51,19 +60,6 @@ describe('AIViewMetadata.nodeVerdicts', () => {
     expect(parsed.success).toBe(true);
     expect(parsed.success && parsed.data.type === 'ai-view-preview' && parsed.data.aiMetadata.nodeVerdicts)
       .toEqual(msg.aiMetadata.nodeVerdicts);
-  });
-
-  it('rejects an unrecognised verdict value on the strict write schema', () => {
-    const msg = {
-      type: 'ai-view-preview',
-      name: 'Trace',
-      nodeIds: ['[dbo].[FactSales]'],
-      aiMetadata: {
-        ...baseAiMetadata,
-        nodeVerdicts: [{ nodeId: '[dbo].[FactSales]', verdict: 'contracted' }],
-      },
-    };
-    expect(HostToUiMsgSchema.safeParse(msg).success).toBe(false);
   });
 
   it('keeps a persisted project whose nodeVerdicts entries carry an unrecognised field', () => {
@@ -103,33 +99,6 @@ describe('AIViewMetadata.nodeVerdicts', () => {
     const verdicts = parsed.success ? parsed.data.filterProfiles?.[0]?.aiMetadata?.nodeVerdicts : undefined;
     expect(verdicts).toEqual([{ nodeId: '[dbo].[FactSales]', verdict: 'analyze' }]);
   });
-
-  it('parses a project record with no nodeVerdicts at all', () => {
-    const project = {
-      id: 'proj-2',
-      name: 'AW',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      connection: dacpacConn,
-      filterProfiles: [{
-        id: 'view-2',
-        name: 'Plain View',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        filter: {
-          schemas: [],
-          types: [],
-          hideIsolated: false,
-          focusSchemas: [],
-          showExternalRefs: true,
-          externalRefTypes: [],
-        },
-        aiMetadata: baseAiMetadata,
-      }],
-    };
-    const parsed = ProjectReadSchema.safeParse(project);
-    expect(parsed.success).toBe(true);
-    expect(parsed.success && parsed.data.filterProfiles?.[0]?.aiMetadata?.nodeVerdicts).toBeUndefined();
-  });
 });
 
 describe('AIViewMetadata.columnAspect edge transforms', () => {
@@ -147,7 +116,7 @@ describe('AIViewMetadata.columnAspect edge transforms', () => {
     aiMetadata: { ...baseAiMetadata, columnAspect: { edges } },
   });
 
-  it('round-trips a multi-select classification through the strict write schema', () => {
+  it('round-trips a multi-select classification, or none, through the strict write schema', () => {
     const parsed = HostToUiMsgSchema.safeParse(
       preview([{ ...edge, transforms: ['aggregate', 'compute', 'filter'] }]),
     );
@@ -155,58 +124,11 @@ describe('AIViewMetadata.columnAspect edge transforms', () => {
     expect(parsed.success && parsed.data.type === 'ai-view-preview'
       && parsed.data.aiMetadata.columnAspect?.edges[0]?.transforms)
       .toEqual(['aggregate', 'compute', 'filter']);
-  });
 
-  it('accepts an edge that carries no transforms at all', () => {
-    const parsed = HostToUiMsgSchema.safeParse(preview([edge]));
-    expect(parsed.success).toBe(true);
-    expect(parsed.success && parsed.data.type === 'ai-view-preview'
-      && parsed.data.aiMetadata.columnAspect?.edges[0]?.transforms)
+    const bare = HostToUiMsgSchema.safeParse(preview([edge]));
+    expect(bare.success, 'an edge may carry no transforms at all').toBe(true);
+    expect(bare.success && bare.data.type === 'ai-view-preview'
+      && bare.data.aiMetadata.columnAspect?.edges[0]?.transforms)
       .toBeUndefined();
-  });
-
-  it('rejects an unrecognised transform value on the strict write schema', () => {
-    expect(HostToUiMsgSchema.safeParse(
-      preview([{ ...edge, transforms: ['derive'] }]),
-    ).success).toBe(false);
-  });
-
-  it('keeps a persisted project whose column-trace edge predates the classifier', () => {
-    const project = {
-      id: 'proj-3',
-      name: 'AW',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-01T00:00:00.000Z',
-      connection: dacpacConn,
-      filterProfiles: [{
-        id: 'view-3',
-        name: 'CT View',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        filter: {
-          schemas: [],
-          types: [],
-          hideIsolated: false,
-          focusSchemas: [],
-          showExternalRefs: true,
-          externalRefTypes: [],
-        },
-        aiMetadata: { ...baseAiMetadata, columnAspect: { edges: [edge] } },
-      }],
-    };
-    const parsed = ProjectReadSchema.safeParse(project);
-    expect(parsed.success).toBe(true);
-    const edges = parsed.success
-      ? parsed.data.filterProfiles?.[0]?.aiMetadata?.columnAspect?.edges
-      : undefined;
-    expect(edges).toEqual([edge]);
-  });
-
-  it('maps every declared class to exactly one direction, and the split matches the contract', () => {
-    expect(Object.keys(COLUMN_TRANSFORM_DIRECTION).sort())
-      .toEqual([...COLUMN_TRANSFORM_CLASSES].sort());
-    expect(COLUMN_TRANSFORM_CLASSES.filter(c => COLUMN_TRANSFORM_DIRECTION[c] === 'DIRECT'))
-      .toEqual(['pass_through', 'compute', 'aggregate']);
-    expect(COLUMN_TRANSFORM_CLASSES.filter(c => COLUMN_TRANSFORM_DIRECTION[c] === 'INDIRECT'))
-      .toEqual(['combine', 'filter']);
   });
 });

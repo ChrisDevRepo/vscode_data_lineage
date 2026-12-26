@@ -135,11 +135,13 @@ describe('VS Code settings manifest consistency', () => {
     ]);
   });
 
-  it('package.json defaults match every shared runtime default', () => {
+  it('package.json defaults match every shared runtime default, and no contributed setting is unpinned', () => {
     const settings = manifestSettings();
     for (const [key, expected] of Object.entries(runtimeDefaults)) {
       expect(settings[key]?.default, `${key} default matches runtime`).toEqual(expected);
     }
+    const unpinned = Object.keys(settings).filter((key) => !(key in runtimeDefaults));
+    expect(unpinned, 'settings contributed with no pinned runtime default').toEqual([]);
   });
 
   it('the AI settings run enabled, provider, the own-model settings, then the rest, each saying when it applies', () => {
@@ -355,10 +357,5 @@ describe('VS Code settings manifest consistency', () => {
 
   it('keeps no own copy of the VS Code models', () => {
     expect(JSON.stringify(manifestSettings()['dataLineageViz.ai.models']), 'ai.models offers no vscode-lm entry').not.toContain('vscode-lm');
-  });
-
-  it('every contributed setting is pinned to a runtime default', () => {
-    const unpinned = Object.keys(manifestSettings()).filter((key) => !(key in runtimeDefaults));
-    expect(unpinned, 'settings contributed with no pinned runtime default').toEqual([]);
   });
 });

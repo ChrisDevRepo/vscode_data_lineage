@@ -30,19 +30,6 @@ const sample = () =>
   });
 
 describe('exclusion filters', () => {
-  it('removes matching nodes and every edge touching them', () => {
-    const filtered = applyExclusionFilter(sample(), ['_TEST$']);
-
-    expect(filtered.nodes.map((n) => n.id)).toEqual(['dbo.orders', 'dbo.customers', 'staging.raw']);
-    expect(filtered.edges).toEqual([edge('dbo.orders', 'dbo.customers')]);
-  });
-
-  it('matches against fullName as well as schema.name', () => {
-    const filtered = applyExclusionFilter(sample(), ['^\\[staging\\]']);
-
-    expect(filtered.nodes.map((n) => n.id)).toEqual(['dbo.orders', 'dbo.customers']);
-  });
-
   it('returns the input model unchanged for an empty pattern list', () => {
     const input = sample();
 

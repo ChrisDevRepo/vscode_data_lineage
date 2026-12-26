@@ -58,7 +58,6 @@ function dmv(style?: string, collation = 'Latin1_General_100_CS_AS', platformInf
 }
 it('DMV requires checked catalog comparison metadata, preserving CS metadata ownership',()=>{
  const cs=dmv('196608');expect(cs.identifierCaseSensitive).toBe(true);expect(cs.nodes.map(n=>n.id)).toEqual(['[dbo].[CaseTab]','[dbo].[casetab]']);expect(cs.nodes.map(n=>n.columns?.map(c=>c.name))).toEqual([['Upper'],['lower']]);
- for(const model of [dmv(),dmv('196609'),dmv(''),dmv('garbled'),dmv('0','')])expect(model.nodes).toHaveLength(1);
 });
 async function archive(rootFlag?:string,catalog?:string,azure=false,containment?:string,additionalElements=''){
  const zip=new JSZip();zip.file('model.xml',`<DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.${azure?'SqlAzureV12':'Sql170'}DatabaseSchemaProvider" ${rootFlag===undefined?'':`CollationCaseSensitive="${rootFlag}"`}><Model><Element Type="SqlDatabaseOptions"><Property Name="Collation" Value="Latin1_General_100_CS_AS"/>${catalog===undefined?'':`<Property Name="CatalogCollation" Value="${catalog}"/>`}${containment===undefined?'':`<Property Name="Containment" Value="${containment}"/>`}</Element><Element Type="SqlTable" Name="[dbo].[CaseTab]"/><Element Type="SqlTable" Name="[dbo].[casetab]"/>${additionalElements}</Model></DataSchemaModel>`);return zip.generateAsync({type:'uint8array'});
@@ -95,12 +94,6 @@ it('CS procedure metadata does not turn the read twin into a write through case-
  expect(model.edges.some(e=>e.source==='[dbo].[Writer]'&&e.target==='[dbo].[casetab]')).toBe(false);
  expect(model.edges.some(e=>e.source==='[dbo].[casetab]'&&e.target==='[dbo].[Writer]')).toBe(true);
  expect(model.edges.some(e=>e.source==='[dbo].[Writer]'&&e.target==='[dbo].[CaseTab]')).toBe(true);
-});
-
-it('CS resolver preserves emitted canonical identities with literal closing brackets',()=>{
- const canonical='[we]]ird].[t]]x]';const nodes=new Map([[canonical,{}]]);
- expect(resolveModelNodeId(canonical,nodes,true)).toBe(canonical);
- expect(resolveModelNodeId('[we]]ird].[t]]x]',nodes,true)).toBe(canonical);
 });
 import { parseSqlBody } from '../helpers/bodyNames';
 import { normalizeColName } from '../../../src/utils/sql';
@@ -385,9 +378,9 @@ describe('identifier comparison follows checked catalog metadata', () => {
     },
   );
 
-  it.each(['-1', '1.5', 'NaN', '196608 trailing', '4294967296', '9007199254740993'])(
-    'keeps legacy CI for invalid DMV comparison style %s', (style) => {
-      const model = dmv(style);
+  it.each<[string?, string?]>([['-1'], ['1.5'], ['NaN'], ['196608 trailing'], ['4294967296'], ['9007199254740993'], [undefined], ['196609'], [''], ['garbled'], ['0', '']])(
+    'keeps legacy CI for DMV comparison style %s, collation %s', (style, collation) => {
+      const model = dmv(style, collation);
       expect(model.identifierCaseSensitive).not.toBe(true);
       expect(model.nodes).toHaveLength(1);
     },

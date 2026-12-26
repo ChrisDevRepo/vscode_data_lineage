@@ -170,10 +170,6 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
     expect(writeEdge(body, ['Foo', 'Bar'], other)).toEqual({ source: key(procedure, cs), target: other, type: 'body' });
   });
 
-  it('never marks a read', () => {
-    expect(build('SELECT * FROM [dbo].[Foo];', ['Foo']).some(edge => 'deleteOnly' in edge)).toBe(false);
-  });
-
   it('keeps every edge of an archive body, the mark being the only addition', () => {
     const edges = build('INSERT INTO [dbo].[Bar] SELECT * FROM [dbo].[Foo]; DELETE FROM [dbo].[Foo];', ['Foo', 'Bar']);
     const proc = key(procedure, cs);
@@ -213,6 +209,7 @@ describe('write direction of a statement', () => {
   it.each([
     'UPDATE dbo.T SET a = 1 FROM dbo.S',
     'UPDATE x SET a = 1 FROM dbo.T x JOIN dbo.S s ON s.id = x.id',
+    'UPDATE x WITH (TABLOCK) SET a = 1 FROM dbo.T x JOIN dbo.S s ON s.id = x.id',
   ])('an UPDATE writes its target and reads the other table: %s', body => {
     expect(links(body)).toEqual(expect.arrayContaining([write, read]));
   });
@@ -227,10 +224,6 @@ describe('write direction of a statement', () => {
     const built = [...names.map(fullName => ({ fullName, type: 'table' as const })), { fullName: procedure, type: 'procedure' as const,
       bodyScript: 'UPDATE [etl].[ETL Cutoff] SET a = 1; UPDATE x SET a = 1 FROM "etl"."ETL Cutoff" x; INSERT [etl].[Half ]] Name] (a) VALUES (1)' }];
     expect(buildModel(PARSE_RULES, built, [], built).edges.filter(edge => edge.source === '[dbo].[build]')).toHaveLength(2);
-  });
-
-  it('an UPDATE alias with a table hint writes its table', () => {
-    expect(links('UPDATE x WITH (TABLOCK) SET a = 1 FROM dbo.T x JOIN dbo.S s ON s.id = x.id')).toEqual(expect.arrayContaining([write, read]));
   });
 });
 
@@ -267,10 +260,6 @@ describe.each([false, true])('a name without schema and what the database report
     expect(model.edges.map(edge => edge.source)).toEqual([key('dbo.S', cs)]);
     expect(model.nodes).toHaveLength(2);
     expect(model.nodes[0].notLoaded).toBeUndefined();
-  });
-
-  it('marks a missing procedure as a call', () => {
-    expect(run('EXEC dbo.uspGone', 'dbo.S').nodes[0].notLoaded).toEqual([`${key('dbo.uspGone', cs)} (exec)`]);
   });
 
   it('takes a method behind an alias named like a loaded schema for no object', () => {

@@ -17,10 +17,11 @@ function memorySink() {
 const gate = { type: 'gate', requestId: 'r', runFingerprint: 'f', seq: 1, phase: 'p', elapsedMs: 1 } as const;
 
 describe('AiTraceWriter on a host sink', () => {
-  it('opens the sink once under the root and writes the open stamp then each record', async () => {
-    const { sink, lines, open } = memorySink();
+  it('writes nothing before enable, opens the sink once, writes the open stamp then each record and closes once', async () => {
+    const { sink, lines, channel, open } = memorySink();
     const writer = new AiTraceWriter(sink);
     expect(writer.isEnabled()).toBe(false);
+    await writer.write(gate);
     await expect(writer.enable('/root', { origin: 'headless-harness' })).resolves.toBe('memory://trace');
     await writer.enable('/root');
     await writer.write(gate);
@@ -29,16 +30,8 @@ describe('AiTraceWriter on a host sink', () => {
       { type: 'trace-open', origin: 'headless-harness', verbose: false },
       { type: 'gate', requestId: 'r' },
     ]);
-  });
-
-  it('writes nothing before enable and closes the channel once', async () => {
-    const { sink, lines, channel } = memorySink();
-    const writer = new AiTraceWriter(sink);
-    await writer.write(gate);
-    await writer.enable('/root');
     await writer.close();
     await writer.close();
-    expect(lines).toHaveLength(1);
     expect(channel.close).toHaveBeenCalledOnce();
   });
 

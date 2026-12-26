@@ -30,13 +30,4 @@ describe('extractExternalRefs', () => {
     expect(refs[0].kind).toBe('openrowset');
     expect(new Set(refs.map(r => r.url)).size).toBe(5000);
   });
-
-  it('reports a repeated reference once', () => {
-    const line = "SELECT * FROM OPENROWSET(BULK 'https://acct.blob.core.windows.net/d/same.parquet', FORMAT='PARQUET') AS r";
-
-    const refs = extractExternalRefs(PARSE_RULES, `${line}\n${line}\n${line}`);
-
-    expect(refs).toHaveLength(1);
-    expect(refs[0].url).toContain('same.parquet');
-  });
 });

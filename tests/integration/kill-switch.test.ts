@@ -26,14 +26,11 @@ suite('AI disabled by setting — kill switch honours the manifest', () => {
     assert.strictEqual(enabled, false, 'the lane must run with dataLineageViz.ai.enabled=false, or it proves nothing');
   });
 
-  test('activation completes and reports no error', async () => {
+  test('activation completes and the CORE product is fully registered with AI off', async () => {
     const ext = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(ext, 'extension is installed in the test host');
     await ext.activate();
     assert.strictEqual(ext.isActive, true);
-  });
-
-  test('the CORE product is fully registered with AI off', async () => {
     const commands = await vscode.commands.getCommands(true);
     for (const id of [
       'dataLineageViz.open',

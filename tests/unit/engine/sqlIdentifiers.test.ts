@@ -6,51 +6,31 @@ import { describe, expect, it } from 'vitest';
 import { splitSqlName, stripBrackets } from '../../../src/utils/sql';
 
 describe('stripBrackets', () => {
-  it('unwraps a plain bracketed identifier', () => {
-    expect(stripBrackets('[a]')).toBe('a');
-  });
-
-  it('unescapes a doubled bracket to the single literal character, and only inside brackets', () => {
-    expect(stripBrackets('[a]]b]')).toBe('a]b');
-    expect(stripBrackets('[a""b]')).toBe('a""b');
-  });
-
-  it('unwraps every part of a qualified name', () => {
-    expect(stripBrackets('[dbo].[Table]')).toBe('dbo.Table');
-    expect(stripBrackets('[dbo].[a]]b]')).toBe('dbo.a]b');
-  });
-
-  it('unwraps double-quoted identifiers and leaves undelimited text alone', () => {
-    expect(stripBrackets('"dbo"."Table"')).toBe('dbo.Table');
-    expect(stripBrackets('dbo.Table')).toBe('dbo.Table');
-  });
-
-  it('unescapes a doubled quote to the single literal character, and only inside quotes', () => {
-    expect(stripBrackets('"a""b"')).toBe('a"b');
-    expect(stripBrackets('"a]]b"')).toBe('a]]b');
-    expect(stripBrackets('[a]]b]."c""d"')).toBe('a]b.c"d');
-  });
-
-  it('drops stray delimiters from an unbalanced name', () => {
-    expect(stripBrackets('dbo].[Table')).toBe('dbo.Table');
+  it.each([
+    ['unwraps a plain bracketed identifier', '[a]', 'a'],
+    ['unescapes a doubled bracket to the single literal character', '[a]]b]', 'a]b'],
+    ['leaves doubled quotes inside brackets', '[a""b]', 'a""b'],
+    ['unwraps every part of a qualified name', '[dbo].[Table]', 'dbo.Table'],
+    ['unescapes a bracket inside a qualified name', '[dbo].[a]]b]', 'dbo.a]b'],
+    ['unwraps double-quoted identifiers', '"dbo"."Table"', 'dbo.Table'],
+    ['leaves undelimited text alone', 'dbo.Table', 'dbo.Table'],
+    ['unescapes a doubled quote to the single literal character', '"a""b"', 'a"b'],
+    ['leaves doubled brackets inside quotes', '"a]]b"', 'a]]b'],
+    ['unescapes each part by its own delimiter', '[a]]b]."c""d"', 'a]b.c"d'],
+    ['drops stray delimiters from an unbalanced name', 'dbo].[Table', 'dbo.Table'],
+  ])('%s: %s', (_rule, raw, plain) => {
+    expect(stripBrackets(raw)).toBe(plain);
   });
 });
 
 describe('splitSqlName', () => {
-  it('keeps a doubled bracket inside the part it belongs to', () => {
-    expect(splitSqlName('[dbo].[a]]b]')).toEqual(['[dbo]', '[a]]b]']);
-  });
-
-  it('does not split on a dot that follows an escaped bracket inside a name', () => {
-    expect(splitSqlName('[dbo].[a]].b]')).toEqual(['[dbo]', '[a]].b]']);
-  });
-
-  it('splits an ordinary qualified name', () => {
-    expect(splitSqlName('[schema].[obj.with.dot]')).toEqual(['[schema]', '[obj.with.dot]']);
-    expect(splitSqlName('db.schema.obj')).toEqual(['db', 'schema', 'obj']);
-  });
-
-  it('does not close a quoted identifier at an escaped quote', () => {
-    expect(splitSqlName('"dbo"."a""b"')).toEqual(['"dbo"', '"a""b"']);
+  it.each([
+    ['keeps a doubled bracket inside the part it belongs to', '[dbo].[a]]b]', ['[dbo]', '[a]]b]']],
+    ['does not split on a dot that follows an escaped bracket inside a name', '[dbo].[a]].b]', ['[dbo]', '[a]].b]']],
+    ['splits a bracketed name whose part holds a dot', '[schema].[obj.with.dot]', ['[schema]', '[obj.with.dot]']],
+    ['splits an undelimited three-part name', 'db.schema.obj', ['db', 'schema', 'obj']],
+    ['does not close a quoted identifier at an escaped quote', '"dbo"."a""b"', ['"dbo"', '"a""b"']],
+  ])('%s: %s', (_rule, raw, parts) => {
+    expect(splitSqlName(raw)).toEqual(parts);
   });
 });

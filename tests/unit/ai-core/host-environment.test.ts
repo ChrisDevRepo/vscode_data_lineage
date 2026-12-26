@@ -36,16 +36,12 @@ describe('agent runtime gate wait', () => {
     return graph.build.mock.calls[0]![1];
   };
 
-  it('waits in the graph on a browser host', () => {
-    expect(waitFor('browser')).toBeTypeOf('function');
-  });
-
-  it('leaves the native interrupt on the node environment', () => {
-    expect(waitFor('node')).toBeUndefined();
-  });
-
-  it('leaves a segmented turn to the native interrupt even in a browser', () => {
-    expect(waitFor('browser', { threadId: 't', binding: 'b' })).toBeUndefined();
+  it.each<[string, HostEnvironment, object | undefined, string]>([
+    ['waits in the graph on a browser host', 'browser', undefined, 'function'],
+    ['leaves the native interrupt on the node environment', 'node', undefined, 'undefined'],
+    ['leaves a segmented turn to the native interrupt even in a browser', 'browser', { threadId: 't', binding: 'b' }, 'undefined'],
+  ])('%s', (_title, environment, segment, kind) => {
+    expect(typeof waitFor(environment, segment)).toBe(kind);
   });
 });
 

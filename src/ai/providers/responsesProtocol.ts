@@ -1,5 +1,5 @@
-/** OpenAI and Azure Responses strict-schema refusal codes shared across runtimes. */
-export const OPENAI_STRICT_SCHEMA_REFUSAL_CODES = Object.freeze([
+/** OpenAI and Azure Responses strict-schema refusal codes. */
+const OPENAI_STRICT_SCHEMA_REFUSAL_CODES = Object.freeze([
   'invalid_json_schema',
   'invalid_function_parameters',
 ] as const);

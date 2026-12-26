@@ -143,16 +143,13 @@ describe('AiOutputTemplatesConfigSchema negative/positive cases', () => {
     expect(parsed.summary).toBeUndefined();
   });
 
-  it('accepts a bare top-level schemaVersion scalar and round-trips it', () => {
+  it.each<[string, string, number]>([
+    ['accepts a bare top-level schemaVersion scalar and round-trips it', 'schemaVersion: 2\n', 2],
+    ['coerces a string schemaVersion "1" to numeric 1', 'schemaVersion: "1"\n', 1],
+  ])('%s', (_name, yamlText, version) => {
     let parsed: ReturnType<typeof parseAiOutputTemplatesYaml> | undefined;
-    expect(() => { parsed = parseAiOutputTemplatesYaml('schemaVersion: 2\n'); }).not.toThrow();
-    expect(parsed?.schemaVersion).toBe(2);
-  });
-
-  it('coerces a string schemaVersion "1" to numeric 1', () => {
-    let parsed: ReturnType<typeof parseAiOutputTemplatesYaml> | undefined;
-    expect(() => { parsed = parseAiOutputTemplatesYaml('schemaVersion: "1"\n'); }).not.toThrow();
-    expect(parsed?.schemaVersion).toBe(1);
+    expect(() => { parsed = parseAiOutputTemplatesYaml(yamlText); }).not.toThrow();
+    expect(parsed?.schemaVersion).toBe(version);
   });
 });
 
@@ -175,13 +172,10 @@ describe('overlay example in docs/AI_PROMPTS.md', () => {
 });
 
 describe('clampDeclaredNumericSetting', () => {
-  it('holds a value above the declared maximum at the maximum', () => {
+  it('holds a value outside the declared bounds at the maximum or minimum', () => {
     expect(clampDeclaredNumericSetting('maxNodes', 11000)).toBe(5000);
     expect(clampDeclaredNumericSetting('renderLimit', 10000)).toBe(1500);
     expect(clampDeclaredNumericSetting('overview.threshold', 10000)).toBe(1000);
-  });
-
-  it('holds a value below the declared minimum at the minimum', () => {
     expect(clampDeclaredNumericSetting('maxNodes', 1)).toBe(10);
     expect(clampDeclaredNumericSetting('trace.defaultUpstreamLevels', -5)).toBe(0);
   });

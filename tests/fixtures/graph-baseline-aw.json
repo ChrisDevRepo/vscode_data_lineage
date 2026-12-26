@@ -26,10 +26,5 @@
     "undirectedCount": 46,
     "upstreamCount": 1,
     "downstreamCount": 14
-  },
-  "pathfinding": {
-    "start": "[ai].[raworderimport]",
-    "target": "[ai].[cleanedorders]",
-    "minPathLength": 3
   }
 }

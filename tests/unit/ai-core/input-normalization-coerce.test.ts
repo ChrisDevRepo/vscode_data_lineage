@@ -9,62 +9,33 @@ import { closeUnclosedFences, coerceStringifiedArguments } from '../../../src/ai
 const nullableArray = z.array(z.string()).nullable();
 
 describe('coerceStringifiedArguments', () => {
-  it('decodes a JSON-string null where the schema declares null', () => {
-    const schema = z.object({ entry: z.string(), targetColumns: nullableArray });
-    const result = coerceStringifiedArguments({ entry: 'discovery', targetColumns: 'null' }, schema);
-    expect(result.value).toEqual({ entry: 'discovery', targetColumns: null });
+  it.each<[string, z.ZodType, object, object]>([
+    ['null where the schema declares null', z.object({ entry: z.string(), targetColumns: nullableArray }),
+      { entry: 'discovery', targetColumns: 'null' }, { entry: 'discovery', targetColumns: null }],
+    ['an array where the schema declares a nullable array', z.object({ targetColumns: nullableArray }),
+      { targetColumns: '["A","B"]' }, { targetColumns: ['A', 'B'] }],
+  ])('decodes a JSON-string %s', (_name, schema, input, value) => {
+    const result = coerceStringifiedArguments(input, schema);
+    expect(result.value).toEqual(value);
     expect(result.paths).toEqual(['targetColumns']);
   });
 
-  it('decodes a JSON-string array where the schema declares a nullable array', () => {
-    const schema = z.object({ targetColumns: nullableArray });
-    const result = coerceStringifiedArguments({ targetColumns: '["A","B"]' }, schema);
-    expect(result.value).toEqual({ targetColumns: ['A', 'B'] });
-    expect(result.paths).toEqual(['targetColumns']);
-  });
+  const textOrList = z.object({ sections: z.union([z.object({}), z.array(z.string())]) });
 
-  it('keeps the string "null" on a field that declares string', () => {
-    const schema = z.object({ name: z.string().nullable() });
-    const input = { name: 'null' };
-    const result = coerceStringifiedArguments(input, schema);
-    expect(result.value).toBe(input);
-    expect(result.paths).toEqual([]);
-  });
-
-  it('keeps the string "null" on a non-nullable array field so schema validation rejects it', () => {
-    const schema = z.object({ targetColumns: z.array(z.string()) });
-    const input = { targetColumns: 'null' };
-    const result = coerceStringifiedArguments(input, schema);
-    expect(result.value).toBe(input);
-    expect(result.paths).toEqual([]);
-  });
-
-  it('keeps a stringified object whose strings carry raw newlines so schema validation rejects it', () => {
-    const schema = z.object({ sections: z.object({ business: z.string() }) });
-    const raw = '{"business": "Purpose: import orders.\n\n- Rules: filter regions."}';
-    expect(() => JSON.parse(raw)).toThrow();
-    const input = { sections: raw };
-    const result = coerceStringifiedArguments(input, schema);
-    expect(result.value).toBe(input);
-    expect(result.paths).toEqual([]);
-  });
-
-  it.each([
-    '{"technical":"text cut',
-    '{"technical":"text"',
-    '["A","B"',
-    '{"technical":"text"} trailing',
-  ])('never completes or trims a text that is not valid JSON: %s', raw => {
-    const schema = z.object({ sections: z.union([z.object({}), z.array(z.string())]) });
-    const input = { sections: raw };
-    const result = coerceStringifiedArguments(input, schema);
-    expect(result.value).toBe(input);
-    expect(result.paths).toEqual([]);
-  });
-
-  it('keeps a string that is not JSON of the declared kind', () => {
-    const schema = z.object({ sections: z.object({}), targetColumns: nullableArray });
-    const input = { sections: 'Purpose: import orders', targetColumns: 'nul' };
+  it.each<[string, z.ZodType, object]>([
+    ['the string "null" on a field that declares string', z.object({ name: z.string().nullable() }), { name: 'null' }],
+    ['the string "null" on a non-nullable array field, so schema validation rejects it',
+      z.object({ targetColumns: z.array(z.string()) }), { targetColumns: 'null' }],
+    ['a stringified object whose strings carry raw newlines, so schema validation rejects it',
+      z.object({ sections: z.object({ business: z.string() }) }), { sections: '{"business": "Purpose: import orders.\n\n- Rules: filter regions."}' }],
+    ['a string that is not JSON of the declared kind', z.object({ sections: z.object({}), targetColumns: nullableArray }),
+      { sections: 'Purpose: import orders', targetColumns: 'nul' }],
+    // A text that is not valid JSON is never completed or trimmed.
+    ['a JSON text cut off inside a string', textOrList, { sections: '{"technical":"text cut' }],
+    ['a JSON object text without its closer', textOrList, { sections: '{"technical":"text"' }],
+    ['a JSON array text without its closer', textOrList, { sections: '["A","B"' }],
+    ['a JSON text with trailing words', textOrList, { sections: '{"technical":"text"} trailing' }],
+  ])('keeps %s', (_name, schema, input) => {
     const result = coerceStringifiedArguments(input, schema);
     expect(result.value).toBe(input);
     expect(result.paths).toEqual([]);

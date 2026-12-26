@@ -99,32 +99,16 @@ describe('AgentRuntime cancellation truth', () => {
     });
   }
 
-  it('closes as cancelled when the abort fired mid-invoke, even if the graph returned ok', async () => {
-    const controller = new AbortController();
-    graph.invoke.mockImplementation(async () => {
-      controller.abort();
-      return { outcome: 'ok' };
-    });
-    await expect(makeRuntime(controller.signal).run('q'), "Stop wins over the graph's carried outcome").resolves.toBe('cancelled');
-  });
-
-  it('classifies a thrown cancellation as cancelled, never as a turn error', async () => {
-    const controller = new AbortController();
-    graph.invoke.mockImplementation(async () => {
-      controller.abort();
-      throw new Error('Aborted mid-flight');
-    });
-    const runtime = makeRuntime(controller.signal);
-    await expect(runtime.run('q')).resolves.toBe('cancelled');
-    expect(runtime.lastFailureDetail, 'a clean cancel records no failure detail').toBeUndefined();
-  });
-
   it.each([
-    ['a port cancellation', () => new ModelPortError('cancelled', 'Language model request was cancelled.')],
-    ['an AbortError-named throw', () => Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })],
-  ])('classifies %s as cancelled even when the runtime signal never fired', async (_title, makeError) => {
-    graph.invoke.mockImplementation(async () => { throw makeError(); });
-    const runtime = makeRuntime(new AbortController().signal);
+    // Stop wins over the graph's carried outcome.
+    ['an abort mid-invoke, even if the graph returned ok', (controller: AbortController) => { controller.abort(); return { outcome: 'ok' }; }],
+    ['a throw after an abort mid-invoke', (controller: AbortController) => { controller.abort(); throw new Error('Aborted mid-flight'); }],
+    ['a port cancellation with no runtime abort', () => { throw new ModelPortError('cancelled', 'Language model request was cancelled.'); }],
+    ['an AbortError-named throw with no runtime abort', () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); }],
+  ])('classifies %s as cancelled, never as a turn error', async (_title, invoke) => {
+    const controller = new AbortController();
+    graph.invoke.mockImplementation(async () => invoke(controller));
+    const runtime = makeRuntime(controller.signal);
     await expect(runtime.run('q')).resolves.toBe('cancelled');
     expect(runtime.lastFailureDetail, 'a clean cancel records no failure detail').toBeUndefined();
   });

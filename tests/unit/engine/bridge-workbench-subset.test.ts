@@ -28,17 +28,8 @@ const typesOf = (schema: { options: readonly { shape: { type: { value: string } 
   schema.options.map(option => option.shape.type.value);
 
 describe('workbench-to-host subset', () => {
-  it('holds exactly the types LoadedWorkbench posts', () => {
+  it('holds exactly the types LoadedWorkbench posts and keeps the desktop union equal to them plus the project shell set', () => {
     expect(typesOf(WorkbenchToHostMsgSchema).sort()).toEqual([...WORKBENCH_TYPES].sort());
-  });
-
-  it('rejects desktop-only messages', () => {
-    for (const type of ['load-demo', 'open-dacpac', 'db-connect', 'save-project']) {
-      expect(WorkbenchToHostMsgSchema.safeParse({ type }).success).toBe(false);
-    }
-  });
-
-  it('keeps the desktop union equal to the workbench set plus the project shell set', () => {
     expect(typesOf(ProjectShellToHostMsgSchema).sort()).toEqual([...SHELL_ONLY_TYPES].sort());
     expect(typesOf(UiToHostMsgSchema).sort()).toEqual([...WORKBENCH_TYPES, ...SHELL_ONLY_TYPES].sort());
     expect(UiToHostMsgSchema.safeParse({ type: 'open-dacpac' }).success).toBe(true);

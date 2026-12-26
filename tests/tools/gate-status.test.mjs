@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { classifyFastGate, isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
+import { isCi, SKIP_EXIT_CODE, stepOutcome } from './gate-status.mjs';
 import { structureDiff, templateStructure } from './templateStructure.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -56,16 +56,13 @@ function runCheck(cwd, ci) {
   return spawnSync(process.execPath, [SCRIPT], { cwd, env, encoding: 'utf8' });
 }
 
-test('without a release tag or origin/main the check skips locally with a distinct status', () => withRepo((dir) => {
-  const run = runCheck(dir);
-  assert.equal(run.status, SKIP_EXIT_CODE, run.stdout + run.stderr);
-  assert.match(run.stdout, /^SKIP /);
-}));
-
-test('without a release tag or origin/main the check fails under CI', () => withRepo((dir) => {
-  const run = runCheck(dir, 'true');
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /^FAIL .*fetch/);
+for (const [outcome, ci, status, stream, line] of [
+  ['skips locally with a distinct status', undefined, SKIP_EXIT_CODE, 'stdout', /^SKIP /],
+  ['fails under CI', 'true', 1, 'stderr', /^FAIL .*fetch/],
+]) test(`without a release tag or origin/main the check ${outcome}`, () => withRepo((dir) => {
+  const run = runCheck(dir, ci);
+  assert.equal(run.status, status, run.stdout + run.stderr);
+  assert.match(run[stream], line);
 }));
 
 test('a stale generated fallback fails before checking the release baseline', () => withRepo((dir) => {
@@ -120,28 +117,4 @@ test('a removed definitions key demands a schemaVersion bump', () => {
   const before = structure('  a: {text: x}\n  b: {text: y}\n');
   assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n')), ['- definitions.b: object']);
   assert.deepEqual(structureDiff(before, structure('  a: {text: x}\n  b: {text: y}\n  c: {text: z}\n')), []);
-});
-
-test('classifyFastGate scopes domains and escalates shared contracts and unknown paths', () => {
-  assert.deepEqual(classifyFastGate([]), { full: false, domains: [], lintFiles: [], reason: 'no changed files' });
-  assert.deepEqual(classifyFastGate(['src/ai/sm/smBase.ts']), { full: false, domains: ['ai'], lintFiles: ['src/ai/sm/smBase.ts'], reason: 'domain-scoped fast gate' });
-  assert.deepEqual(classifyFastGate(['src/components/Graph.tsx']).domains, ['webview']);
-  assert.deepEqual(classifyFastGate(['src/engine/shared/sqlReader.ts']).domains, ['parser']);
-  assert.deepEqual(classifyFastGate(['src/engine/traceScope.ts']).domains, ['bfs']);
-  assert.deepEqual(classifyFastGate(['src/host-vscode/adapter.ts']).domains, ['host']);
-  assert.deepEqual(classifyFastGate(['docs/README.md', 'CHANGELOG.md']), { full: false, domains: ['docs'], lintFiles: [], reason: 'domain-scoped fast gate' });
-  assert.deepEqual(classifyFastGate(['src/ai/sm/smBase.ts', 'src/components/Graph.tsx']).domains, ['ai', 'webview']);
-  assert.deepEqual(classifyFastGate(['src/host-vscode/webview/index.tsx']).domains, ['host', 'webview']);
-  for (const file of ['src/configCore.ts', 'src/engine/shared/sqlSpans.ts', 'src/engine/shared/lineageTrace.ts', 'src/engine/types.ts', 'src/engine/shared/bridgeContract.ts', 'src/engine/shared/chatContract.ts', 'src/engine/shared/explorationDepthContract.ts', 'src/utils/sql.ts', 'package.json', 'tests/tools/gate.mjs', 'something/new.ts']) {
-    assert.equal(classifyFastGate([file]).full, true, file);
-  }
-});
-
-test('gate.mjs rejects --base without a value or followed by a flag', () => {
-  const gateScript = join(repoRoot, 'tests', 'tools', 'gate.mjs');
-  for (const args of [['--fast', '--base'], ['--base', '--fast']]) {
-    const run = spawnSync(process.execPath, [gateScript, ...args], { cwd: repoRoot, encoding: 'utf8' });
-    assert.equal(run.status, 2, run.stdout + run.stderr);
-    assert.match(run.stderr, /USAGE: gate\.mjs/);
-  }
 });

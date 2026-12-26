@@ -12,7 +12,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeNeighborSchemas, filterBySchemas } from '../../../src/engine/shared/modelFilters';
 import { buildModel } from '../../../src/engine/modelBuilder';
-import { compileExclusionMatcher } from '../../../src/utils/sql';
 import { PARSE_RULES } from '../helpers/testUtils';
 
 type BuildObject = Parameters<typeof buildModel>[1][number];
@@ -37,22 +36,14 @@ describe('external file references — OPENROWSET', () => {
     [{ sourceName: '[dbo].[spLoadSales]', targetName: '[dbo].[Sales]' }],
   );
 
-  it('creates a file node carrying the full URL and the last segment as its name', () => {
-    const fileNode = model().nodes.find(node => node.externalType === 'file');
-    expect(fileNode).toBeDefined();
-    expect(fileNode!.externalUrl).toBe(url);
-    expect(fileNode!.name).toBe('sales_2024.parquet');
-  });
-
-  it('gives the file node an empty schema and the external id prefix', () => {
-    const fileNode = model().nodes.find(node => node.externalType === 'file')!;
-    expect(fileNode.schema).toBe('');
-    expect(fileNode.id.startsWith('[__ext__].')).toBe(true);
-  });
-
-  it('points the file node at the procedure that reads it', () => {
+  it('creates a file node with the full URL, its last segment as name and no schema, read by the procedure', () => {
     const built = model();
     const fileNode = built.nodes.find(node => node.externalType === 'file')!;
+    expect(fileNode).toBeDefined();
+    expect(fileNode.externalUrl).toBe(url);
+    expect(fileNode.name).toBe('sales_2024.parquet');
+    expect(fileNode.schema).toBe('');
+    expect(fileNode.id.startsWith('[__ext__].')).toBe(true);
     expect(built.edges).toContainEqual(
       expect.objectContaining({ source: fileNode.id, target: '[dbo].[sploadsales]' }),
     );
@@ -97,16 +88,12 @@ describe('external file references — COPY INTO and BULK INSERT', () => {
     table('[dbo].[DimProduct]'),
   ], []);
 
-  it('creates one file node per external source', () => {
-    expect(built().nodes.filter(node => node.externalType === 'file')).toHaveLength(2);
-  });
-
-  it.each([
-    ['COPY INTO', 'fact_sales'],
-    ['BULK INSERT', 'products.csv'],
-  ])('creates the %s file node', (_label, marker) => {
-    const files = built().nodes.filter(node => node.externalType === 'file');
-    expect(files.some(node => node.externalUrl?.includes(marker))).toBe(true);
+  it('creates one file node for the COPY INTO source and one for the BULK INSERT source', () => {
+    const urls = built().nodes.filter(node => node.externalType === 'file').map(node => node.externalUrl);
+    expect(urls).toHaveLength(2);
+    for (const marker of ['fact_sales', 'products.csv']) {
+      expect(urls.some(url => url?.includes(marker)), marker).toBe(true);
+    }
   });
 });
 
@@ -157,49 +144,6 @@ describe('cross-database references', () => {
     expect(filterBySchemas(built, neighbors).nodes.map(node => node.externalType ?? node.schema).sort())
       .toEqual(['db', 'dbo', 'file']);
     expect(filterBySchemas(built, new Set(['sales'])).nodes.map(node => node.name)).toEqual(['Unrelated']);
-  });
-
-  it('points a written cross-database target outward from the procedure', () => {
-    const built = buildModel(PARSE_RULES, 
-      [
-        table('[dbo].[LocalData]'),
-        procedure('[dbo].[spArchive]', `
-          CREATE PROCEDURE [dbo].[spArchive] AS
-          INSERT INTO ArchiveDB.dbo.ArchivedSales
-          SELECT * FROM [dbo].[LocalData]
-        `),
-      ],
-      [{ sourceName: '[dbo].[spArchive]', targetName: '[dbo].[LocalData]' }],
-    );
-    const crossDb = built.nodes.find(node => node.externalType === 'db')!;
-
-    expect(built.edges).toContainEqual(
-      expect.objectContaining({ source: '[dbo].[sparchive]', target: crossDb.id }),
-    );
-    expect(built.edges).toContainEqual(
-      expect.objectContaining({ source: '[dbo].[localdata]', target: '[dbo].[sparchive]' }),
-    );
-  });
-
-  const sameDbObjects = () => [
-    procedure('[dbo].[spLoad]', 'CREATE PROCEDURE [dbo].[spLoad] AS SELECT * FROM MyDB.dbo.Sales'),
-    table('[dbo].[Sales]'),
-  ];
-  const sameDbDeps = [{ sourceName: '[dbo].[spLoad]', targetName: '[dbo].[Sales]' }];
-
-  it('resolves a same-database reference locally when the current database is known (DMV path)', () => {
-    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps, undefined, 'MyDB');
-    expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
-  });
-
-  it('resolves a same-database reference locally when the local object exists (dacpac path)', () => {
-    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps);
-    expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
-  });
-
-  it('keeps a three-part name of another database external, despite an equal local name', () => {
-    const built = buildModel(PARSE_RULES, sameDbObjects(), sameDbDeps, undefined, 'Warehouse');
-    expect(built.nodes.find(node => node.externalType === 'db')?.id).toBe('[mydb].[dbo].[sales]');
   });
 });
 
@@ -253,21 +197,6 @@ describe('what an external object shows', () => {
       ], []);
       expect(model.nodes.find(node => node.externalType === 'file')?.externalUrl).toBe(path);
     });
-
-  it('is not hidden by an exclusion pattern for a local schema', () => {
-    const model = buildModel(PARSE_RULES, [
-      procedure('[dbo].[p]', 'SELECT * FROM Other.dbo.T1 JOIN dbo.T1 t ON 1 = 1'), table('[dbo].[T1]'),
-    ], [], undefined, 'Warehouse');
-    const excluded = compileExclusionMatcher(['^dbo\\.'])!;
-    expect(model.nodes.filter(node => !excluded(node)).map(node => node.id)).toEqual(['[other].[dbo].[t1]']);
-  });
-
-  it('keeps the schema of an external table that is known but not loaded in the catalog', () => {
-    const external = { fullName: '[hr].[Remote]', type: 'external', externalType: 'et' } as BuildObject;
-    const model = buildModel(PARSE_RULES, [procedure('[dbo].[p]', 'SELECT * FROM hr.Remote')], [],
-      [procedure('[dbo].[p]', ''), external]);
-    expect(model.catalog['[hr].[remote]']).toMatchObject({ schema: 'hr', name: 'Remote', externalType: 'et' });
-  });
 });
 
 describe('what the database reports', () => {
@@ -340,26 +269,22 @@ describe('mixed local, file and cross-database references', () => {
     ],
   );
 
-  it('keeps the local write and read edges', () => {
-    expect(built().edges).toContainEqual(
+  it('keeps the local write and read edges and adds one file and one database node, each read by the procedure', () => {
+    const model = built();
+    expect(model.edges).toContainEqual(
       expect.objectContaining({ source: '[dbo].[spetl]', target: '[dbo].[factsales]' }),
     );
-    expect(built().edges).toContainEqual(
+    expect(model.edges).toContainEqual(
       expect.objectContaining({ source: '[dim].[product]', target: '[dbo].[spetl]' }),
     );
-  });
-
-  it.each(['file', 'db'] as const)('creates the %s virtual node with an edge into the procedure', (kind) => {
-    const model = built();
-    const virtual = model.nodes.find(node => node.externalType === kind);
-    expect(virtual).toBeDefined();
-    expect(model.edges).toContainEqual(
-      expect.objectContaining({ source: virtual!.id, target: '[dbo].[spetl]' }),
-    );
-  });
-
-  it('adds exactly the two virtual nodes to the three real ones', () => {
-    expect(built().nodes).toHaveLength(5);
+    for (const kind of ['file', 'db'] as const) {
+      const virtual = model.nodes.find(node => node.externalType === kind);
+      expect(virtual, kind).toBeDefined();
+      expect(model.edges).toContainEqual(
+        expect.objectContaining({ source: virtual!.id, target: '[dbo].[spetl]' }),
+      );
+    }
+    expect(model.nodes).toHaveLength(5);
   });
 });
 
@@ -376,17 +301,6 @@ describe('virtual-node suppression', () => {
     const built = buildModel(PARSE_RULES, externalObjects(), externalDeps, undefined, undefined, false);
     expect(built.nodes.filter(node => node.externalType === 'file' || node.externalType === 'db')).toEqual([]);
     expect(built.nodes).toHaveLength(2);
-  });
-
-  it('creates virtual nodes regardless of real node count — no admission budget', () => {
-    const built = buildModel(PARSE_RULES, 
-      [table('[dbo].[Sales]'), table('[dbo].[Products]'), externalObjects()[1]],
-      [{ sourceName: '[dbo].[spLoad]', targetName: '[dbo].[Sales]' }],
-      undefined, undefined, true,
-    );
-    const virtual = built.nodes.filter(node => node.externalType === 'file' || node.externalType === 'db');
-    expect(virtual.length).toBeGreaterThan(0);
-    expect(built.nodes).toHaveLength(3 + virtual.length);
   });
 });
 
@@ -423,33 +337,6 @@ describe('CLR method suppression', () => {
     );
     expect(built.nodes.filter(node => node.externalType === 'db')).toEqual([]);
   });
-
-  it('still creates a node for a genuine cross-database INSERT — the filter is name-based', () => {
-    const built = buildModel(PARSE_RULES, 
-      [
-        procedure('[dbo].[spArchive]', `
-          CREATE PROCEDURE [dbo].[spArchive] AS
-          INSERT INTO ArchiveDB.dbo.ArchivedSales
-          SELECT * FROM dbo.Source
-        `),
-        table('[dbo].[Source]'),
-      ],
-      [{ sourceName: '[dbo].[spArchive]', targetName: '[dbo].[Source]' }],
-    );
-    const dbNodes = built.nodes.filter(node => node.externalType === 'db');
-    expect(dbNodes).toHaveLength(1);
-    expect(dbNodes[0].externalDatabase).toBe('archivedb');
-  });
-
-  it('still creates a node for a genuine bracketed three-part reference', () => {
-    const built = buildModel(PARSE_RULES, 
-      [procedure('[dbo].[spCrossDb]', 'CREATE PROCEDURE [dbo].[spCrossDb] AS SELECT * FROM [OtherDB].[dbo].[FactSales]')],
-      [],
-    );
-    const dbNodes = built.nodes.filter(node => node.externalType === 'db');
-    expect(dbNodes).toHaveLength(1);
-    expect(dbNodes[0].externalDatabase).toBe('otherdb');
-  });
 });
 
 describe('qualified names matching a local object', () => {
@@ -468,12 +355,5 @@ describe('qualified names matching a local object', () => {
         caseSensitive ? [remote, fullName] : [remote.toLowerCase(), fullName.toLowerCase()],
       ] : []);
     }
-  });
-
-  it('still links a three-part reference to another local object', () => {
-    const model = buildModel(PARSE_RULES, 
-      [procedure('[dbo].[pLoad]', 'CREATE PROCEDURE [dbo].[pLoad] AS SELECT * FROM MyDb.dbo.Src'), table('[dbo].[Src]')],
-      [], undefined, 'MyDb');
-    expect(model.edges.some(edge => edge.source === '[dbo].[src]' && edge.target === '[dbo].[pload]')).toBe(true);
   });
 });

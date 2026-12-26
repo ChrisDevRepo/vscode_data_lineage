@@ -20,7 +20,7 @@ const model = (): DatabaseModel => ({
 });
 
 describe('bindModelToSession', () => {
-  it('installs the model, graph, column store, label and project id', () => {
+  it('installs the model, graph, column store, label and project id, and drops the id on a bind without one', () => {
     const session = new AiSession();
     session.columnStore.setDdl('[old].[x]', 'stale');
     const m = model();
@@ -32,12 +32,8 @@ describe('bindModelToSession', () => {
     expect(session.isDbSession).toBe(true);
     expect(session.sourceLabel).toBe('database (srv / db)');
     expect(session.currentProjectId).toBe('p1');
-  });
 
-  it('leaves no project id when none is given', () => {
-    const session = new AiSession();
-    session.currentProjectId = 'p1';
-    bindModelToSession(session, model(), { isDb: false, sourceLabel: 'dacpac' });
+    bindModelToSession(session, m, { isDb: false, sourceLabel: 'dacpac' });
     expect(session.currentProjectId).toBeNull();
     expect(session.isDbSession).toBe(false);
   });

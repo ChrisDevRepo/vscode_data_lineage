@@ -705,7 +705,6 @@
     "test:gui:smoke": "node tests/tools/playwright-smoke.mjs",
     "package": "vsce package --no-dependencies",
     "gate": "node tests/tools/gate.mjs",
-    "gate:fast": "node tests/tools/gate.mjs --fast",
     "postinstall": "patch-package",
     "test:scale": "node tests/tools/run-vitest.mjs run --config tests/scale/vitest.config.ts",
     "test:ai:headless": "node tests/tools/run-headless.mjs ai",

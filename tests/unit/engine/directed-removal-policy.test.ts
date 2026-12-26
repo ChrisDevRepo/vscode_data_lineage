@@ -70,37 +70,19 @@ describe('shared directed removal policy', () => {
     expect(result.cutIds).toEqual(['D']);
   });
 
-  it('refuses removal of a visited node other than the current node', () => {
-    const result = removal(chain, { removedAfter: new Set(['B']), currentNodeId: 'C' });
-    expect(result.rejection).toBe('visited');
+  it.each<[string, Partial<RemovalContext>, string]>([
+    ['a visited node other than the current node', { removedAfter: new Set(['B']) }, 'visited'],
+    ['a visited node when currentNodeId is absent', { currentNodeId: undefined, visited: new Set(['A', 'B', 'C']) }, 'visited'],
+    ['the origin, even when it is the current node', { removedAfter: new Set(['A']), currentNodeId: 'A' }, 'origin'],
+    ['an origin missing from the graph', { originId: 'missing' }, 'unknown-node'],
+    ['a removed node missing from the graph', { removedAfter: new Set(['missing']) }, 'unknown-node'],
+    ['a scope without the origin', { scope: new Set(['B', 'C']) }, 'invalid-scope'],
+    ['a removed node outside the scope', { scope: new Set(['A', 'B']) }, 'invalid-scope'],
+    ['a proposal without an earlier removal', { removedBefore: new Set(['X']) }, 'invalid-scope'],
+  ])('refuses %s', (_case, overrides, reason) => {
+    const result = removal(chain, overrides);
+    expect(result.rejection).toBe(reason);
     expect(result.cutIds).toEqual([]);
-  });
-
-  it('permits the visited current node’s self-prune exception', () => {
-    expect(removal(chain, { visited: new Set(['A', 'B', 'C']) }).rejection).toBeUndefined();
-  });
-
-  it('has no visited-node exception when currentNodeId is absent', () => {
-    expect(removal(chain, { currentNodeId: undefined, visited: new Set(['A', 'B', 'C']) }).rejection).toBe('visited');
-  });
-
-  it('protects the origin even if it is the current node', () => {
-    expect(removal(chain, { removedAfter: new Set(['A']), currentNodeId: 'A' }).rejection).toBe('origin');
-  });
-
-  it.each([
-    { originId: 'missing' },
-    { removedAfter: new Set(['missing']) },
-  ])('fails safely for missing graph nodes (%j)', overrides => {
-    expect(removal(chain, overrides).rejection).toBe('unknown-node');
-  });
-
-  it.each([
-    { scope: new Set(['B', 'C']) },
-    { scope: new Set(['A', 'B']) },
-    { removedBefore: new Set(['X']) },
-  ])('refuses an invalid scope/removal proposal (%j)', overrides => {
-    expect(removal(chain, overrides).rejection).toBe('invalid-scope');
   });
 
   it('does not walk outside scope or across an already removed node', () => {

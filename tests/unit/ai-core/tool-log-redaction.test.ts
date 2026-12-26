@@ -91,19 +91,15 @@ describe('Logger redaction', () => {
     expect([...errorLines, ...debugLines].join('\n')).not.toContain(SECRET);
   });
 
-  it('removes a credential from a thrown non-Error value and keeps its text off the error line', () => {
-    const ch = channel();
-    Logger.create(ch as never, 'DB').error('Open', `rejected Password=${SECRET}`);
-    expect(String(ch.error.mock.calls[0][0])).toBe('[DB] FAILED: Open — NonError');
-    expect(String(ch.debug.mock.calls[0][0])).toContain('Password=[removed]');
-    expect(String(ch.debug.mock.calls[0][0])).not.toContain(SECRET);
-  });
-
-  it('keeps an identifier-shaped string off the error line and shows only an explicit code detail', () => {
+  it('keeps a thrown non-Error value off the error line, redacts its credential and shows only an explicit code detail', () => {
     const ch = channel();
     const log = Logger.create(ch as never, 'DB');
+    log.error('Open', `rejected Password=${SECRET}`);
     log.error('Open', 'dbo.Orders');
     log.error('Load', { code: 'no-config' });
-    expect(ch.error.mock.calls.map(([l]) => String(l))).toEqual(['[DB] FAILED: Open — NonError', '[DB] FAILED: Load — code=no-config']);
+    expect(ch.error.mock.calls.map(([l]) => String(l)))
+      .toEqual(['[DB] FAILED: Open — NonError', '[DB] FAILED: Open — NonError', '[DB] FAILED: Load — code=no-config']);
+    expect(String(ch.debug.mock.calls[0][0])).toContain('Password=[removed]');
+    expect(String(ch.debug.mock.calls[0][0])).not.toContain(SECRET);
   });
 });

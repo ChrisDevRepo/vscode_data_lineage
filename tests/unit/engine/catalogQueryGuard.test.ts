@@ -121,9 +121,9 @@ describe('catalogQueryGuard — bundled catalog and supported edits', () => {
 
 describe('catalogQueryGuard — rejects non-catalog reads and writes safely', () => {
   it.each([
-    ['business-table read', BUSINESS_READ_DRAFT],
-    ['write statement', WRITE_DRAFT],
-  ] as const)('parseBuiltInDmvConfig rejects %s with a safe error omitting draft and SQL text', (_label, draft) => {
+    ['business-table read', BUSINESS_READ_DRAFT, 'disallowed-source'],
+    ['write statement', WRITE_DRAFT, 'disallowed-statement'],
+  ] as const)('parseBuiltInDmvConfig and resolveCatalogQueries reject %s and omit draft/SQL text', (_label, draft, expectedCode) => {
     let caught: Error | undefined;
     try {
       parseBuiltInDmvConfig(draft);
@@ -131,23 +131,16 @@ describe('catalogQueryGuard — rejects non-catalog reads and writes safely', ()
       caught = err as Error;
     }
     expect(caught).toBeInstanceOf(Error);
-    expect(caught!.message).not.toContain('dbo.Customers');
-    expect(caught!.message).not.toContain('DELETE');
-    expect(caught!.message).not.toContain('SELECT *');
-  });
-
-  it.each([
-    ['business-table read', BUSINESS_READ_DRAFT, 'disallowed-source'],
-    ['write statement', WRITE_DRAFT, 'disallowed-statement'],
-  ] as const)('resolveCatalogQueries rejects %s and omits draft/SQL text', (_label, draft, expectedCode) => {
     const result = resolveCatalogQueries(draft, BUNDLED_YAML);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe(expectedCode);
     expect(result.queryName).toBe('schema-preview');
-    expect(result.reason).not.toContain('dbo.Customers');
-    expect(result.reason).not.toContain('DELETE');
-    expect(result.reason).not.toContain('SELECT *');
+    for (const message of [caught!.message, result.reason]) {
+      expect(message).not.toContain('dbo.Customers');
+      expect(message).not.toContain('DELETE');
+      expect(message).not.toContain('SELECT *');
+    }
   });
 
   it.each([

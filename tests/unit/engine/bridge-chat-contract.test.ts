@@ -11,6 +11,7 @@ import {
 /** The groups of a host that registers lanes: the base ones and a lane's, in order. */
 const GROUP_IDS = ['copilot', 'vscode-byok', 'azure', 'openai', 'anthropic', 'api-key'];
 const GROUPS = GROUP_IDS.map((id, order) => ({ id, heading: id, order }));
+const LONG_TEXT = 'x'.repeat(50_001);
 
 describe('chat frames from the webview', () => {
   it.each([
@@ -25,18 +26,10 @@ describe('chat frames from the webview', () => {
     { type: 'chat.modelCommand', command: 'manage' },
     { type: 'chat.modelCommand', command: 'manage-vscode' },
     { type: 'chat.ready' },
-  ])('accepts %j', (msg) => {
+    { type: 'chat.send', text: LONG_TEXT },
+    { type: 'chat.gate', turnId: 's:r', gateId: 'g', decision: 'refine', text: LONG_TEXT },
+  ])('accepts a $type frame (%#)', (msg) => {
     expect(UiToHostMsgSchema.safeParse(msg).success).toBe(true);
-  });
-
-  it('accepts long text in a prompt and a gate refinement', () => {
-    const text = 'x'.repeat(50_001);
-    for (const msg of [
-      { type: 'chat.send', text },
-      { type: 'chat.gate', turnId: 's:r', gateId: 'g', decision: 'refine', text },
-    ]) {
-      expect(UiToHostMsgSchema.safeParse(msg).success).toBe(true);
-    }
   });
 
   it.each<[string, unknown]>([
@@ -49,7 +42,6 @@ describe('chat frames from the webview', () => {
     ['a refine with blank text', { type: 'chat.gate', turnId: 't', gateId: 'g', decision: 'refine', text: '  ' }],
     ['a cancel without turnId', { type: 'chat.cancel' }],
     ['a model command the host does not offer', { type: 'chat.modelCommand', command: 'workbench.action.reloadWindow' }],
-    ['an effort pick (the level is set in the entry, not in the chat)', { type: 'chat.selectEffort', modelId: 'cloud', effort: 'high' }],
   ])('rejects %s', (_name, msg) => {
     expect(UiToHostMsgSchema.safeParse(msg).success).toBe(false);
   });
