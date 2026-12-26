@@ -269,13 +269,15 @@ export function App({
     if (!projectId && !loader.isDemo) {
       host.post({
         type: 'show-warning',
-        text: 'Reopen the .dacpac file to apply the changed setting.',
+        text: model?.source === 'database'
+          ? 'Reconnect to the database to apply the changed setting.'
+          : 'Reopen the .dacpac file to apply the changed setting.',
       });
       return;
     }
     if (projectId) handleOpenProject(projectId);
     else handleDemoClick();
-  }, [projectId, loader.isDemo, host, handleOpenProject, handleDemoClick]);
+  }, [projectId, loader.isDemo, model?.source, host, handleOpenProject, handleDemoClick]);
 
   /** Cancels a load. A load started from the create form returns to that form; others return to
   * start. */
