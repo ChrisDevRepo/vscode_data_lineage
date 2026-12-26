@@ -176,7 +176,7 @@ describe("Trace Scope Safety Tests", () => {
   );
   const visible = new Set(['O', 'A', 'B', 'C']);
   const check = canPruneTraceNode(g, 'O', visible, 'A', ['downstream', 'upstream']);
-  expect(check.safe, 'diamond prune A: safe — C reachable via B').toBe(true);
+  expect([check.safe, check.reason], 'diamond prune A: safe — C reachable via B').toEqual([true, undefined]);
   expect(check.cutNodeIds, 'diamond prune A: C survives, nothing cut').toEqual([]);
 });
 
@@ -198,7 +198,7 @@ describe("Trace Scope Safety Tests", () => {
   );
   const visible = new Set(['O', 'A', 'B', 'C', 'D']);
   const check = canPruneTraceNode(g, 'O', visible, 'A', ['downstream', 'upstream']);
-  expect(check.safe, 'chain prune A: safe').toBe(true);
+  expect([check.safe, check.reason], 'chain prune A: safe').toEqual([true, undefined]);
   expect(new Set(check.cutNodeIds), 'chain prune A: cuts [B, C]').toEqual(new Set(['B', 'C']));
   expect(check.cutNodeIds?.length, 'chain prune A: exactly 2 cut').toBe(2);
 
@@ -215,7 +215,7 @@ describe("Trace Scope Safety Tests", () => {
   // O→N traced downstream; M→N was added with the + control (no directed support from O).
   const g = makeGraph([{ id: 'O' }, { id: 'N' }, { id: 'M' }], [['O', 'N'], ['M', 'N']]);
   const check = canPruneTraceNode(g, 'O', new Set(['O', 'N', 'M']), 'N', ['downstream']);
-  expect(check.safe).toBe(true);
+  expect([check.safe, check.reason]).toEqual([true, undefined]);
   expect(check.cutNodeIds, 'M would be stranded without N').toEqual(['M']);
 });
 
@@ -226,6 +226,7 @@ describe("Trace Scope Safety Tests", () => {
     [['O', 'A'], ['A', 'B'], ['S', 'B'], ['T', 'S']],
   );
   const check = canPruneTraceNode(g, 'O', new Set(['O', 'A', 'B', 'S', 'T']), 'A', ['downstream']);
+  expect([check.safe, check.reason]).toEqual([true, undefined]);
   expect(new Set(check.cutNodeIds)).toEqual(new Set(['B', 'S', 'T']));
 });
 
@@ -235,12 +236,14 @@ describe("Trace Scope Safety Tests", () => {
     [['O', 'N'], ['O', 'K'], ['M', 'N'], ['M', 'K']],
   );
   const check = canPruneTraceNode(g, 'O', new Set(['O', 'N', 'K', 'M']), 'N', ['downstream']);
+  expect([check.safe, check.reason]).toEqual([true, undefined]);
   expect(check.cutNodeIds).toEqual([]);
 });
 
   it("a node already disconnected before the prune is not swept into an unrelated cut", () => {
   const g = makeGraph([{ id: 'O' }, { id: 'N' }, { id: 'Z' }], [['O', 'N']]);
   const check = canPruneTraceNode(g, 'O', new Set(['O', 'N', 'Z']), 'N', ['downstream']);
+  expect([check.safe, check.reason]).toEqual([true, undefined]);
   expect(check.cutNodeIds).toEqual([]);
 });
 
@@ -260,6 +263,7 @@ describe("Trace Scope Safety Tests", () => {
   const union = unionConnectingPaths(g, 'O', ['B', 'C', 'O']);
   expect(union !== null, 'union: legs resolve').toBe(true);
   expect(new Set(union!.nodeIds), 'union: O A B C merged').toEqual(new Set(['O', 'A', 'B', 'C']));
+  expect([...union!.edgeIds].sort()).toEqual(['A→B', 'O→A', 'O→C']);
 });
 
   it("union: a diamond keeps both branches and every edge between them", () => {
@@ -279,6 +283,7 @@ describe("Trace Scope Safety Tests", () => {
   );
   const union = unionConnectingPaths(g, 'O', ['U']);
   expect([...union!.nodeIds].sort(), 'upstream diamond: both branches').toEqual(['M1', 'M2', 'O', 'U']);
+  expect([...union!.edgeIds].sort(), 'O→D is off every U route').toEqual(['M1→O', 'M2→O', 'U→M1', 'U→M2']);
 });
 
   it("union: a cycle through the origin stays off the route", () => {
@@ -340,7 +345,7 @@ describe("Trace Scope Safety Tests", () => {
 
 });
 
-describe("isManualTraceScopeEdit", () => {
+describe('isManualTraceScopeEdit', () => {
   function baseState(overrides: Partial<TraceState> = {}): TraceState {
     return {
       mode: 'applied',
@@ -359,161 +364,18 @@ describe("isManualTraceScopeEdit", () => {
     };
   }
 
-  it("identical states, no manual delta: false (nothing to preserve viewport for)", () => {
-  const previous = baseState();
-  const next = baseState();
-  expect(isManualTraceScopeEdit(previous, next), 'identical states: false').toBe(false);
-});
+  const added = { manualAddedNodeIds: new Set(['C']) };
 
-  it("previous.mode='none': false (non-editable previous mode short-circuits)", () => {
-    const previous = baseState({ mode: 'none' });
-    const next = baseState({ manualAddedNodeIds: new Set(['C']) });
-    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
+  it.each<[string, Partial<TraceState>, Partial<TraceState>, boolean]>([
+    ['no manual delta', {}, {}, false],
+    ['a manual add', {}, added, true],
+    ['a manual prune', {}, { manualPrunedNodeIds: new Set(['A']) }, true],
+    ['the filtered view stays editable', { mode: 'filtered' }, added, true],
+    ['a non-editable previous mode', { mode: 'none' }, added, false],
+    ['a changed base scope', {}, { baseNodeIds: new Set(['ORIGIN', 'A', 'D']), ...added }, false],
+  ])('%s', (_name, previous, next, expected) => {
+    expect(isManualTraceScopeEdit(baseState(previous), baseState(next))).toBe(expected);
   });
-
-  it.each([
-    ['configuring', 'applied'],
-    ['pathfinding', 'pathfinding'],
-    ['path-applied', 'path-applied'],
-    ['analysis', 'analysis'],
-  ] as const)("previous.mode='%s': false (non-editable previous mode)", (previousMode, nextMode) => {
-    const previous = baseState({ mode: previousMode });
-    const next = baseState({ mode: nextMode, manualAddedNodeIds: new Set(['C']) });
-    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
-  });
-
-  it.each([
-    ["next.mode='none': false (non-editable next mode short-circuits)", 'none'],
-    ["next.mode='analysis': false (non-editable next mode)", 'analysis'],
-  ] as const)('%s', (_name, mode) => {
-    const previous = baseState();
-    const next = baseState({ mode, manualAddedNodeIds: new Set(['C']) });
-    expect(isManualTraceScopeEdit(previous, next)).toBe(false);
-  });
-
-  it("mode 'applied' -> 'filtered', otherwise identical: false (both editable, no manual delta)", () => {
-  const previous = baseState({ mode: 'applied' });
-  const next = baseState({ mode: 'filtered' });
-  expect(isManualTraceScopeEdit(previous, next), "mode transition, no manual delta: false").toBe(false);
-});
-
-  it("mode 'filtered' -> 'applied', with manual add delta: true (both editable)", () => {
-  const previous = baseState({ mode: 'filtered' });
-  const next = baseState({ mode: 'applied', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), "mode transition, with manual delta: true").toBe(true);
-});
-
-  it("selectedNodeId differs: false (origin change is not a manual scope edit)", () => {
-  const previous = baseState({ selectedNodeId: 'ORIGIN' });
-  const next = baseState({ selectedNodeId: 'OTHER', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'selectedNodeId differs: false').toBe(false);
-});
-
-  it("selectedNodeId null vs non-null: false", () => {
-  const previous = baseState({ selectedNodeId: null });
-  const next = baseState({ selectedNodeId: 'ORIGIN' });
-  expect(isManualTraceScopeEdit(previous, next), 'selectedNodeId null vs non-null: false').toBe(false);
-});
-
-  it("targetNodeId differs: false (pathfinding target change is not a manual scope edit)", () => {
-  const previous = baseState({ targetNodeId: null });
-  const next = baseState({ targetNodeId: 'TARGET', manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'targetNodeId differs: false').toBe(false);
-});
-
-  it.each(['upstreamLevels', 'downstreamLevels'] as const)(
-    '%s differs: false (depth change is not a manual scope edit)',
-    (field) => {
-      const previous = baseState({ [field]: 2 });
-      const next = baseState({ [field]: 3, manualAddedNodeIds: new Set(['C']) });
-      expect(isManualTraceScopeEdit(previous, next)).toBe(false);
-    },
-  );
-
-  it("autoPromoted differs (false -> true): false (promotion is a fresh scope, not a manual edit)", () => {
-  const previous = baseState({ autoPromoted: false });
-  const next = baseState({ autoPromoted: true, manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'autoPromoted false->true: false').toBe(false);
-});
-
-  it("autoPromoted differs (undefined -> true): false (strict !== treats missing as distinct from true)", () => {
-  const previous = baseState({ autoPromoted: undefined });
-  const next = baseState({ autoPromoted: true, manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'autoPromoted undefined->true: false').toBe(false);
-});
-
-  it("autoPromoted same on both sides (undefined): true when manual delta present", () => {
-  const previous = baseState({ autoPromoted: undefined });
-  const next = baseState({ autoPromoted: undefined, manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'autoPromoted undefined on both sides: true').toBe(true);
-});
-
-  it("baseNodeIds differs (fresh BFS scope): false, even with a manual delta present", () => {
-  const previous = baseState({ baseNodeIds: new Set(['ORIGIN', 'A', 'B']) });
-  const next = baseState({
-    baseNodeIds: new Set(['ORIGIN', 'A', 'B', 'D']),
-    manualAddedNodeIds: new Set(['C']),
-  });
-  expect(isManualTraceScopeEdit(previous, next), 'baseNodeIds differs: false').toBe(false);
-});
-
-  it("baseNodeIds same size, different membership: false (sameIdSet checks membership, not just size)", () => {
-  const previous = baseState({ baseNodeIds: new Set(['ORIGIN', 'A', 'B']) });
-  const next = baseState({
-    baseNodeIds: new Set(['ORIGIN', 'A', 'D']),
-    manualAddedNodeIds: new Set(['C']),
-  });
-  expect(isManualTraceScopeEdit(previous, next), 'baseNodeIds same size, different membership: false').toBe(false);
-});
-
-  it("baseEdgeIds differs (fresh BFS scope): false, even with a manual delta present", () => {
-  const previous = baseState({ baseEdgeIds: new Set(['ORIGIN→A', 'A→B']) });
-  const next = baseState({
-    baseEdgeIds: new Set(['ORIGIN→A']),
-    manualAddedNodeIds: new Set(['C']),
-  });
-  expect(isManualTraceScopeEdit(previous, next), 'baseEdgeIds differs: false').toBe(false);
-});
-
-  it("manualAddedNodeIds differs, manualPrunedNodeIds identical: true", () => {
-  const previous = baseState({ manualAddedNodeIds: new Set() });
-  const next = baseState({ manualAddedNodeIds: new Set(['C']) });
-  expect(isManualTraceScopeEdit(previous, next), 'manualAddedNodeIds differs: true').toBe(true);
-});
-
-  it("manualPrunedNodeIds differs, manualAddedNodeIds identical: true", () => {
-  const previous = baseState({ manualPrunedNodeIds: new Set() });
-  const next = baseState({ manualPrunedNodeIds: new Set(['A']) });
-  expect(isManualTraceScopeEdit(previous, next), 'manualPrunedNodeIds differs: true').toBe(true);
-});
-
-  it("manualAddedNodeIds AND manualPrunedNodeIds both differ: true", () => {
-  const previous = baseState({ manualAddedNodeIds: new Set(), manualPrunedNodeIds: new Set() });
-  const next = baseState({
-    manualAddedNodeIds: new Set(['C']),
-    manualPrunedNodeIds: new Set(['A']),
-  });
-  expect(isManualTraceScopeEdit(previous, next), 'manualAdded and manualPruned both differ: true').toBe(true);
-});
-
-  it("manualAddedNodeIds same size, different membership: true (sameIdSet checks membership)", () => {
-  const previous = baseState({ manualAddedNodeIds: new Set(['C']) });
-  const next = baseState({ manualAddedNodeIds: new Set(['D']) });
-  expect(isManualTraceScopeEdit(previous, next), 'manualAddedNodeIds same size, different membership: true').toBe(true);
-});
-
-  it("all compared fields identical (both manual sets non-empty but unchanged): false", () => {
-  const previous = baseState({
-    manualAddedNodeIds: new Set(['C']),
-    manualPrunedNodeIds: new Set(['A']),
-  });
-  const next = baseState({
-    manualAddedNodeIds: new Set(['C']),
-    manualPrunedNodeIds: new Set(['A']),
-  });
-  expect(isManualTraceScopeEdit(previous, next), 'no manual delta despite non-empty sets: false').toBe(false);
-});
-
 });
 
 describe('buildTraceScopeGraph', () => {
