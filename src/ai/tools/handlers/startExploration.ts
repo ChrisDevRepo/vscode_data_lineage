@@ -23,7 +23,8 @@ import {
 import { bindCtStartClaim, currentCtStartBinding, resolveCtExplicitOrigin, type CtStartBinding } from '../../interaction/rules/ctStartBinding';
 import { resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
 import type { ToolResult } from '../registry';
-import { getModelNodeMap, type ToolServices } from './toolServices';
+import type { ToolServices } from './toolServices';
+import { getModelNodeMap } from '../../support/graphUtils';
 import { composeDiscoverySummaryText } from './discoverySummary';
 import { REJECTION_CODES } from '../../support/rejectionCodes';
 import { checkScopeAdmission } from '../../support/tokenBudget';

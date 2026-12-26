@@ -39,9 +39,8 @@ import {
 } from '../support/tokenBudget';
 import { countTokens } from '../support/tokenCount';
 import { makeRejection, rejectionFromZodError, type ToolRejection } from '../support/toolErrorEnvelope';
-import { buildBareGraph, getNodeColumns, getNodeDdl } from '../support/graphUtils';
+import { buildBareGraph, getModelNodeMap, getNodeColumns, getNodeDdl } from '../support/graphUtils';
 import { projectObject } from '../../engine/shared/objectDetail';
-import { getModelNodeMap } from './handlers/toolServices';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 
 /**

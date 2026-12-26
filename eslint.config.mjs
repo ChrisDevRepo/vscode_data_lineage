@@ -121,7 +121,7 @@ export default tseslint.config(
   {
     // Browser-safe core zone: no host APIs, host adapter or Node built-ins.
     files: [
-      'src/{bridge,components,hooks,contexts,detail,ui,webview,export,types,utils}/**/*.{ts,tsx}',
+      'src/{core,bridge,components,hooks,contexts,detail,ui,webview,export,types,utils}/**/*.{ts,tsx}',
       'src/{ports,configCore,configLoader,settingsCatalog}.ts',
     ],
     rules: restrictImports([...HOST_APIS, HOST_ADAPTER, NODE_BUILTINS], NODE_GLOBALS),

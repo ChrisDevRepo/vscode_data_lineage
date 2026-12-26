@@ -8,8 +8,7 @@
 import { normalizeNodeReferenceText, resolveModelNodeId } from '../../../engine/shared/nodeIdResolution';
 import { normalizeColName, schemaKey, splitSqlName, stripBrackets } from '../../../utils/sql';
 import type { AiSession } from '../../session/session';
-import { getNodeColumns } from '../../support/graphUtils';
-import { getModelNodeMap } from '../../tools/handlers/toolServices';
+import { getModelNodeMap, getNodeColumns } from '../../support/graphUtils';
 import { NAME_TOKEN } from './startExplorationRules';
 
 export interface StartObjectSpan {

@@ -480,13 +480,12 @@ export interface ExtractedDependency {
   targetName: string;
 }
 
-/** External file/URL reference detected by pre-cleansing regex pass. */
+/** A file or URL that a SQL body reads. */
 export interface ExternalRef {
   url: string;
-  /** The classification of the reference (e.g., 'datalake', 'blob'). */
+  /** The statement that reads it: `openrowset`, `copy_from` or `bulk_from`. */
   kind: string;
 }
-
 
 /** Maps SQL Server DMV object codes to lineage object kinds. */
 export const DMV_TYPE_MAP: Record<string, ObjectType> = {

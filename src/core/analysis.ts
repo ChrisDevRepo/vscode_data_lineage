@@ -7,7 +7,7 @@ import bundledRules from '../../assets/defaultParseRules.yaml?raw';
 import { parseParseRulesYaml } from '../configCore';
 import { compileParseRules } from '../engine/sqlBodyParser';
 
-/** Compile the built-in rules that accompany this version of the SQL reader. */
+/** The shipped rule list: empty, as the SQL reader needs none. A host adds its user's own rules. */
 export function defaultParseRules() {
   const { rules } = parseParseRulesYaml(bundledRules);
   return compileParseRules({ rules: rules ?? [] });

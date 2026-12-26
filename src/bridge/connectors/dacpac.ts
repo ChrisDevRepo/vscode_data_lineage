@@ -4,7 +4,7 @@ import { requireCapability, safeBaseName, type DacpacFile, type HandlerState, ty
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList } from '../handlers/projects';
 import type { DatabaseModel } from '../../engine/types';
-import { extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
+import { dacpacSizeFault, extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
 import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import type { CompiledParseRules } from '../../engine/sqlBodyParser';
@@ -16,26 +16,14 @@ import {
   type LoadHost, type LoadLifecycle, type ReportLoadError, type SavedProject,
 } from './lifecycle';
 
-const MAX_DACPAC_BYTES = 50 * 1024 * 1024;
-
-function isDacpacTooLarge(bytes: number, report: ReportLoadError): boolean {
-  if (bytes <= MAX_DACPAC_BYTES) return false;
-  const mb = (bytes / 1024 / 1024).toFixed(1);
-  const message = `Dacpac too large (${mb} MB). Max supported is ${MAX_DACPAC_BYTES / 1024 / 1024} MB.`;
-  report(
-    'Validate dacpac size',
-    message,
-    new Error(`DACPAC size ${bytes} exceeds ${MAX_DACPAC_BYTES}`),
-    { bytes, maxBytes: MAX_DACPAC_BYTES },
-  );
-  return true;
-}
-
 async function readDacpac(
   read: () => PromiseLike<Uint8Array>, report: ReportLoadError, signal?: AbortSignal,
 ): Promise<Uint8Array | undefined> {
   const data = await read();
-  if (!signal?.aborted && !isDacpacTooLarge(data.byteLength, report)) return data;
+  if (signal?.aborted) return;
+  const fault = dacpacSizeFault(data.byteLength);
+  if (!fault) return data;
+  report('Validate dacpac size', fault, new Error(fault), { bytes: data.byteLength });
 }
 
 interface DacpacLoadOptions {

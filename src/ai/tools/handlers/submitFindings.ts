@@ -14,7 +14,8 @@ import { REJECTION_CODES } from '../../support/rejectionCodes';
 import type { ColumnFlowEntry } from '../../sm/smTypes';
 import { COLUMN_TRANSFORM_DIRECTION } from '../../../engine/shared/bridgeContract';
 import type { ToolResult } from '../registry';
-import { type ToolServices, getModelNodeMap } from './toolServices';
+import type { ToolServices } from './toolServices';
+import { getModelNodeMap } from '../../support/graphUtils';
 
 /**
  * Hop-log counters over the submitted column refs: `refs_no_note` counts refs without a `note`,

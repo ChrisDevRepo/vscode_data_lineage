@@ -56,6 +56,7 @@ const PHASE_2_BUILD_AND_UNIT = [
   npmRun('unit: core (+ core coverage floors)', 'coverage:core'),
   npmRun('unit: agent runtime', 'test:runtime'),
   npmRun('build + integration tsc', 'pretest:integration'),
+  npmRun('build: core package', 'build:core-package'),
 ];
 
 const PHASE_3_ARTIFACT_CHECKS = [

@@ -29,7 +29,7 @@ npm run gate               # every deterministic check, the same as CI; run befo
 npm run package            # build and write the VSIX
 ```
 
-The gate runs typecheck (product, unit tests, harness), `npm run lint`, knip, repository checks, core coverage floors, runtime tests, the build, and the package-content, LangSmith-absence and third-party-notice checks. CI runs the same `npm run gate` on pull requests and `testing*` branches.
+The gate runs typecheck (product, unit tests, harness), `npm run lint`, knip, repository checks, core coverage floors, runtime tests, the build, the core package build, and the package-content, LangSmith-absence and third-party-notice checks. CI runs the same `npm run gate` on pull requests and `testing*` branches.
 
 Optional tiers need a display or a `.env` (copy `.env.example`; git ignores `.env`): `npm run test:edh` (VS Code host), `test:ai:headless` (model provider), `test:db:smoke` (disposable database), `test:gui:host` with `test:gui:smoke` (Playwright).
 

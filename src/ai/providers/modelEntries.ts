@@ -180,9 +180,14 @@ export type NamedModelEntry = z.output<typeof NamedEntrySchema>;
 /** Thinking level of a named entry without an entry or host level: none (provider default). */
 export const DEFAULT_EFFORT = 'default';
 
-/** The level the entry states: `reasoning.effort`, on Anthropic `output_config.effort`. */
+/** The `requestBody` parameter whose `effort` is the thinking level. */
+export const levelHolder = (provider: NamedModelEntry['provider']): 'output_config' | 'reasoning' => (
+  provider === 'anthropic' ? 'output_config' : 'reasoning'
+);
+
+/** The level the entry states in its {@link levelHolder}. */
 export function levelOf(entry: NamedModelEntry): string | undefined {
-  const holder = entry.requestBody[entry.provider === 'anthropic' ? 'output_config' : 'reasoning'];
+  const holder = entry.requestBody[levelHolder(entry.provider)];
   return isRecord(holder) && typeof holder.effort === 'string' ? holder.effort : undefined;
 }
 

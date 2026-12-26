@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import { modelUserMessage } from '../ai/model/modelPort';
 import { providerErrorLine, toPortError } from '../ai/model/providerModelPort';
 import {
-  apiKeySecretName, baseUrlFault, DEFAULT_EFFORT, isNamedEntry, levelOf, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries,
+  apiKeySecretName, baseUrlFault, DEFAULT_EFFORT, isNamedEntry, levelHolder, levelOf, MAX_ENTRY_NAME_LENGTH, NAMED_PROVIDER_IDS, parseModelEntries,
   providerLabel, type ModelEntry, type NamedProviderId,
 } from '../ai/providers/modelEntries';
 import { createConfiguredModelPort } from '../ai/providers/modelPortFactory';
@@ -64,11 +64,11 @@ const LEVEL_ITEMS: readonly (vscode.QuickPickItem & { level: string })[] = [
 ];
 
 /**
- * `requestBody` with `level` as the provider's own parameter (`reasoning.effort`, on Anthropic
- * `output_config.effort`); `Default` removes it, and an object it leaves empty.
+ * `requestBody` with `level` in the provider's {@link levelHolder}; `Default` removes it, and an
+ * object it leaves empty.
  */
 function withLevel(body: Record<string, unknown>, lane: NamedProviderId, level: string): Record<string, unknown> {
-  const holder = lane === 'anthropic' ? 'output_config' : 'reasoning';
+  const holder = levelHolder(lane);
   const { [holder]: held, ...rest } = body;
   const { effort: _effort, ...others } = isRecord(held) ? held : {};
   if (level !== DEFAULT_EFFORT) return { ...body, [holder]: { ...(isRecord(held) ? held : {}), effort: level } };

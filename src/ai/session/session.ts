@@ -148,7 +148,7 @@ export class AiSession {
   public graphMode: 'full' | 'overview' = 'full';
   /** \>0 when the render limit was exceeded (from webview). */
   public renderLimitHit = 0;
-  public parseRulesLabel = 'built-in rules';
+  public parseRulesLabel = 'none';
   /** Human-readable label for the data source origin (filename or server/db). */
   public sourceLabel = 'N/A';
   /** Statistics from the last SQL parsing run. */

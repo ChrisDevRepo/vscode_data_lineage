@@ -17,6 +17,7 @@ export default defineConfig({
         if (source === 'node:crypto' && importer === resolve('src/engine/modelBuilder.ts')) {
           return resolve('src/core/externalFileHash.browser.ts');
         }
+        if (source.startsWith('node:')) this.error(`The browser package cannot use ${source}, imported by ${importer}.`);
       },
     },
   ],
@@ -40,12 +41,6 @@ export default defineConfig({
       formats: ['es'],
       fileName: (_format, name) => name + '.js',
       cssFileName: 'style',
-    },
-    rolldownOptions: {
-      onwarn(warning, report) {
-        if (warning.message.includes('externalized for browser compatibility')) throw new Error(warning.message);
-        report(warning);
-      },
     },
   },
 });

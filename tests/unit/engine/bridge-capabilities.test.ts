@@ -5,6 +5,9 @@ import { PARSE_RULES, rootPath } from '../helpers/testUtils';
 import { describe, expect, it, vi } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
 import { createDetailHandlers } from '../../../src/bridge/handlers/detail';
+import { createDatabaseConnector } from '../../../src/bridge/connectors/database';
+import { createLoadLifecycle } from '../../../src/bridge/connectors/lifecycle';
+import { createProjectLoadHandlers } from '../../../src/bridge/connectors/projectLoad';
 import { createLoadHandlers } from '../../../src/bridge/handlers/load';
 import { createProjectHandlers } from '../../../src/bridge/handlers/projects';
 import { createSettingsHandlers } from '../../../src/bridge/handlers/settings';
@@ -149,6 +152,25 @@ it('restores a saved DACPAC project under its chosen name', async () => {
   await handlers['load-project']({ type: 'load-project', id: project.id });
   expect(state.getSession().projectName).toBe(project.name);
   expect(posted).toContainEqual(expect.objectContaining({ type: 'model-loaded', projectId: project.id, sourceName: project.name }));
+});
+
+describe('a host with the database connector only', () => {
+  const connectionInfo = { server: 's', database: 'd' };
+  const db: NonNullable<HandlerPorts['db']> = { loadQueries: async () => [], connect: async () => { throw new Error('reached the database'); } };
+  it.each([
+    ['refuses a saved DACPAC project', createProject('Saved', { type: 'dacpac', path: 'x.dacpac', displayName: 'x', schemas: [] }), 'This host does not support DACPAC files.'],
+    ['opens a saved database project', createProject('Saved', { type: 'database', connectionInfo, sourceName: 's / d', schemas: ['dbo'] }), 'reached the database'],
+  ])('%s', async (_name, project, message) => {
+    const { ports, state, posted } = setup({
+      db, store: { load: () => ({ schemaVersion: 1, lastOpenedId: project.id, projects: [project] }), save: async () => {} },
+    });
+    const lifecycle = createLoadLifecycle(state, ports);
+    const handlers = createProjectLoadHandlers(state, ports, lifecycle, { database: createDatabaseConnector(state, ports, lifecycle) });
+    await handlers.ready({ type: 'ready' });
+    await handlers['load-project']({ type: 'load-project', id: project.id });
+    expect(posted.map(({ type }) => type)).toContain('projects-list');
+    expect(posted).toContainEqual(expect.objectContaining({ type: 'load-error', message }));
+  });
 });
 
 it.each(['rename', 'delete'] as const)('preserves a concurrent %s while reopening a DACPAC', async (edit) => {

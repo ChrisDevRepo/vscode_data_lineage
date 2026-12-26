@@ -28,7 +28,7 @@ import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, sanitizeForLog } from '../utils/log';
 import { createNotices } from '../utils/notifications';
-import type { Notifier } from '../ports';
+import type { ChatView, Notifier } from '../ports';
 import { discoveryFollowupRequest, followupButtons } from './followupButtons';
 
 /** Window in which streamed text deltas are merged into one frame. */
@@ -62,12 +62,6 @@ function pickerLabel(name: string, effort: string | undefined, maxInputTokens: n
     : undefined;
   const known = [effort && effort.charAt(0).toUpperCase() + effort.slice(1), capacity && `${capacity} input`].filter(Boolean);
   return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
-}
-
-/** The chat surface: the docked pane of the graph webview. */
-export interface ChatView {
-  /** Sends a frame to the view's webview. */
-  post(msg: HostToChatMsg): void;
 }
 
 export interface ChatHostDeps {

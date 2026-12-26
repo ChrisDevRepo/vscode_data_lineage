@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ANTHROPIC_ADAPTIVE_THINKING,
   ANTHROPIC_BETA_HEADER,
+  ANTHROPIC_TASK_BUDGET_BETA,
   ANTHROPIC_THINKING_BINDING_BETA,
   ANTHROPIC_VERSION,
   ANTHROPIC_VERSION_HEADER,
@@ -142,7 +143,9 @@ export function hostRequestHeaders(
   if (validated.method === 'POST') headers['content-type'] = 'application/json';
   if (entry.provider === 'anthropic') {
     headers[ANTHROPIC_VERSION_HEADER] = ANTHROPIC_VERSION;
-    if (validated.body?.thinking) headers[ANTHROPIC_BETA_HEADER] = ANTHROPIC_THINKING_BINDING_BETA;
+    const { thinking, output_config: output } = validated.body ?? {};
+    const betas = [thinking && ANTHROPIC_THINKING_BINDING_BETA, isRecord(output) && output.task_budget && ANTHROPIC_TASK_BUDGET_BETA].filter(Boolean);
+    if (betas.length) headers[ANTHROPIC_BETA_HEADER] = betas.join(',');
   }
   return headers;
 }

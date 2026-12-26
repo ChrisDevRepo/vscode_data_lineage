@@ -46,6 +46,21 @@ export function buildNodeMap(model: DatabaseModel): Map<string, LineageNode> {
   return m;
 }
 
+/**
+ * Per-model id→node lookup shared by the tools. Keyed by model instance, so loading a new database
+ * (a fresh `DatabaseModel`) invalidates it.
+ */
+const modelNodeMapCache = new WeakMap<DatabaseModel, Map<string, LineageNode>>();
+
+/** Returns the memoized id→node map for `model`, building it once per model instance. */
+export function getModelNodeMap(model: DatabaseModel): Map<string, LineageNode> {
+  const cached = modelNodeMapCache.get(model);
+  if (cached) return cached;
+  const map = buildNodeMap(model);
+  modelNodeMapCache.set(model, map);
+  return map;
+}
+
 /** Column definitions of a node, preferring the ColumnStore when available. */
 export function getNodeColumns(
   nodeId: string, nodeMap: Map<string, LineageNode>,

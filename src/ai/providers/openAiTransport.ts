@@ -7,7 +7,7 @@
 import { classifyRateLimitError } from '@langchain/core/utils/async_caller';
 import { AIMessage, type AIMessageChunk, type BaseMessage } from '@langchain/core/messages';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
-import { ChatOpenAI, type ChatOpenAIResponses } from '@langchain/openai';
+import { ChatOpenAI, type ChatOpenAICompletions, type ChatOpenAIResponses } from '@langchain/openai';
 import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
 import { EntryCompletions, EntryResponses } from './entryRequest';
 import { outputCap, thinkingLevel, type OpenAiModelEntry } from './modelEntries';
@@ -94,18 +94,19 @@ export interface InferencePolicy {
 type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]>;
 
 /**
- * A `ChatOpenAI` client with the retry and header rules every OpenAI-class client here shares. The
- * SDK retries connection errors, timeouts and 408/409/429/5xx with backoff and `retry-after`; the
- * turn's signal ends a pending wait. LangChain builds the SDK client with retries off, so
- * `configuration.maxRetries` restores the SDK's default of 2, and `maxRetries: 0` turns off
- * LangChain's second layer, which would also retry other 4xx. No request timeout is set: a plain
- * request is one response whose length the generation sets, so only the turn's signal ends a
- * stalled call. `organization` and `project` are `null` so ambient OpenAI env vars never attach
- * headers to another endpoint.
+ * The client of the API the caller chose, with the retry and header rules every OpenAI-class
+ * client here shares. The SDK retries connection errors, timeouts and 408/409/429/5xx with
+ * backoff and `retry-after`; the turn's signal ends a pending wait. LangChain builds the SDK
+ * client with retries off, so `configuration.maxRetries` restores the SDK's default of 2, and
+ * `maxRetries: 0` turns off LangChain's second layer, which would also retry other 4xx. No
+ * request timeout is set: a plain request is one response whose length the generation sets, so
+ * only the turn's signal ends a stalled call. `ChatOpenAI` itself picks Responses for some model
+ * names, so Chat Completions has its own class. `organization` and `project` are `null` so ambient
+ * OpenAI env vars never attach headers to another endpoint.
  */
 export function createChatOpenAi(
   { configuration, ...options }: ChatOpenAiOptions, policy: InferencePolicy = {},
-): ChatOpenAI | ChatOpenAIResponses {
+): ChatOpenAI | ChatOpenAICompletions | ChatOpenAIResponses {
   const { background } = policy;
   const retries = policy.submissionRetries;
   const client = {
@@ -120,9 +121,10 @@ export function createChatOpenAi(
     },
     ...(retries === undefined ? { maxRetries: 0 } : submissionPolicy(retries)),
   };
-  return background
-    ? createBackgroundSynthesis(client, background, background.statusReadRetries)
-    : new ChatOpenAI({ ...client, completions: new EntryCompletions(client), responses: new EntryResponses(client) });
+  if (background) return createBackgroundSynthesis(client, background, background.statusReadRetries);
+  return options.useResponsesApi
+    ? new ChatOpenAI({ ...client, responses: new EntryResponses(client) })
+    : new EntryCompletions(client);
 }
 
 /**
@@ -135,7 +137,7 @@ export function createChatOpenAi(
 function createChatModel(
   entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>,
   streaming: boolean, retries?: number,
-): ChatOpenAI | ChatOpenAIResponses {
+): ReturnType<typeof createChatOpenAi> {
   const responses = entry.apiType === 'responses';
   return createChatOpenAi({
     model: entry.model,

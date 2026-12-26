@@ -36,7 +36,8 @@ import { type TurnTokenBudget } from '../support/tokenBudget';
 import { buildLiveRun, type StoredRunReader } from '../session/runStore';
 import { appliedBookmarkNodeIds, presentRunRecall, presentScreenState } from './screenStatePresenter';
 import { logNormalizations, normalizeNodeIds } from '../support/inputNormalization';
-import { getModelNodeMap, type AiViewPreviewMessage, type ToolServices } from './handlers/toolServices';
+import type { AiViewPreviewMessage, ToolServices } from './handlers/toolServices';
+import { getModelNodeMap } from '../support/graphUtils';
 import type { PreviewDelivery } from '../support/chatAnswer';
 import { executeStartExploration, handOffToEntry } from './handlers/startExploration';
 import { executePruneCurrent, executeSubmitFindings } from './handlers/submitFindings';
@@ -112,7 +113,7 @@ class ToolHandler implements ToolServices {
     private readonly getPanel: () => ResultPanel | undefined,
     private readonly analysisConfig: () => AnalysisHostConfig,
     public readonly getStoredRun: StoredRunReader | undefined,
-    public readonly textModel: Pick<ModelPort, 'generateStructured' | 'completeText'> | undefined,
+    public readonly textModel: Pick<ModelPort, 'completeText'> | undefined,
     public readonly signal: AbortSignal | undefined,
     public readonly budget: TurnTokenBudget,
     private readonly authorName: string,
@@ -406,7 +407,7 @@ export function buildAiToolRegistry(
   getSession: () => AiSession,
   outputChannel: LogChannel,
   getPanel: () => ResultPanel | undefined,
-  host: { readonly isolatedDdlSearch?: URL | false; getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'generateStructured' | 'completeText'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
+  host: { readonly isolatedDdlSearch?: URL | false; getStoredRun?: StoredRunReader; model?: Pick<ModelPort, 'completeText'>; signal?: AbortSignal; budget: TurnTokenBudget; analysisConfig: () => AnalysisHostConfig; authorName: string; turn?: { readonly turnId: string; readonly requestId: string } },
 ): ToolRegistry {
   const handler = new ToolHandler(getSession, outputChannel, getPanel, host.analysisConfig, host.getStoredRun, host.model, host.signal, host.budget, host.authorName, host.turn);
 

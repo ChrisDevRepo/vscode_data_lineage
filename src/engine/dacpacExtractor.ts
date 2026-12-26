@@ -252,11 +252,21 @@ interface ChunkStream {
 }
 type ChunkStreamSource = JSZip.JSZipObject & { internalStream(type: 'uint8array'): ChunkStream };
 
+const MAX_DACPAC_BYTES = 50 * 1024 * 1024;
+
+/** Why an archive of `bytes` is refused; `undefined` within the limit. */
+export function dacpacSizeFault(bytes: number): string | undefined {
+  if (bytes <= MAX_DACPAC_BYTES) return;
+  return `Dacpac too large (${(bytes / 1024 / 1024).toFixed(1)} MB). Max supported is ${MAX_DACPAC_BYTES / 1024 / 1024} MB.`;
+}
+
 /** Loads the dacpac buffer and returns its `model.xml` and the database it was built from. */
 async function readPackage(
   buffer: Uint8Array | ArrayBuffer,
   maxModelXmlBytes = MAX_MODEL_XML_BYTES,
 ): Promise<{ xml: string; databaseName?: string }> {
+  const oversized = dacpacSizeFault(buffer.byteLength);
+  if (oversized) throw new Error(oversized);
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);

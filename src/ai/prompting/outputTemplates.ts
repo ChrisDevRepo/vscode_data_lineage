@@ -1,4 +1,5 @@
 import { parseAiOutputTemplatesYaml, readAiOutputSections, REQUIRED_AI_TEMPLATE_KEYS } from '../../configCore';
+import type { Logger } from '../../utils/log';
 import { AI_TEMPLATE_SCHEMA_VERSION, EMPTY_AI_TEMPLATES, type AiOutputTemplateSet } from '../session/types';
 import { BUNDLED_OUTPUT_DEFINITIONS, OUTPUT_DEFINITION_KEYS, type OutputDefinitionKey } from './outputDefinitions';
 
@@ -23,6 +24,14 @@ export interface TemplateResolution {
   readonly skipped: readonly SkippedItem[];
   /** A rejected overlay version, or null if the overlay omitted its version. */
   readonly incompatibleVersion?: number | null;
+}
+
+/** Logs the entries a template file lost; the caller reports an incompatible version. */
+export function logSkippedTemplates({ skipped }: TemplateResolution, logger?: Logger): void {
+  for (const { what, key, reason } of skipped) {
+    logger?.warn(`Skipped ${what}: ${reason}`);
+    logger?.debug(`Skipped ${what} '${key}'`);
+  }
 }
 
 /**

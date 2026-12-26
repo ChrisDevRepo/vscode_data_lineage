@@ -3,6 +3,7 @@
 import type { SimpleExecuteResult } from '../types/database';
 import { errorMessage } from '../utils/errorMessage';
 import { Logger, type LogChannel } from '../utils/log';
+import { assertPermittedCatalogSql } from './catalogQueryGuard';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, REQUIRED_DMV_QUERIES, type DmvQuery } from './connectionManager';
 import { sqlErrorNumber, type DbImportSession, type DbQuerySession } from './db/dbSession';
 import type { CompiledParseRules } from './sqlBodyParser';
@@ -72,13 +73,15 @@ async function loadDatabasePlatform(
  * Phase 1: lists the schemas of the connected database with their object counts, so the caller can
  * pick which to import.
  *
- * @throws When `schema-preview` is missing, fails, or returns invalid metadata.
+ * @throws When the guard refuses a query, before any runs, or `schema-preview` is missing, fails
+ *   or returns invalid metadata.
  */
 export async function previewDatabase(
   session: DbQuerySession,
   { queries, timeoutMs, signal }: { queries: DmvQuery[]; timeoutMs: number; signal?: AbortSignal },
   channel: LogChannel,
 ): Promise<SchemaPreview> {
+  assertPermittedCatalogSql(queries);
   const logger = Logger.create(channel, 'DB');
   const name = REQUIRED_DMV_QUERIES.schemaPreview;
   const previewQuery = queries.find(q => q.name === name);
@@ -99,7 +102,8 @@ export async function previewDatabase(
  * Phase 2: runs the schema-filtered queries for `schemas` and builds the lineage model.
  *
  * @param onProgress - Optional step callback. Total includes the platform probe and catalog.
- * @throws When required metadata (`nodes`, `columns`, `dependencies`) is missing or invalid.
+ * @throws When the guard refuses a query, before any runs, or required metadata (`nodes`,
+ *   `columns`, `dependencies`) is missing or invalid.
  */
 export async function importDatabase(
   session: DbImportSession,
@@ -114,6 +118,7 @@ export async function importDatabase(
   channel: LogChannel,
   onProgress?: (step: number, total: number, label: string) => void,
 ): Promise<DatabaseModel> {
+  assertPermittedCatalogSql(queries);
   const logger = Logger.create(channel, 'DB');
   logger.debug(`Running Phase 2 queries for schemas: ${schemas.join(', ')}`);
   const allObjectsQuery = queries.find(q => q.name === 'all-objects');

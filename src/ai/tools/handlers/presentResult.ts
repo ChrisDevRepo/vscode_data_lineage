@@ -43,7 +43,8 @@ import { combineToolRejections, EVIDENCE_ID_TEXT, jsonPointer, makeRejection, OB
 import { quoteIds } from '../../support/text';
 import { isRecord } from '../../../utils/isRecord';
 import type { ToolResult } from '../registry';
-import { type ToolServices, getModelNodeMap } from './toolServices';
+import type { ToolServices } from './toolServices';
+import { getModelNodeMap } from '../../support/graphUtils';
 import type { ResultGraph, PresentationArtifact } from '../../session/types';
 import type { SmState } from '../../sm/navigationSnapshotSchema';
 import { REJECTION_CODES } from '../../support/rejectionCodes';

@@ -1,5 +1,8 @@
+import type { NamedModelEntry } from './ai/providers/modelEntries';
+import type { HostToChatMsg } from './engine/shared/chatContract';
 import type {
   SaveViewResultMsg,
+  StoredConnectionInfo,
   UiOrDetailToHostMsg,
   ViewPersistenceScope,
 } from './engine/shared/bridgeContract';
@@ -54,4 +57,32 @@ export interface HostTransport {
 /** A host's report action: it receives the report markdown as an `ai-report` message. */
 export interface ReportAction {
   label: string;
+}
+
+/**
+ * The host sends the one request the core built (method, URL, headers, body and cancellation are
+ * in the standard `Request`) and returns the provider's `Response` unchanged. It authorizes the
+ * viewer and model and adds the credentials and endpoint; the core passes only the entry's provider
+ * routes (`hostRoutes`). It must not follow redirects or retry, takes the origin from its own
+ * record of the entry and uses only the path of `request.url`. When it cannot return a response,
+ * reject with `new ModelPortError('provider_error', message)`; return HTTP errors as responses.
+ */
+export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
+
+/** The chat surface: the docked pane of the graph webview. */
+export interface ChatView {
+  /** Sends a frame to the view's webview. */
+  post(msg: HostToChatMsg): void;
+}
+
+/** What a host knows about the model it binds; the session cannot derive it from the model. */
+export interface ModelBinding {
+  /** True when the model came from a live database, which enables table statistics. */
+  isDb: boolean;
+  /** Connection to rebuild a database model from, when the host supports reconnecting. */
+  connectionInfo?: StoredConnectionInfo;
+  /** Human-readable origin of the model: a file name or server/database. */
+  sourceLabel: string;
+  /** Persistent id of the project the model belongs to; absent for a model outside any project. */
+  projectId?: string;
 }

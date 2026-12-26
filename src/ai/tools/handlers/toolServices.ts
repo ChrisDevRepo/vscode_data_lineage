@@ -6,7 +6,7 @@
 import type Graph from 'graphology';
 import type { AiSession } from '../../session/session';
 import type { Logger } from '../../../utils/log';
-import type { DatabaseModel, LineageNode } from '../../../engine/types';
+import type { DatabaseModel } from '../../../engine/types';
 import type { StoredRunReader } from '../../session/runStore';
 import type { ModelPort } from '../../model/modelPort';
 import type { TurnTokenBudget } from '../../support/tokenBudget';
@@ -14,7 +14,6 @@ import type { HostToUiMsg } from '../../../engine/shared/bridgeContract';
 import type { ToolName } from '../toolDefs';
 import type { ToolResult } from '../registry';
 import type { PreviewDelivery } from '../../support/chatAnswer';
-import { buildNodeMap } from '../../support/graphUtils';
 
 /** The one webview message a tool handler may hand to the host for delivery. */
 export type AiViewPreviewMessage = Extract<HostToUiMsg, { type: 'ai-view-preview' }>;
@@ -35,7 +34,7 @@ export interface ToolServices {
   /** Category-scoped logger shared by every handler so log provenance stays uniform. */
   readonly logger: Logger;
   /** Turn-neutral text-completion capability; absent on a registry built without a model. */
-  readonly textModel?: Pick<ModelPort, 'generateStructured' | 'completeText'>;
+  readonly textModel?: Pick<ModelPort, 'completeText'>;
   /** Cooperative cancellation of the owning turn. */
   readonly signal?: AbortSignal;
   /** Token budget of the turn that owns this registry, fixed when the registry is built. */
@@ -48,17 +47,3 @@ export interface ToolServices {
   logAndReturn(toolName: ToolName, data: object, input?: unknown): ToolResult;
 }
 
-/**
- * Per-model id→node lookup shared by the mutating handlers. Keyed by model instance, so loading
- * a new database (a fresh `DatabaseModel`) invalidates it.
- */
-const modelNodeMapCache = new WeakMap<DatabaseModel, Map<string, LineageNode>>();
-
-/** Returns the memoized id→node map for `model`, building it once per model instance. */
-export function getModelNodeMap(model: DatabaseModel): Map<string, LineageNode> {
-  const cached = modelNodeMapCache.get(model);
-  if (cached) return cached;
-  const map = buildNodeMap(model);
-  modelNodeMapCache.set(model, map);
-  return map;
-}

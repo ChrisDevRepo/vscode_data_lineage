@@ -84,29 +84,22 @@ function assemblePhaseSystem(
   return [buildHostStageSystemPrompt(stage, ctx, analysisMode), ...blocks].filter(Boolean).join('\n');
 }
 
-/** Stage system prompt and the YAML and memory sections its builder included. */
+/** Stage system prompt and the YAML keys its classification excluded. */
 export interface StageSystemInstruction {
   /** Complete system prompt shipped to the model. */
   readonly system: string;
-  /** YAML keys selected by the same render that produced {@link system}. */
-  readonly templateKeys: readonly string[];
-  /** Memory/context blocks this builder assembled non-empty into {@link system}. */
-  readonly memorySections: readonly string[];
   /** YAML keys the locked classification excluded from this render; empty when none. */
   readonly classificationGatedKeys: readonly string[];
 }
 
 /**
- * Builds the discovery system prompt with its YAML-selection provenance. Discovery assembles no
- * memory block in the system prompt (history rides the call's `messages`), so `memorySections` is
- * empty.
+ * Builds the discovery system prompt. It holds no memory block: history rides the call's
+ * `messages`.
  */
 export function buildDiscoveryInstruction(sess: AiSession, ctx: StagePromptContext): StageSystemInstruction {
   const stage = resolveDiscoveryPrompt(sess.outputTemplates);
   return {
     system: assemblePhaseSystem('discover', { ...ctx, definitions: sess.outputDefinitions }, [stage.prompt]),
-    templateKeys: stage.shippedKeys,
-    memorySections: [],
     classificationGatedKeys: classificationGatedKeys(stage),
   };
 }
@@ -144,14 +137,12 @@ export function buildActiveInstruction(
   });
   const stageBlock = resolveStage(sess, 'active', classification, isCtMode, { scope: 'stable' });
   const stableContext = buildStableContextBlocks(sess, engine);
-  const system = assemblePhaseSystem('active', { ...ctx, definitions: sess.outputDefinitions }, [smProtocol, stageBlock.prompt, ...stableContext.blocks], hopMode);
+  const system = assemblePhaseSystem('active', { ...ctx, definitions: sess.outputDefinitions }, [smProtocol, stageBlock.prompt, ...stableContext], hopMode);
   const captureRecipe = recipe === 'system'
     ? resolveStage(sess, 'active', classification, isCtMode, { scope: 'per_focus' })
     : NO_RECIPE;
   return {
     system: captureRecipe.prompt ? `${system}\n\n${captureRecipe.prompt}` : system,
-    templateKeys: [...stageBlock.shippedKeys, ...captureRecipe.shippedKeys],
-    memorySections: captureRecipe.prompt ? [...stableContext.memorySections, 'capture_recipe'] : stableContext.memorySections,
     classificationGatedKeys: [...new Set([...classificationGatedKeys(stageBlock), ...classificationGatedKeys(captureRecipe)])],
   };
 }
@@ -160,10 +151,7 @@ export function buildActiveInstruction(
  * Session-constant context blocks (mission brief, original question, discovery summary) shared by
  * every stage system prompt. A block added here reaches every consuming stage.
  */
-function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | null): {
-  blocks: readonly string[];
-  memorySections: string[];
-} {
+function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | null): readonly string[] {
   const missionBrief = buildMissionBriefBlock(
     sess.memory.getMissionBrief(),
     sess.memory.getUserQuestion() ?? '',
@@ -171,11 +159,7 @@ function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | nu
   );
   const originalQuestion = buildOriginalQuestionBlock(sess.memory.getUserQuestion());
   const discoverySummary = buildDiscoverySummaryBlock(engine?.getDiscoverySummary?.() ?? null);
-  const memorySections: string[] = [];
-  if (missionBrief) memorySections.push('mission_brief');
-  if (originalQuestion) memorySections.push('original_question');
-  if (discoverySummary) memorySections.push('discovery_summary');
-  return { blocks: [missionBrief, originalQuestion, discoverySummary], memorySections };
+  return [missionBrief, originalQuestion, discoverySummary];
 }
 
 /**
@@ -187,15 +171,11 @@ function buildStableContextBlocks(sess: AiSession, engine: NavigationEngine | nu
 interface ActiveHopInstruction {
   /** Per-focus user message shipped to the active worker. */
   readonly message: string;
-  /** Capture-recipe YAML keys shipped in that message; empty when the system carries the recipe. */
-  readonly templateKeys: readonly string[];
-  /** Memory/context blocks this builder assembled non-empty into {@link message}. */
-  readonly memorySections: readonly string[];
   /** Capture keys the locked classification excluded from this hop; empty when none. */
   readonly classificationGatedKeys: readonly string[];
 }
 
-/** Builds the active-hop user message with its focus-sensitive YAML provenance. */
+/** Builds the active-hop user message. */
 export function buildActiveHopInstruction(
   sess: AiSession,
   engine: NavigationEngine,
@@ -250,16 +230,8 @@ export function buildActiveHopInstruction(
   const rejectionsBlock = buildRecentRejectionsBlock(recentRejections);
   const neighborIds = hop?.neighbors?.map(neighbor => neighbor.id) ?? [];
   const memory = buildMemoryBlock(sess.memory.getShortTermMemory(neighborIds));
-  const memorySections: string[] = [];
-  if (captureRecipe.prompt) memorySections.push('capture_recipe');
-  if (currentTask) memorySections.push('current_task');
-  if (recentRejections.length > 0) memorySections.push('recent_rejections');
-  if (focus) memorySections.push('hop_context');
-  memorySections.push('short_term_memory');
   return {
     message: [captureRecipe.prompt, currentTask, rejectionsBlock, focus, memory].filter(Boolean).join('\n\n'),
-    templateKeys: captureRecipe.shippedKeys,
-    memorySections,
     classificationGatedKeys: classificationGatedKeys(captureRecipe),
   };
 }
@@ -282,9 +254,7 @@ export function buildSynthesisInstruction(
   const resolvedResult = result ?? engine?.getResult();
   const capturedSql = resolvedResult !== undefined && assignEvidenceIds(resolvedResult.detail_slots).blocks.size > 0;
   return {
-    system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql, definitions: sess.outputDefinitions }, [stage.prompt, ...stableContext.blocks], analysisMode),
-    templateKeys: stage.shippedKeys,
-    memorySections: stableContext.memorySections,
+    system: assemblePhaseSystem('synthesis', { ...ctx, capturedSql, definitions: sess.outputDefinitions }, [stage.prompt, ...stableContext], analysisMode),
     classificationGatedKeys: classificationGatedKeys(stage),
   };
 }

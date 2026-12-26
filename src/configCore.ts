@@ -45,7 +45,7 @@ const RawParseRulesYamlSchema = z.object({
 
 /**
  * Parsed parse-rules YAML with untyped `rules` entries: `compileParseRules` validates each rule, so
- * this checks only the file structure. The name avoids a clash with the strict `ParseRulesConfig`.
+ * this checks only the file structure.
  */
 export type RawParseRulesYaml = z.infer<typeof RawParseRulesYamlSchema>;
 

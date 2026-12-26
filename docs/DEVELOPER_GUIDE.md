@@ -249,7 +249,7 @@ Run `npm run test:core` after `npm ci`. [Vitest](https://vitest.dev/) stubs the 
 
 `npm run gate` runs the product, unit and harness type checks, lint, knip, the
 template-version check, the test-tooling and repository checks, core coverage,
-the runtime tests, the build and integration type check, and the
+the runtime tests, the build and integration type check, the core package build, and the
 package-content and LangSmith-absence checks. Run it before you push; CI runs it
 too.
 

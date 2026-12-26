@@ -2,7 +2,7 @@ import { parseParseRulesYaml } from './configCore';
 import { compileParseRules, type CompiledParseRules } from './engine/sqlBodyParser';
 import { resolveCatalogQueries } from './engine/catalogQueryGuard';
 import { parseBuiltInDmvConfig, type DmvQuery } from './engine/connectionManager';
-import { EMPTY_TEMPLATE_SET, resolveAiOutputTemplates } from './ai/prompting/outputTemplates';
+import { EMPTY_TEMPLATE_SET, logSkippedTemplates, resolveAiOutputTemplates } from './ai/prompting/outputTemplates';
 import { AI_TEMPLATE_SCHEMA_VERSION, type AiOutputTemplateSet } from './ai/session/types';
 import type { Notifier } from './ports';
 import type { Logger } from './utils/log';
@@ -77,7 +77,7 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
     const fallback = (reason: string) => {
       const message = fallbackMessage(path, !override.file);
       if (message) {
-        warn(message, { reason, fallback: 'built-in defaults' });
+        warn(message, { reason });
         return;
       }
       logger?.debug(`Fallback ${label} custom → built-in: ${reason}; path "${path}"`);
@@ -115,7 +115,7 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
           const config = parseParseRulesYaml(text);
           if (config.rules) return { config, name: source.name };
           warn(`Custom parse rules invalid at "${source.path}" — no parse rule of your own applies.`,
-            { reason: 'missing or invalid rules array', fallback: 'built-in defaults' });
+            { reason: 'missing or invalid rules array' });
         });
       const config = override?.config ?? bundled;
       if (!config) {
@@ -123,7 +123,7 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
         return;
       }
       const { rules, errors } = compileParseRules({ rules: config.rules ?? [] });
-      const label = override ? `custom (${override.name})` : 'built-in rules';
+      const label = override ? `custom (${override.name})` : 'none';
       logger?.info(`Applied parse rules: ${rules.length} loaded from ${label}, ${errors.length} left out`);
       for (const { name, replace, verify, objects } of rules) {
         logger?.debug(`Parse rule ${name}: replace ${replace}, verify ${verify}, ${objects.length} objects entries`);
@@ -140,10 +140,7 @@ export function createConfigLoader(files: ConfigFiles, logger?: Logger, notifier
     async loadAiOutputTemplates(): Promise<AiOutputTemplateSet> {
       const parse = (text: string, base?: AiOutputTemplateSet) => {
         const result = resolveAiOutputTemplates(text, base);
-        for (const { what, key, reason } of result.skipped) {
-          logger?.warn(`Skipped ${what}: ${reason}`);
-          logger?.debug(`Skipped ${what} '${key}'`);
-        }
+        logSkippedTemplates(result, logger);
         return result;
       };
       const bundled = await builtIn('aiOutputTemplates.yaml', 'AI output templates',

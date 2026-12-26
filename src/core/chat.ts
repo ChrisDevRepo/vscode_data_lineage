@@ -1,22 +1,21 @@
 import { LineageRuntime } from '../ai/runtime/lineageRuntime';
 import { AiSession } from '../ai/session/session';
-import { resolveAiOutputTemplates } from '../ai/prompting/outputTemplates';
+import { AI_TEMPLATE_SCHEMA_VERSION } from '../ai/session/types';
+import { logSkippedTemplates, resolveAiOutputTemplates } from '../ai/prompting/outputTemplates';
 import templateSource from '../../assets/aiOutputTemplates.yaml?raw';
 import searchWorkerUrl from '../ai/support/regexSearch.worker.browser?worker&url';
 import { buildAiToolRegistry } from '../ai/tools/toolProvider';
-import type { NamedModelEntry } from '../ai/providers/modelEntries';
 import { bindModelToSession, unbindModel } from '../bridge/bindModel';
 import { ChatController } from '../bridge/chatHandlers';
 import type { TurnSettings } from '../configCore';
 import type { DatabaseModel, ExtensionConfig } from '../engine/types';
 import type { ChatToHostMsg, HostToChatMsg } from '../engine/shared/chatContract';
 import type { HostToUiMsg } from '../engine/shared/bridgeContract';
+import type { ChatView, HostFetch, ModelBinding } from '../ports';
 import { Logger, type LogChannel } from '../utils/log';
 
 export type { ChatToHostMsg, HostToChatMsg };
-export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
-export interface ChatView { post(message: HostToChatMsg): void }
-export interface ModelBinding { isDb: boolean; sourceLabel: string; projectId?: string }
+export type { ChatView, HostFetch, ModelBinding };
 
 type PreviewMessage = Extract<HostToUiMsg, { type: 'ai-view-preview' }>;
 
@@ -51,7 +50,12 @@ export function createChat(options: ChatOptions): ChatHandle {
   const logger = Logger.create(options.output, 'AI');
   const session = new AiSession();
   const bundled = resolveAiOutputTemplates(templateSource).value;
-  session.templateSet = options.templateOverride ? resolveAiOutputTemplates(options.templateOverride, bundled).value : bundled;
+  const templates = options.templateOverride ? resolveAiOutputTemplates(options.templateOverride, bundled) : undefined;
+  if (templates) logSkippedTemplates(templates, logger);
+  if (templates?.incompatibleVersion !== undefined) {
+    logger.warn(`Skipped AI templates: schemaVersion ${templates.incompatibleVersion ?? 'missing'}, expected ${AI_TEMPLATE_SCHEMA_VERSION}`);
+  }
+  session.templateSet = templates?.value ?? bundled;
   bindModelToSession(session, options.model, options.binding);
   const getSession = () => session;
   const runtime = new LineageRuntime({

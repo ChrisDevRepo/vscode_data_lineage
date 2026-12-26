@@ -43,14 +43,13 @@ import { bindCtStartClaim, resolveCtExplicitOrigin, turnCtStartBinding, type CtS
 import { mentionedObjects } from '../interaction/rules/startExplorationRules';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import type { ToolRejection } from '../support/toolErrorEnvelope';
-import { getNodeColumns } from '../support/graphUtils';
+import { getModelNodeMap, getNodeColumns } from '../support/graphUtils';
 import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import { stripFocusNodeLinks } from '../../engine/shared/bridgeContract';
 import { selectInitialAgentStage } from './entryRouting';
 import { captureDiscoveryWalkFromObservations, queueDiscoveryBudgetNotice, resolvedDiscoveryOrigin } from './discoveryCapture';
 import { orderAndAssemble, heldDraftForRepair } from '../tools/presentResult';
 import { rejectSubmitFindingsNotation } from '../tools/handlers/submitFindings';
-import { getModelNodeMap } from '../tools/handlers/toolServices';
 import { sanitizeForLog, trunc, LOG_TRUNC_REJECTION, type Logger } from '../../utils/log';
 import { splitSqlName, stripBrackets } from '../../utils/sql';
 import { isCancellationOutcome } from '../support/cancellation';
@@ -726,7 +725,6 @@ export function buildAgentGraph(
       onToolResult: (tool, _input, _isError, rejection) => {
         if (tool === 'lineage_get_scope_bundle') scopeRefusal = rejection;
       },
-
       messages,
       system: discoveryInstruction.system,
       controls: ['gate', 'reroute'],

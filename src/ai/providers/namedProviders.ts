@@ -1,8 +1,8 @@
 /**
  * The named providers: Azure AI Foundry / Azure OpenAI and OpenAI (`ChatOpenAI` on the Responses
  * API) and Anthropic (`ChatAnthropic`), each through its own LangChain class. One table keyed by
- * provider holds what differs: how the model is built, how a picker level maps to the class option,
- * and the provider's model listing. Keys reach only the class's credential option.
+ * provider holds what differs: how the model is built, how the host's level maps to the class
+ * option, and the provider's model listing. Keys reach only the class's credential option.
  *
  * Retries: `ChatOpenAI` uses the SDK's retries. `ChatAnthropic` builds its SDK client with retries
  * off, so LangChain retries (`maxRetries: 2`; never a 4xx other than 408/429). Only text the user
@@ -29,7 +29,7 @@ import {
   type ProviderChat,
   type ProviderModelPortOptions,
 } from '../model/providerModelPort';
-import type { HostEnvironment } from '../../ports';
+import type { HostEnvironment, HostFetch } from '../../ports';
 import {
   ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION, ANTHROPIC_ADAPTIVE_THINKING,
   ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicStrictSchemaRefused,
@@ -40,17 +40,6 @@ import {
   checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REQUEST_TIMEOUT, ownProviderState,
   SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
-
-
-/**
- * The host sends the one request the core built (method, URL, headers, body and cancellation are
- * in the standard `Request`) and returns the provider's `Response` unchanged. It authorizes the
- * viewer and model and adds the credentials and endpoint; the core passes only the entry's provider
- * routes ({@link hostRoutes}). It must not follow redirects or retry, takes the origin from its own
- * record of the entry and uses only the path of `request.url`. When it cannot return a response,
- * reject with `new ModelPortError('provider_error', message)`; return HTTP errors as responses.
- */
-export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
 
 /** The host's HTTP reason before the SDK adds diagnostic text. */
 function hostHttpReason(error: unknown): string | undefined {
@@ -89,7 +78,7 @@ interface NamedProvider {
    */
   create(entry: NamedModelEntry, credential: Credential, streaming: boolean, policy?: InferencePolicy): NamedChatModel;
   /**
-   * The class option that sets the entry's thinking level; `capabilities` are what the provider
+   * The class option of a thinking level; `capabilities` are what the provider
    * reports for the model, for a provider that reports them.
    */
   effort(level: string | undefined, capabilities?: ModelCapabilities | null): Partial<ChatOpenAI & ChatAnthropicInput>;

@@ -7,11 +7,11 @@ import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type ModelEntry, type NamedModelEntry } from './modelEntries';
 import { liveLaneOf, type ModelLane } from './modelLanes';
-import { NAMED_PROVIDERS, createNamedModelPort, type HostFetch, type Credential } from './namedProviders';
+import { NAMED_PROVIDERS, createNamedModelPort, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
 import { createProviderModelPort } from './openAiTransport';
 import { NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engine/shared/chatContract';
-import type { HostEnvironment, SecretStore } from '../../ports';
+import type { HostEnvironment, HostFetch, SecretStore } from '../../ports';
 
 /** @public Hosts can reject a transport request with a viewer-safe reason. */
 export { ModelPortError };
