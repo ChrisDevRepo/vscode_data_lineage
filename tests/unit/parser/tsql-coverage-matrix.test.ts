@@ -443,6 +443,7 @@ describe('the external-reference scan is linear in the size of the body', () => 
 type Row = [shape: string, sql: string, links: string, listed?: string];
 
 /** Documented limits, and forms a change must not break. */
+// sql-reader-rules owns the identical target-read cases with and without catalog dependencies.
 const KEPT: Row[] = [
   ['limit: a call without schema needs the package', 'EXEC uspA', ''],
   ['limit: a call without schema, with the package dependency', 'EXEC uspA', 'p>uspa:exec', 'uspA'],
@@ -459,21 +460,13 @@ const KEPT: Row[] = [
   ['limit: joining CTE, column without table', 'WITH c AS (SELECT a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET a = 1', 's1>p t1>p'],
   ['limit: DELETE with a WHERE that names no column', 'DELETE FROM dbo.T1 WHERE 1 = 1', 'p>t1:delete t1>p'],
   ['limit: DELETE with an uncorrelated EXISTS', 'DELETE FROM dbo.T1 WHERE EXISTS (SELECT 1 FROM dbo.S1)', 'p>t1:delete s1>p t1>p'],
-  ['limit: DELETE WHERE CURRENT OF', 'DELETE FROM dbo.T1 WHERE CURRENT OF GLOBAL cur', 'p>t1:delete t1>p'],
-  ['UPDATE shows the write only', 'UPDATE dbo.T1 SET a = a + 1 WHERE b = 1', 'p>t1'],
   ['DELETE without FROM and WHERE', 'DELETE dbo.T1', 'p>t1:delete'],
-  ['DELETE of a name without schema', 'DELETE FROM T1', 'p>t1:delete', 'T1'],
   ['DELETE with WHERE reads', 'DELETE FROM dbo.T1 WHERE a = 1', 'p>t1:delete t1>p'],
-  ['DELETE with WHERE on an alias reads', 'DELETE t FROM dbo.T1 AS t WHERE t.a = 1', 'p>t1:delete t1>p'],
-  ['DELETE with OUTPUT deleted reads', 'DELETE FROM dbo.T1 OUTPUT deleted.a INTO dbo.T2 (a)', 'p>t1:delete p>t2 t1>p'],
   // a changed table is read where MAIN shows it
-  ['DELETE FROM', 'DELETE FROM dbo.T1', 'p>t1:delete t1>p'],
   ['DELETE TOP', 'DELETE TOP (1) FROM dbo.T1', 'p>t1:delete t1>p'],
   ['DELETE through an alias', 'DELETE t FROM dbo.T1 AS t', 'p>t1:delete t1>p'],
   ['DELETE with a join that names no column of the target', 'DELETE t FROM dbo.T1 AS t JOIN dbo.S1 s ON s.a = 1', 'p>t1:delete s1>p t1>p'],
   ['DELETE with OUTPUT without deleted', 'DELETE FROM dbo.T1 OUTPUT 1 AS one', 'p>t1:delete t1>p'],
-  ['DELETE with WHERE without FROM', 'DELETE dbo.T1 WHERE a = 1', 'p>t1:delete'],
-  ['DELETE with WHERE without FROM or schema', 'DELETE T1 WHERE a = 1', 'p>t1:delete', 'T1'],
   ['DELETE with OUTPUT deleted without FROM', 'DELETE dbo.T1 OUTPUT deleted.a', 'p>t1:delete'],
   // names only in DDL: a dependency the database reports stays a link, as it was
   ['SWITCH', 'ALTER TABLE dbo.S1 SWITCH TO dbo.T1', 's1>p t1>p', 'S1 T1'],

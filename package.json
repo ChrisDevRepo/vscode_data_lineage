@@ -678,6 +678,7 @@
     ]
   },
   "scripts": {
+    "build:core-package": "vite build --config vite.core.config.mts && tsc -p tsconfig.package.json && node scripts/prepare-core-package.mjs",
     "vscode:prepublish": "npm run build:ext && npm run build:webview",
     "build": "npm run build:ext && npm run build:webview",
     "build:ext": "node esbuild.config.mjs",

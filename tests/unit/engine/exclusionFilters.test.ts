@@ -2,14 +2,13 @@
  * Exclusion-filter equivalence guard.
  *
  * `applyExclusionFilter` (graph-time, modelFilters) and `applyExclusionPatterns`
- * (load-time, dacpacExtractor) must exclude exactly the same nodes and edges for
+ * (load-time, modelFilters) must exclude exactly the same nodes and edges for
  * the same patterns; the load-time function adds parse-stat bookkeeping on top and
  * nothing else. These tests pin that contract so the two paths cannot drift.
  */
 
 import { describe, it, expect } from 'vitest';
-import { applyExclusionFilter } from '../../../src/engine/modelFilters';
-import { applyExclusionPatterns } from '../../../src/engine/modelFilters';
+import { applyExclusionFilter, applyExclusionPatterns } from '../../../src/engine/modelFilters';
 import type { LineageNode, LineageEdge, ParseStats } from '../../../src/engine/types';
 import { modelOf } from '../helpers/testUtils';
 
@@ -59,9 +58,9 @@ describe('exclusion filters', () => {
   });
 
   it('excludes the same nodes and edges on both the load-time and graph-time paths', () => {
-    const e1 = 'dbo.orders>dbo.customers';
-    const e2 = 'staging.orders_test>dbo.orders';
-    const e3 = 'staging.raw>staging.orders_test';
+    const e1 = edge('dbo.orders', 'dbo.customers');
+    const e2 = edge('staging.orders_test', 'dbo.orders');
+    const e3 = edge('staging.raw', 'staging.orders_test');
     for (const [patterns, nodes, edges] of [
       [['_TEST$'], ['dbo.orders', 'dbo.customers', 'staging.raw'], [e1]],
       [['^staging\\.'], ['dbo.orders', 'dbo.customers'], [e1]],
@@ -71,7 +70,7 @@ describe('exclusion filters', () => {
     ] as const) {
       for (const filtered of [applyExclusionFilter(sample(), [...patterns]), applyExclusionPatterns(sample(), [...patterns])]) {
         expect(filtered.nodes.map((n) => n.id)).toEqual(nodes);
-        expect(filtered.edges.map((e) => `${e.source}>${e.target}`)).toEqual(edges);
+        expect(filtered.edges).toEqual(edges);
       }
     }
   });

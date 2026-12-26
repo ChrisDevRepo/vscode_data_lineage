@@ -10,7 +10,6 @@ import {
 import { ReactFlowProvider, type Node as FlowNode } from '@xyflow/react';
 import { GraphCanvas } from './GraphCanvas';
 import type { SearchSqlBodies } from './DetailSearchSidebar';
-import type { ReportAction } from './AiDescriptionOverlay';
 import { HelpModal, type HelpContent } from './HelpModal';
 import { ChatDock } from './ChatDock';
 import { NodeContextMenu, SchemaContextMenu } from './NodeContextMenu';
@@ -35,7 +34,7 @@ import { summarizeRenderedConnectivity } from '../engine/renderConnectivity';
 import { deriveModeCapabilities, resolveRemoveAction } from '../engine/modeCapabilities';
 import { useInteractiveTrace } from '../hooks/useInteractiveTrace';
 import { HostContext, useHost } from '../contexts/HostContext';
-import type { HostTransport, SaveViewResultMsg, ViewPersistenceScope } from '../ports';
+import type { HostTransport, ReportAction, SaveViewResultMsg, ViewPersistenceScope } from '../ports';
 import type {
   ColumnTraceNodeData,
   DatabaseModel,

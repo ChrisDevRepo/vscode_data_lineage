@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.core.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "outDir": "./out/core-package/types"
+  },
+  "include": ["src/core/*.ts", "src/vite-env.d.ts"]
+}
