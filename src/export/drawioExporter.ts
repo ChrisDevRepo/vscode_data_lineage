@@ -93,7 +93,7 @@ export function exportToDrawio(
   });
   const ids = new Set(nodes.map(node => node.id));
   const edgeCells = edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)).map((edge, i) => {
-    const bidirectional = edge.id.includes('↔');
+    const bidirectional = Boolean(edge.markerStart);
     return cell({
       id: `edge:${i}`,
       ...(bidirectional ? { value: '⇄' } : {}),
