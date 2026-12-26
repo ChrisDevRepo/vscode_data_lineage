@@ -28,13 +28,6 @@ afterEach(() => {
   document.body.className = '';
 });
 
-/** The element selectors of the first CSS rule holding `needle` (no pseudo-elements: jsdom). */
-function selectorsOfRuleWith(needle: string): string[] {
-  const open = CSS.lastIndexOf('{', CSS.indexOf(needle));
-  const start = Math.max(CSS.lastIndexOf('}', open) + 1, CSS.lastIndexOf('*/', open) + 2);
-  return CSS.slice(start, open).split(',').map((selector) => selector.trim()).filter((selector) => !selector.includes('::'));
-}
-
 describe('neutral theme attributes read by core', () => {
   it.each(NEUTRAL)('reads $theme through the helpers, the Monaco theme and the schema colors', ({ theme, dark, monaco }) => {
     document.body.setAttribute('data-ln-theme', theme);
@@ -71,14 +64,29 @@ describe('neutral theme attributes read by core', () => {
   });
 
   it('drops transitions under data-ln-reduce-motion and under prefers-reduced-motion', () => {
-    const selectors = selectorsOfRuleWith('transition: none !important');
-    document.body.setAttribute('data-ln-reduce-motion', '');
-    const inner = document.createElement('div');
-    document.body.append(inner);
-    expect(selectors.some((selector) => inner.matches(selector))).toBe(true);
-    document.body.removeAttribute('data-ln-reduce-motion');
-    expect(selectors.some((selector) => inner.matches(selector))).toBe(false);
-    inner.remove();
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    const reduced = (rules: CSSRuleList, element: Element) => Array.from(rules).some(rule =>
+      rule instanceof CSSStyleRule && rule.style.getPropertyValue('transition') === 'none'
+      && rule.style.getPropertyPriority('transition') === 'important' && element.matches(rule.selectorText));
+    const root = document.createElement('div'), inner = document.createElement('div'), outside = document.createElement('div');
+    root.className = 'ln-root';
+    root.append(inner);
+    document.body.append(root, outside);
+    try {
+      document.body.setAttribute('data-ln-reduce-motion', '');
+      expect(reduced(sheet.cssRules, inner)).toBe(true);
+      expect(reduced(sheet.cssRules, outside)).toBe(false);
+      document.body.removeAttribute('data-ln-reduce-motion');
+      expect(reduced(sheet.cssRules, inner)).toBe(false);
+      const media = Array.from(sheet.cssRules).filter((rule): rule is CSSMediaRule =>
+        rule instanceof CSSMediaRule && rule.conditionText === '(prefers-reduced-motion: reduce)');
+      expect(media.some(rule => reduced(rule.cssRules, inner))).toBe(true);
+      expect(media.some(rule => reduced(rule.cssRules, outside))).toBe(false);
+    } finally {
+      root.remove();
+      outside.remove();
+    }
   });
 
   it.each(['ln-ai-description-overlay', 'react-flow__minimap', 'ln-tooltip', 'ln-popover', 'ln-btn-secondary', 'ln-dropdown'])(
