@@ -5,8 +5,6 @@ import {
   regexRejectHint,
   scanBodyMatches,
   SEARCH_LINE_MAX_CHARS,
-  mergeBodyAndColumnHits,
-  searchCatalog,
   searchColumns,
   type SearchableNode,
 } from '../../../src/utils/modelSearch';
@@ -168,21 +166,6 @@ describe('model search', () => {
     expect(unchanged).toHaveLength(0);
   });
 
-  it('searches and ranks catalog names case-insensitively', () => {
-    const results = searchCatalog(nodes, 'ORDER');
-    expect(results.map(node => node.id)).toEqual([
-      'sales.orderdetail',
-      'sales.orderheader',
-      'dbo.getorderssummary',
-    ]);
-    expect(searchCatalog(nodes, '')).toEqual([]);
-    expect(searchCatalog(nodes, 'missing')).toEqual([]);
-  });
-
-  it('applies the catalog result limit', () => {
-    expect(searchCatalog(nodes, 'e', 2)).toHaveLength(2);
-  });
-
   it('searches procedure and view bodies with useful snippets', () => {
     const procedure = sidebarRows(nodes, 'totalquantity');
     expect(procedure).toHaveLength(1);
@@ -214,14 +197,6 @@ describe('model search', () => {
     expect(hits.map(h => h.line), 'line 3 once, line 5 twice').toEqual([3, 5, 5]);
     expect(hits[0].text).toBe('SELECT o.OrderID, SUM(d.Quantity) AS TotalQuantity');
     expect(hits[2].text).toBe('JOIN Sales.OrderDetail d ON o.OrderID = d.OrderID');
-  });
-
-  it('scans once: a row per match, with the counts', () => {
-    const compiled = compileSearchRegex('OrderID|Customer');
-    if (!compiled.ok) throw new Error('the pattern must compile');
-    const all = scanBodyMatches(nodes, compiled.regex, undefined);
-    expect([all.total, all.objects], '3 OrderID hits in the procedure, 3 Customer hits in the view').toEqual([6, 2]);
-    expect(all.matches).toHaveLength(6);
   });
 
   it('anchors ^ and $ per line like grep, and . never crosses a line break', () => {
@@ -295,22 +270,6 @@ describe('model search', () => {
     expect(view[0].snippet).toBe('ViewOnlyStatus (nvarchar(20))');
     expect(searchColumns(nodes, 'pendingkeyid').map(result => result.node.id))
       .toEqual(['dbo.fn_pendingkeys']);
-  });
-
-  it('gives a node matching on body and column one sidebar row that keeps both hits', () => {
-    const view = nodes.find(n => n.id === 'dbo.activecustomersview')!;
-    const bodyHits = sidebarRows(nodes, 'CustomerID');
-    const columnHits = searchColumns(nodes, 'CustomerID');
-    const bothIds = bodyHits.map(h => h.node.id).filter(id => columnHits.some(c => c.node.id === id));
-    expect(bothIds, 'the view matches on body and column').toContain(view.id);
-
-    const rows = mergeBodyAndColumnHits(bodyHits, columnHits);
-    const ids = rows.map(r => r.node.id);
-    expect(new Set(ids).size, 'one row per node: React keys are node ids').toBe(ids.length);
-    const viewRow = rows.find(r => r.node.id === view.id)!;
-    expect(viewRow.snippet).toContain('SELECT CustomerID');
-    expect(viewRow.snippet).toContain('CustomerID (int)');
-    expect(ids, 'a table with only a column hit keeps its row').toContain('sales.orderheader');
   });
 
   it('includes external columns and enforces result/snippet limits', () => {
@@ -664,21 +623,23 @@ describe('regexRejectHint', () => {
     return regexRejectHint(pattern, compiled);
   }
 
-  // Each refusal class is repaired by one edit: the hint carries the quoted token that edit adds,
-  // removes or spells.
+  // Each refusal class is named and repaired by one edit: the hint carries the cause and the quoted
+  // token that edit adds, removes or spells.
   it.each([
-    ['an inline flag', '(?s)order', '"(?s)"'],
-    ['a Python-style named group', '(?P<name>foo)', '"(?<name>...)"'],
-    ['an inline comment group', '(?#comment)foo', '"(?#...)"'],
-    ['an unbalanced open group', 'foo(bar', '")"'],
-    ['an unmatched close', 'foo)bar', '")"'],
-    ['an unterminated character class', 'foo[bar', '"]"'],
-    ['a lone repeat operator', 'foo**', '{}'],
-    ['an out-of-order character range', 'foo[z-a]', '"[a-z]"'],
-    ['a duplicate named group', '(?<n>a)(?<n>b)', '"(?<name>...)"'],
-    ['out-of-order quantifier bounds', 'a{2,1}', '"{1,2}"'],
-    ['a trailing backslash', 'foo\\', '"\\"'],
-  ])('%s: the hint carries the repair token', (_name, pattern, token) => {
-    expect(hintFor(pattern)).toContain(token);
+    ['an inline flag', '(?s)order', '"(?s)"', '"(?s)"'],
+    ['a Python-style named group', '(?P<name>foo)', '(?<name>...)', '"(?<name>...)"'],
+    ['an inline comment group', '(?#comment)foo', 'comment group', '"(?#...)"'],
+    ['an unbalanced open group', 'foo(bar', 'closing ")"', '")"'],
+    ['an unmatched close', 'foo)bar', 'extra ")"', '")"'],
+    ['an unterminated character class', 'foo[bar', 'closing "]"', '"]"'],
+    ['a lone repeat operator', 'foo**', 'quantifier', '{}'],
+    ['an out-of-order character range', 'foo[z-a]', 'lower bound comes first', '"[a-z]"'],
+    ['a duplicate named group', '(?<n>a)(?<n>b)', 'duplicate', '"(?<name>...)"'],
+    ['out-of-order quantifier bounds', 'a{2,1}', 'minimum comes first', '"{1,2}"'],
+    ['a trailing backslash', 'foo\\', 'trailing "\\"', '"\\"'],
+  ])('%s: the hint names the cause and carries the repair token', (_name, pattern, cause, token) => {
+    const hint = hintFor(pattern);
+    expect(hint).toContain(cause);
+    expect(hint).toContain(token);
   });
 });

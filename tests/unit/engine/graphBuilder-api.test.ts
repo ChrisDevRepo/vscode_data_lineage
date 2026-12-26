@@ -6,9 +6,6 @@
  * These sit between the BFS trace and what the user sees. A defect here shows as a
  * correct trace rendered wrongly — a node missing from the view, an edge dropped —
  * which no analysis-level test can detect.
- *
- * `applyTraceToFlow` is covered in tests/unit/webview/applyTraceToFlow.test.ts: it runs
- * only under the webview hook, and its warning path reaches `window`.
  */
 
 import { describe, expect, it } from 'vitest';
