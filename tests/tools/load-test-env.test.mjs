@@ -12,22 +12,20 @@ test('non-empty environment values win over .env', () => {
   writeFileSync(envFile, [
     'AI_TEST_ENDPOINT=https://file.example/v1',
     'AI_TEST_API_KEY=file-secret',
-    'AI_TEST_MODEL=file-model',
+    'AI_TEST_REQUEST_BODY={"model":"file-model"}',
     'AI_TEST_API_TYPE=responses',
-    'AI_TEST_MAX_INPUT_TOKENS=1',
-    'AI_TEST_MAX_OUTPUT_TOKENS=1',
   ].join('\n'));
   const env = {
     AI_TEST_ENDPOINT: 'https://shell.example/v1',
     AI_TEST_API_KEY: 'shell-secret',
-    AI_TEST_MODEL: 'shell-model',
+    AI_TEST_REQUEST_BODY: '{"model":"shell-model"}',
   };
 
   try {
     loadTestEnv({ env, envFile });
     assert.equal(env.AI_TEST_ENDPOINT, 'https://shell.example/v1');
     assert.equal(env.AI_TEST_API_KEY, 'shell-secret');
-    assert.equal(env.AI_TEST_MODEL, 'shell-model');
+    assert.equal(env.AI_TEST_REQUEST_BODY, '{"model":"shell-model"}');
     assert.equal(env.AI_TEST_API_TYPE, 'responses');
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -35,7 +33,7 @@ test('non-empty environment values win over .env', () => {
 });
 
 test('an absent .env leaves the supplied environment unchanged', () => {
-  const env = { AI_TEST_MODEL: 'the-model' };
+  const env = { AI_TEST_REQUEST_BODY: '{"model":"the-model"}' };
   loadTestEnv({ env, envFile: join(tmpdir(), 'missing-lineage-env') });
-  assert.deepEqual(env, { AI_TEST_MODEL: 'the-model' });
+  assert.deepEqual(env, { AI_TEST_REQUEST_BODY: '{"model":"the-model"}' });
 });

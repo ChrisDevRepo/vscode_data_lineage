@@ -67,18 +67,17 @@ const PHASE_3_ARTIFACT_CHECKS = [
   { name: 'third-party notices current', cmd: nodeBin, args: ['scripts/generate-third-party-notices.mjs', '--check'] },
 ];
 
-/** Collects repo-relative changed files against `baseRef` (plus dirty working-tree paths). Returns `null` when git cannot resolve a base. */
-function changedFilesSince(baseRef) {
+/** Collects repo-relative changed files against `baseRef` (plus dirty working-tree paths). Returns `null` when either Git read fails. */
+function changedFilesSince(baseRef = 'HEAD~1') {
   const tryGit = (...args) => {
     try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch { return null; }
   };
-  const base = baseRef !== undefined
-    ? (tryGit('rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`) !== null ? baseRef : null)
-    : (tryGit('rev-parse', '--verify', '--quiet', 'HEAD~1^{commit}') !== null ? 'HEAD~1' : null);
-  if (!base) return null;
-  const committed = (tryGit('diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`) ?? '').split('\0');
-  const statusTokens = (tryGit('status', '--porcelain', '-z', '--untracked-files=all') ?? '').split('\0');
+  const diff = tryGit('diff', '--name-only', '--no-renames', '-z', '--end-of-options', `${baseRef}...HEAD`, '--');
+  const status = tryGit('status', '--porcelain', '-z', '--untracked-files=all');
+  if (diff === null || status === null) return null;
+  const committed = diff.split('\0');
+  const statusTokens = status.split('\0');
   const dirty = [];
   for (let i = 0; i < statusTokens.length; i += 1) {
     const entry = statusTokens[i];
@@ -101,7 +100,7 @@ function parseArgs(argv) {
 
 function buildFastPlan(base) {
   const changed = changedFilesSince(base);
-  if (changed === null) return { full: true, reason: base ? `base ref not found: ${base}` : 'no valid git base ref found', phases: [] };
+  if (changed === null) return { full: true, reason: `could not determine changes against ${base ?? 'HEAD~1'}`, phases: [] };
   const plan = classifyFastGate(changed);
   if (plan.full) return { full: true, reason: plan.reason, phases: [] };
   if (plan.domains.length === 0 || plan.domains.every((d) => d === 'docs')) {

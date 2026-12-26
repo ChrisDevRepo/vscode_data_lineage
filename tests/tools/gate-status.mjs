@@ -42,7 +42,7 @@ const FULL_GATE_PATTERNS = [
   /^vite\.config\./,
   /^knip\./,
   /^src\/engine\/types\.ts$/,
-  /^src\/engine\/shared\/bridgeContract\.ts$/,
+  /^src\/engine\/shared\/[^/]+Contract\.ts$/,
   /^src\/ports\.ts$/,
   /^src\/utils\//,
   /^tests\/tools\//,
