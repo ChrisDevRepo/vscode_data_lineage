@@ -59,19 +59,19 @@ interface RegisteredShortcut {
   invoke: () => void;
 }
 
-/**
- * Live registrations shared by every `useKeyboardShortcut` call. Competing handlers for one key
- * resolve to the highest {@link KeyboardShortcutOptions.priority} match, not to racing listeners.
- */
-const registry = new Set<RegisteredShortcut>();
+/** Each document arbitrates its own shortcuts, including when a host embeds a graph in a frame. */
+const registrations = new WeakMap<Document, Set<RegisteredShortcut>>();
 
-function dispatch(e: KeyboardEvent): void {
+function dispatch(this: Document, e: KeyboardEvent): void {
   if (hasShortcutModifier(e)) return;
+  const entries = registrations.get(this);
+  if (!entries) return;
   const key = e.key.toLowerCase();
+  const path = e.composedPath();
   let winner: RegisteredShortcut | null = null;
-  for (const entry of registry) {
+  for (const entry of entries) {
     if (!entry.keys.includes(key)) continue;
-    if (entry.root && (!(e.target instanceof Node) || !entry.root.current?.contains(e.target))) continue;
+    if (entry.root && (!entry.root.current || !path.includes(entry.root.current))) continue;
     if (entry.isBlocked(e.target)) continue;
     if (!winner || entry.priority > winner.priority) winner = entry;
   }
@@ -80,18 +80,19 @@ function dispatch(e: KeyboardEvent): void {
   winner.invoke();
 }
 
-let listenerCount = 0;
-
-/** Attaches the single shared `keydown` listener on first use and detaches it on last release. */
-function acquireListener(): () => void {
-  if (listenerCount === 0) document.addEventListener('keydown', dispatch);
-  listenerCount++;
-  let released = false;
+function registerShortcut(doc: Document, entry: RegisteredShortcut): () => void {
+  let entries = registrations.get(doc);
+  if (!entries) {
+    entries = new Set();
+    registrations.set(doc, entries);
+    doc.addEventListener('keydown', dispatch);
+  }
+  entries.add(entry);
   return () => {
-    if (released) return;
-    released = true;
-    listenerCount--;
-    if (listenerCount === 0) document.removeEventListener('keydown', dispatch);
+    if (entries.delete(entry) && entries.size === 0) {
+      doc.removeEventListener('keydown', dispatch);
+      registrations.delete(doc);
+    }
   };
 }
 
@@ -140,11 +141,6 @@ export function useKeyboardShortcut(
       isBlocked: (target) => (allowEmptyTextEntry ? isTextEntryTargetWithContent(target) : isTextEntryTarget(target)),
       invoke: () => callbackRef.current(),
     };
-    registry.add(entry);
-    const release = acquireListener();
-    return () => {
-      registry.delete(entry);
-      release();
-    };
+    return registerShortcut(root?.current?.ownerDocument ?? document, entry);
   }, [root, keysDep, preventDefault, priority, allowEmptyTextEntry, active]);
 }

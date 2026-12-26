@@ -52,28 +52,24 @@ export function hasShortcutModifier(event: Pick<KeyboardEvent, 'ctrlKey' | 'meta
   return event.ctrlKey || event.metaKey || event.altKey;
 }
 
-/** A checkbox or radio is a choice, not a place the user is typing. */
-function isChoiceInput(target: EventTarget): boolean {
-  return target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio');
+/** A choice input does not capture typing. DOM constructors come from the target's own window. */
+function blocksTypingShortcut(target: EventTarget | null, onlyWithContent: boolean): boolean {
+  const view = (target as Node | null)?.ownerDocument?.defaultView;
+  if (!view || !(target instanceof view.HTMLElement)) return false;
+  if (target instanceof view.HTMLInputElement) {
+    if (target.type === 'checkbox' || target.type === 'radio') return false;
+    return !onlyWithContent || target.value.length > 0;
+  }
+  if (target instanceof view.HTMLTextAreaElement) return !onlyWithContent || target.value.length > 0;
+  return target.isContentEditable && (!onlyWithContent || !!target.textContent);
 }
 
-/**
- * True for a text-entry surface (`input`, `textarea`, `contenteditable`; not checkbox or radio).
- * The single guard for {@link useKeyboardShortcut} and app-level handlers, so bare-key shortcuts
- * never fire while typing.
- */
+/** Whether a text entry owns bare keys while focused. */
 export function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement) || isChoiceInput(target)) return false;
-  return target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return blocksTypingShortcut(target, false);
 }
 
-/**
- * True for a text-entry surface that currently holds content. A step-back shortcut (Esc) uses it
- * instead of {@link isTextEntryTarget}: the first press clears the field (its own handler), and
- * only an empty field lets the shortcut step back out of the mode.
- */
+/** Whether a text entry has content to clear before a step-back shortcut can run. */
 export function isTextEntryTargetWithContent(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement) || isChoiceInput(target)) return false;
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value.length > 0;
-  return target.isContentEditable && (target.textContent?.length ?? 0) > 0;
+  return blocksTypingShortcut(target, true);
 }
