@@ -47,7 +47,7 @@ export async function loadAdventureWorksModel(): Promise<DatabaseModel> {
 
 // ─── Parse Rules Loading ────────────────────────────────────────────────────
 
-/** Compiled parse rules of assets/defaultParseRules.yaml (single source of truth). */
+/** The compiled rules of assets/defaultParseRules.yaml: an empty list, so the built-in reader alone reads a body. */
 export const PARSE_RULES = compileParseRules(
   yaml.load(readFileSync(rootPath('assets/defaultParseRules.yaml'), 'utf-8')) as RawParseRulesConfig,
 ).rules;
@@ -100,7 +100,7 @@ export function linksOfBody(rules: CompiledParseRules, bodyScript: string, liste
   return linksOf(buildModel(rules, objects, deps, objects));
 }
 
-/** Row check for `it.each`: the default rules read exactly `links`, separated by blanks. */
+/** Row check for `it.each`: the built-in reader reads exactly `links`, separated by blanks. */
 export const expectLinks = (_shape: string, sql: string, links: string, listed?: string) =>
   expect(linksOfBody(PARSE_RULES, sql, listed)).toEqual(links.split(' ').filter(Boolean).sort());
 

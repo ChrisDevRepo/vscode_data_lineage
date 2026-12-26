@@ -10,12 +10,8 @@
  *
  * Every non-external node's dependencies are declared through the structured `BodyDependencies`
  * relationship, placed on the *dependent* node and referencing its upstream node — the same shape
- * `dacpacExtractor.ts` reads directly. No node other than an external-ref carrier is given a
- * `BodyScript`, so `dacpacExtractor.ts` always takes the unconditional read-direction path
- * (`processNonSpEdges`) for every declared dependency: one XML reference always yields exactly one
- * edge, source and target exactly as generated. An external-ref carrier procedure instead gets an
- * `OPENROWSET` body and no `BodyDependencies`, so `modelBuilder.ts`'s independent
- * external-reference scan discovers it and creates the matching virtual node.
+ * `dacpacExtractor.ts` reads directly. An external-ref carrier procedure instead gets an
+ * `OPENROWSET` body and no `BodyDependencies`; the file of its parsed body becomes the virtual node.
  */
 
 import JSZip from 'jszip';
