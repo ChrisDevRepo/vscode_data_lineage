@@ -4,7 +4,7 @@ import { requireCapability, safeBaseName, type DacpacFile, type HandlerState, ty
 import type { MessageHandlers } from '../dispatch';
 import { postProjectsList } from '../handlers/projects';
 import type { DatabaseModel } from '../../engine/types';
-import { dacpacSizeFault, extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
+import { dacpacSizeFault, MAX_DACPAC_BYTES, extractDacpac, extractSchemaPreview, extractDacpacFiltered } from '../../engine/dacpacExtractor';
 import { redactSecrets } from '../../utils/redact';
 import { errorMessage } from '../../utils/errorMessage';
 import type { CompiledParseRules } from '../../engine/sqlBodyParser';
@@ -23,7 +23,7 @@ async function readDacpac(
   if (signal?.aborted) return;
   const fault = dacpacSizeFault(data.byteLength);
   if (!fault) return data;
-  report('Validate dacpac size', fault, new Error(fault), { bytes: data.byteLength });
+  report('Validate dacpac size', fault, new Error(fault), { bytes: data.byteLength, maxBytes: MAX_DACPAC_BYTES });
 }
 
 interface DacpacLoadOptions {

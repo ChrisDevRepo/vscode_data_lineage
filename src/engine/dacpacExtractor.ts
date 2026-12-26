@@ -252,7 +252,7 @@ interface ChunkStream {
 }
 type ChunkStreamSource = JSZip.JSZipObject & { internalStream(type: 'uint8array'): ChunkStream };
 
-const MAX_DACPAC_BYTES = 50 * 1024 * 1024;
+export const MAX_DACPAC_BYTES = 50 * 1024 * 1024;
 
 /** Why an archive of `bytes` is refused; `undefined` within the limit. */
 export function dacpacSizeFault(bytes: number): string | undefined {
