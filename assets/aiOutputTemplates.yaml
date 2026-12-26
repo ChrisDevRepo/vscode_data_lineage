@@ -192,7 +192,7 @@ technical_capture:
 structural_callouts:
   stages: [active]
   instruction: |
-    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. A failed single statement leaves its target unchanged.
+    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. A failed single statement leaves its target unchanged; the next statement may still run.
   example: >
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
