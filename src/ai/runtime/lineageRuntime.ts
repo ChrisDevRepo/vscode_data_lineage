@@ -113,10 +113,13 @@ export class LineageRuntime {
   private async runTurn(session: AiSession, input: ObservedTurn, segment?: TurnSegment): Promise<SegmentResult> {
     const requestKey = segment?.threadId ?? `${session.id}:${input.request.id}`;
 
+    // The catalog the accepted turn runs on; a segment host may bind it while claiming the turn.
+    let catalog: AiSession['model'] | undefined;
     const beginTurn = () => {
       session.beginTurnState();
       session.modelName = input.model.identity.name;
       segment?.onAccepted?.();
+      catalog = session.model;
     };
     if (!segment) beginTurn();
     const startedAt = performance.now();
@@ -213,6 +216,11 @@ export class LineageRuntime {
       return failure ? { outcome: 'error', modelCalls: input.model.modelCalls, failure }
         : { outcome: outcome === 'cancelled' ? 'cancelled' : 'ok', modelCalls: input.model.modelCalls };
     } finally {
+      // Another catalog was bound mid-turn: drop what the turn's still-running nodes wrote since.
+      if (catalog !== undefined && session.model !== catalog) {
+        session.resetExploration();
+        session.clearDiscoveryTranscript();
+      }
       eventObserver.dispose();
       completeRun();
       if (this.activeRun === activeRun) this.activeRun = undefined;

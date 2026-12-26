@@ -39,6 +39,7 @@
 - AI analysis uses the declared primary, unique and foreign keys of the tables around an object.
 - AI correction messages explain what needs to change.
 - Saved AI runs from older versions open again.
+- Opening another project ends the AI analysis of the previous one; follow-up questions and late results no longer mix the two.
 - A mistake in a custom parse rule file gives a warning that names the rule and the reason.
 - Logs redact secrets before shortening long values.
 - Text on dimmed graph nodes, column rows and AI labels stays readable in light, dark and high-contrast themes.

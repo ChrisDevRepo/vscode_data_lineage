@@ -19,12 +19,13 @@ export interface ModelBinding {
 
 /**
  * Installs a model as the session's current one: repopulates the column store, rebuilds the graph
- * and clears prior-turn chat memory. Imports no Node module, so a browser host can call it
- * directly.
+ * and ends the previous model's analysis and chat memory. Imports no Node module, so a browser host
+ * can call it directly.
  */
 export function bindModelToSession(session: AiSession, model: DatabaseModel, binding: ModelBinding, parseLogger?: Logger): void {
   session.columnStore.clear();
-  session.clearDiscoveryTranscript(); // a new model invalidates prior-turn chat memory
+  session.resetExploration(); // a new model invalidates the analysis
+  session.clearDiscoveryTranscript(); // and prior-turn chat memory
   populateColumnStore(model, session.columnStore);
   session.model = model;
   session.graph = buildBareGraph(model);

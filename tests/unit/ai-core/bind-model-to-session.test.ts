@@ -1,8 +1,10 @@
 /** Binding a model to an AiSession is one browser-safe function a host calls, not copies. */
+import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { AiSession } from '../../../src/ai/session/session';
 import { bindModelToSession, unbindModel } from '../../../src/bridge/bindModel';
+import { followupButtons } from '../../../src/bridge/followupButtons';
 import type { DatabaseModel } from '../../../src/engine/types';
 import { rootPath } from '../helpers/testUtils';
 
@@ -38,6 +40,31 @@ describe('bindModelToSession', () => {
     bindModelToSession(session, model(), { isDb: false, sourceLabel: 'dacpac' });
     expect(session.currentProjectId).toBeNull();
     expect(session.isDbSession).toBe(false);
+  });
+
+  it('exposes nothing of the previous model analysis once another model is bound', () => {
+    const session = new AiSession();
+    const binding = { isDb: false, sourceLabel: 'dacpac' };
+    bindModelToSession(session, model(), binding);
+    session.appendDiscoveryTurn([new HumanMessage('q'), new AIMessage('a')]);
+    session.settleDiscoveryTurn('q', 'a', { origin: '[s].[t]', walkCount: 2 }, false);
+    session.resultGraph = { nodeIds: ['[s].[t]'], edges: [], source: 'blackboard' };
+    session.commitPresentResultSuccess({
+      name: 'First', nodeIds: ['[s].[t]'],
+      aiMetadata: { createdAt: '2026-01-01T00:00:00.000Z', modelName: 'm', summary: 'First', description: 'About [s].[t].', highlightGroups: [], badges: [] },
+    });
+    session.enterCompleted();
+    session.appendFollowUpTurn('why', 'because');
+    expect(followupButtons(session)).not.toEqual([]);
+
+    bindModelToSession(session, model(), binding);
+
+    const { phase, resultGraph, presentationArtifact, lastDiscoveryOrigin } = session;
+    expect({ phase, resultGraph, presentationArtifact, lastDiscoveryOrigin }).toEqual({
+      phase: { kind: 'idle' }, resultGraph: null, presentationArtifact: null, lastDiscoveryOrigin: null,
+    });
+    expect(followupButtons(session)).toEqual([]);
+    expect([...session.getDiscoveryHistory(), ...session.getFollowUpHistory()]).toEqual([]);
   });
 
   it('unbinds to the state of a session without a model', () => {
