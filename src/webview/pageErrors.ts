@@ -2,9 +2,12 @@ import type { HostTransport } from '../ports';
 import { webLog } from '../utils/webLog';
 
 /** A standalone view's page reporters. A detail view can contain private object text. */
-export function listenForPageErrors(host: HostTransport, detail = false): () => void {
+export function listenForPageErrors(host: HostTransport, detail = false, page: Document['defaultView'] = window): () => void {
+  if (!page) return () => {};
+  const isPageError = (reason: unknown): reason is Error =>
+    reason instanceof page.Error || reason instanceof Error;
   const onError = (event: ErrorEvent) => {
-    if (!(event.error instanceof Error)) {
+    if (!isPageError(event.error)) {
       webLog(detail ? 'Detail' : 'Bridge', 'debug', detail ? 'Window notice' : `Window notice: ${event.message}`, host);
       return;
     }
@@ -15,13 +18,13 @@ export function listenForPageErrors(host: HostTransport, detail = false): () => 
   const onRejection = (event: PromiseRejectionEvent) => {
     const reason: unknown = event.reason;
     host.post({ type: 'error', source: 'unhandled-rejection',
-      error: detail ? '[Detail] Unhandled rejection' : reason instanceof Error ? reason.message : String(reason),
-      stack: !detail && reason instanceof Error ? reason.stack : undefined, timestamp: Date.now() });
+      error: detail ? '[Detail] Unhandled rejection' : isPageError(reason) ? reason.message : String(reason),
+      stack: !detail && isPageError(reason) ? reason.stack : undefined, timestamp: Date.now() });
   };
-  window.addEventListener('error', onError);
-  window.addEventListener('unhandledrejection', onRejection);
+  page.addEventListener('error', onError);
+  page.addEventListener('unhandledrejection', onRejection);
   return () => {
-    window.removeEventListener('error', onError);
-    window.removeEventListener('unhandledrejection', onRejection);
+    page.removeEventListener('error', onError);
+    page.removeEventListener('unhandledrejection', onRejection);
   };
 }

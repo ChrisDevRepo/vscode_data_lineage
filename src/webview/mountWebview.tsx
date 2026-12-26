@@ -46,16 +46,16 @@ function reportBootstrapFailure(host: HostTransport, surface: 'detail' | 'panel'
 }
 
 /**
- * Shared webview bootstrap: marks `root` as `ln-root` (the scope of the stylesheet's global
+ * Standalone webview bootstrap: marks `root` as `ln-root` (the scope of the stylesheet's global
  * rules) and mounts the lineage application (or the detail view) into it with the host
  * transport, page-level error reporting and crash recovery. Resolves once the first render is
- * scheduled, or the bootstrap failure is shown. The returned function disposes the mount and listeners.
+ * scheduled or the bootstrap failure is shown. Cleanup removes the mount and listeners.
  */
 export async function mountWebview(root: HTMLElement, options: WebviewOptions): Promise<() => void> {
   const { host, detail, shortcuts = DEFAULT_SHORTCUTS, loadHelpContent, ...appProps } = options;
   const hadRootClass = root.classList.contains('ln-root');
   root.classList.add('ln-root');
-  const stop = listenForPageErrors(host, detail);
+  const stop = listenForPageErrors(host, detail, root.ownerDocument.defaultView);
   let mounted: ReturnType<typeof createRoot> | undefined;
   let notice: HTMLElement | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
