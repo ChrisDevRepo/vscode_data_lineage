@@ -3515,12 +3515,37 @@ export class NavigationEngine {
     const origin = this.nodeMap.get(this.originNodeId!);
     const catalogTargets = new Set(this.tracer?.targetColumns.map(name => this.identifierKey(name)));
     const isComputed = (col: ColumnDef) => origin?.type === 'table' && col.extra === 'COMPUTED';
-    // Functions, date parts, types and strings are longer matches, so they equal no column name.
-    const name = ANY_IDENT.source;
+    const originColumns = catalogTargets.size ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined) : undefined;
+    const hierarchyTargets = new Set(originColumns?.filter(col => col.type.toLowerCase() === 'hierarchyid'
+      && catalogTargets.has(this.identifierKey(col.name))).map(col => this.identifierKey(col.name)));
+    const name = `(?:${ANY_IDENT.source}|"(?:""|[^"])+")`;
     const nonValueFirstArg = 'DATEADD|DATEDIFF|DATEDIFF_BIG|DATENAME|DATEPART|DATETRUNC|DATE_BUCKET|(?:TRY_)?CONVERT';
-    const noColumn = `(?:${nonValueFirstArg})\\s*\\(\\s*${name}|AS\\b\\s*${name}|(?:${name}\\s*\\.\\s*)*${name}\\s*\\(`;
-    const identRe = new RegExp(`${noColumn}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu');
-    const usesTarget = (formula = '') => joinSqlLines(formula).match(identRe)?.some(found => targets.has(this.columnKey(found)));
+    const noColumn = `(?:${nonValueFirstArg})\\s*\\(\\s*${name}|AS\\b\\s*${name}`;
+    const call = `(?<call>(?:${name}\\s*\\.\\s*)*${name})\\s*\\((?<emptyArgs>\\s*\\))?`;
+    const identRe = new RegExp(`${noColumn}|${call}|${PASS1_CLEANSE_RE.source}|${name}`, 'giu');
+    const usesTarget = (col: ColumnDef) => {
+      for (const match of joinSqlLines(col.computedExpression ?? '').matchAll(identRe)) {
+        const calledName = match.groups?.call;
+        if (!calledName) {
+          if (targets.has(this.columnKey(match[0]))) return true;
+          continue;
+        }
+        // SQL Server's hierarchyid.GetLevel() is instance-only, zero-argument and case-sensitive.
+        // SQL Server rejects the call as ambiguous when a like-named scalar function also exists.
+        if (!hierarchyTargets.size || !match.groups?.emptyArgs) continue;
+        const parts = splitSqlName(calledName).map(part => stripBrackets(part.trim()));
+        if (parts.length !== 2 || parts[1] !== 'GetLevel' || !hierarchyTargets.has(this.identifierKey(parts[0]))) continue;
+        const functionId = `${quoteIdentifier(parts[0])}.${quoteIdentifier(parts[1])}`;
+        if (this.nodeMap.get(this.identifierKey(functionId))?.type === 'function') continue;
+        const functionBound = col.expressionDependencies?.some(dep => {
+          if (dep.externalSource !== undefined) return false;
+          const ref = splitSqlName(dep.reference).map(part => this.identifierKey(stripBrackets(part)));
+          return ref.length === 2 && ref[0] === this.identifierKey(parts[0]) && ref[1] === this.identifierKey(parts[1]);
+        });
+        if (!functionBound) return true;
+      }
+      return false;
+    };
     const usesTargetColumn = (col: ColumnDef) => {
       if (!origin || !isComputed(col) || this.effectiveDirection() === 'upstream') return false;
       // Older DMV results may identify only the referenced object. Such rows do not say
@@ -3533,15 +3558,12 @@ export class NavigationEngine {
         if (parts[0] === this.identifierKey(origin.schema) && parts[1] === this.identifierKey(origin.name)
           && catalogTargets.has(parts[2])) return true;
       }
-      return !hasColumnReferences && usesTarget(col.computedExpression);
+      return !hasColumnReferences && usesTarget(col);
     };
-    const targetColumnDefaults = targets.size
-      ? getNodeColumns(this.originNodeId!, this.nodeMap, this.store ?? undefined)
-        ?.filter(col => catalogTargets.has(this.identifierKey(col.name))
-          ? col.defaultExpression || isComputed(col)
-          : usesTargetColumn(col))
-        .map(col => [presentColumnCompact(col), isComputed(col) && col.computedExpression].filter(Boolean).join(' AS '))
-      : undefined;
+    const targetColumnDefaults = originColumns?.filter(col => catalogTargets.has(this.identifierKey(col.name))
+      ? col.defaultExpression || isComputed(col)
+      : usesTargetColumn(col))
+      .map(col => [presentColumnCompact(col), isComputed(col) && col.computedExpression].filter(Boolean).join(' AS '));
     return {
       status: 'complete',
       ...(targetColumnDefaults?.length ? { targetColumnDefaults } : {}),
