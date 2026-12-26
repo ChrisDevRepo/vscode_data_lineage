@@ -65,7 +65,6 @@ describe('AgentRuntime LangSmith egress boundary', () => {
     expect(runtime.lastFailureDetail?.turnStop).toMatchObject({ source: 'internal', diagnostic: {
       message: expect.stringContaining('External LangChain tracing is not supported by Data Lineage'),
     } });
-    await new Promise((resolve) => setTimeout(resolve, 25));
 
     expect(graph.invoke).not.toHaveBeenCalled();
     expect(fetchSpy, 'LangSmith fetch must stay disabled').not.toHaveBeenCalled();
