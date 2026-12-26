@@ -1,4 +1,4 @@
-/** Pure MissionSpec + RuntimeFrame entry routing. No natural-language interpretation lives here. */
+/** Pure mission and session entry routing. No natural-language interpretation lives here. */
 import type { AgentExecutionTrigger } from './state';
 
 /** Initial agent stage derived from semantic intent and physical UI/command triggers. */

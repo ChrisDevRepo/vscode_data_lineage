@@ -165,7 +165,7 @@ export class AiSession {
 
   /** The active state machine controlling the exploration loop (hop-by-hop). */
   public stateMachine: NavigationEngine | null = null;
-  /** Latest AI/user-refined proposal awaiting approval; never an active RuntimeFrame. */
+  /** Latest AI/user-refined proposal awaiting approval. */
   public pendingExploration: PendingExplorationProposal | null = null;
   private proposalRevisionCounter = 0;
   public resultGraph: ResultGraph | null = null;

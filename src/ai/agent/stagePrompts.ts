@@ -84,7 +84,7 @@ function assemblePhaseSystem(
   return [buildHostStageSystemPrompt(stage, ctx, analysisMode), ...blocks].filter(Boolean).join('\n');
 }
 
-/** Stage system prompt plus the YAML + memory provenance used by the InstructionPlan compiler. */
+/** Stage system prompt and the YAML and memory sections its builder included. */
 export interface StageSystemInstruction {
   /** Complete system prompt shipped to the model. */
   readonly system: string;

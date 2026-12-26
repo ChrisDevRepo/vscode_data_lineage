@@ -32,7 +32,6 @@ import {
 } from '../support/text';
 import type {
   GeneratedToolCall,
-  InstructionContext,
   SingleGenerationModelPort,
   ModelToolChoice,
 } from '../model/modelPort';
@@ -236,8 +235,6 @@ interface ToolGenerationAttemptInput {
   readonly signal?: AbortSignal;
   /** Stable phase label used by lifecycle logs. */
   readonly phase: string;
-  /** Derived instruction provenance attached to model-call evidence. */
-  readonly instructionContext?: InstructionContext;
   readonly priorObservations?: readonly ToolAttemptObservation[];
   readonly priorState?: ToolPhaseAttemptState;
   /**
@@ -680,34 +677,6 @@ async function dispatchRegistryTool(
   }
 }
 
-/**
- * Executes one provider generation and dispatches its valid calls in provider order.
- *
- * @param plan - Immutable phase-filtered tool-generation plan compiled by LangGraph.
- * @param options - Existing phase counters and transcript, and optional secret-safe debug sink.
- * @returns Compact attempt evidence; never a provider transcript or a retry decision.
- */
-export async function executeToolAttempt(
-  model: SingleGenerationModelPort,
-  plan: ConverseInstructionPlan,
-  options: ToolAttemptExecutionOptions,
-): Promise<ToolAttemptResult> {
-  const priorState = options.priorState;
-  return executeToolGenerationAttempt(model, {
-    ...plan.input,
-    messages: [...plan.input.messages, ...(priorState?.messages ?? [])],
-    phase: plan.frame.phase,
-    instructionContext: plan.context,
-    logger: options.logger,
-    configuredSecrets: options.configuredSecrets,
-    traceSyntheticRejection: options.traceSyntheticRejection,
-    presentResultRepairDraftContext: options.presentResultRepairDraftContext,
-    onToolCallNotation: options.onToolCallNotation,
-    priorObservations: priorState?.observations,
-    priorState,
-  });
-}
-
 /** The varying half of one synthesized rejection; everything else follows the shared contract. */
 interface SynthesizedRejectionSpec {
   readonly toolName: string;
@@ -1013,10 +982,18 @@ async function dispatchToolCallBatch(loop: ToolCallDispatchLoopInput): Promise<T
  *
  * @throws When the model port records more or fewer than one provider call for this attempt.
  */
-async function executeToolGenerationAttempt(
+export async function executeToolAttempt(
   model: SingleGenerationModelPort,
-  input: ToolGenerationAttemptInput,
+  plan: ConverseInstructionPlan,
+  options: ToolAttemptExecutionOptions,
 ): Promise<ToolAttemptResult> {
+  const prior = options.priorState;
+  const input: ToolGenerationAttemptInput = {
+    ...plan.input,
+    ...options,
+    messages: [...plan.input.messages, ...(prior?.messages ?? [])],
+    priorObservations: prior?.observations,
+  };
   const beforeCalls = model.modelCalls;
   assertToolPairingWellFormed(input.messages);
   const tools = modelToolDefinitions(input.registry);
@@ -1027,7 +1004,6 @@ async function executeToolGenerationAttempt(
     toolChoice: input.toolChoice,
     signal: input.signal,
     phase: input.phase,
-    instructionContext: input.instructionContext,
   });
   const providerCalls = model.modelCalls - beforeCalls;
   if (providerCalls > 1) {

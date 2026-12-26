@@ -67,7 +67,6 @@ import { buildSmCompletionEnvelope } from '../prompting/smPrompts';
 import { StructuredOutputError } from '../providers/structuredOutput';
 import {
   compileInstructionPlan,
-  executeInstructionPlan,
   explorationFacts,
   type ConversePlanDraft,
   type ConverseInstructionPlan,
@@ -568,14 +567,14 @@ export function buildAgentGraph(
   Promise<z.infer<typeof EntryDetectionSchema> & { answersQuestion?: boolean } | null> => {
     const callsBefore = deps.model.modelCalls;
     try {
-      return await executeInstructionPlan(deps.model, compileInstructionPlan({
-        kind: 'structured',
+      return await deps.model.generateStructured({
         phase: 'detect_entry',
-        contract: { id: 'entry_detection', schema: open ? OpenTraceReplySchema : EntryDetectionSchema },
+        schemaId: 'entry_detection',
+        schema: open ? OpenTraceReplySchema : EntryDetectionSchema,
         messages: [...(open ? [modelUserMessage(open.text), modelAssistantMessage(open.question)] : []), modelUserMessage(prompt)],
         system: buildEntryDetectorSystemPrompt({ ...ctx, definitions: deps.getSession().outputDefinitions }),
         signal: deps.signal,
-      }));
+      });
     } catch (error) {
       if (!(error instanceof StructuredOutputError)) throw error;
       deps.reportLifecycle?.({ type: 'classification-rejected', category: 'answer_format' });
@@ -646,15 +645,14 @@ export function buildAgentGraph(
     if (held) {
       let action: 'approve' | 'change' | 'cancel' | 'other';
       try {
-        const classified = await executeInstructionPlan(deps.model, compileInstructionPlan({
-          kind: 'structured',
+        const classified = await deps.model.generateStructured({
           phase: 'detect_entry',
-          contract: { id: 'gate_reply', schema: GateReplySchema },
-          facts: { memorySections: [] },
+          schemaId: 'gate_reply',
+          schema: GateReplySchema,
           messages: [modelUserMessage(buildGateReplyUserPrompt(escapePromptText(held.gate.detail), escapePromptText(state.prompt)))],
           system: buildGateReplySystemPrompt(),
           signal: deps.signal,
-        }));
+        });
         action = classified.action;
       } catch (error) {
         if (!(error instanceof StructuredOutputError)) throw error;
@@ -728,7 +726,7 @@ export function buildAgentGraph(
       onToolResult: (tool, _input, _isError, rejection) => {
         if (tool === 'lineage_get_scope_bundle') scopeRefusal = rejection;
       },
-      facts: { templateKeys: discoveryInstruction.templateKeys, memorySections: [...discoveryInstruction.memorySections, 'conversation_history'] },
+
       messages,
       system: discoveryInstruction.system,
       controls: ['gate', 'reroute'],
@@ -787,7 +785,7 @@ export function buildAgentGraph(
         stage: { kind: 'sm_entry' },
         registry: deps.registry,
         callContext: { ctStartBinding: ctStartBinding ?? turnCtStartBinding(sess, null) },
-        facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns, { memorySections: ['conversation_history'] }),
+        facts: explorationFacts(targetColumns?.length ? 'ct' : 'bb', targetColumns),
         messages,
         system: buildSmEntrySystemPrompt(getCtx(state), targetColumns, discoveryBudget, state.resolvedOrigin, state.entryTask, declaredColumns),
         sink: deps.sink,
@@ -906,7 +904,7 @@ export function buildAgentGraph(
       registry: deps.registry,
       callContext: { ctStartBinding: refinementBinding },
       toolSchemaOverrides: new Map([['lineage_start_exploration', StartExplorationRefineProviderInputSchema]]),
-      facts: explorationFacts(effectiveMode, effectiveTargets, { memorySections: ['conversation_history', 'scope_summary'] }),
+      facts: explorationFacts(effectiveMode, effectiveTargets),
       messages,
       system: buildGateRefineSystemPrompt(getCtx(state)),
       sink: deps.sink,
@@ -1077,11 +1075,7 @@ export function buildAgentGraph(
       kind: 'converse',
       stage: activeStage,
       registry: deps.registry,
-      facts: explorationFacts(hopMode, hopMode === 'ct' ? engine.currentTargetColumns ?? undefined : undefined, {
-        classification,
-        templateKeys: [...systemInstruction.templateKeys, ...hopInstruction.templateKeys],
-        memorySections: [...systemInstruction.memorySections, ...hopInstruction.memorySections],
-      }),
+      facts: explorationFacts(hopMode, hopMode === 'ct' ? engine.currentTargetColumns ?? undefined : undefined, { classification }),
       messages: inputMessages,
       system: systemInstruction.system,
       sink: deps.sink,
@@ -1232,11 +1226,7 @@ export function buildAgentGraph(
 
     const attempt = await executeStandardPhaseAttempt(priorAttempt, 'synthesis', {
       stage: { kind: 'synthesis' },
-      facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, {
-        classification,
-        templateKeys: synthesisInstruction.templateKeys,
-        memorySections: [...synthesisInstruction.memorySections, 'detail_slots', 'node_states'],
-      }),
+      facts: explorationFacts(engine.currentAnalysisMode, engine.currentTargetColumns ?? undefined, { classification }),
       messages,
       system: synthesisInstruction.system,
       toolChoice: 'required',
@@ -1284,7 +1274,6 @@ export function buildAgentGraph(
       stage: { kind: 'completed' },
       toolSchemaOverrides: new Map<string, z.ZodType>([['lineage_start_exploration', StartExplorationHandoffProviderInputSchema],
         ['lineage_present_result', presentResultSchemaForPhase('completed', columnTrace)]]),
-      facts: { memorySections: ['conversation_history'] },
       messages,
       system: buildHostStageSystemPrompt('completed', getCtx(state), columnTrace ? 'ct' : 'bb'),
       controls: ['reroute', 'refusal'],

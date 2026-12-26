@@ -6,7 +6,7 @@
  */
 import type { ModelPort } from '../../model/modelPort';
 import { modelUserMessage } from '../../model/modelPort';
-import { compileInstructionPlan, executeInstructionPlan, explorationFacts } from '../../agent/instructionPlan';
+import { explorationFacts } from '../../agent/instructionPlan';
 import { buildDiscoverySummaryComposePrompt } from '../../prompting/prompts';
 import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from '../../prompting/outputDefinitions';
 import type { NavigationEngine } from '../../sm/smBase';
@@ -26,7 +26,7 @@ import type { Logger } from '../../../utils/log';
  * @param engine - Unpublished preview engine initialized from the proposal under review.
  */
 export async function composeDiscoverySummaryText(
-  model: Pick<ModelPort, 'generateStructured' | 'completeText'>,
+  model: Pick<ModelPort, 'completeText'>,
   signal: AbortSignal | undefined,
   logger: Logger | undefined,
   lastDiscoveryQuestion: string,
@@ -40,30 +40,26 @@ export async function composeDiscoverySummaryText(
     const filters = scope.activeFilters;
     const analysisMode = engine.currentAnalysisMode;
     const targetColumns = analysisMode === 'ct' ? (engine.currentTargetColumns ?? undefined) : undefined;
+    const approved = explorationFacts(analysisMode, targetColumns);
     const contractSummary = [
       `- origin: ${engine.currentOrigin ?? '(unset)'}`,
       `- scope: ${scope.scopeCount} nodes`,
       `- direction: ${engine.currentDirection}`,
       `- analysisMode: ${analysisMode}`,
-      ...(analysisMode === 'ct' ? [`- targetColumns: ${(targetColumns ?? []).join(', ')}`] : []),
+      ...(approved.analysisMode === 'ct' ? [`- targetColumns: ${approved.targetColumns.join(', ')}`] : []),
       `- excludeTypes: ${filters.types.length ? filters.types.join(', ') : '(none)'}`,
       `- excludeSchemas: ${filters.schemas.length ? filters.schemas.join(', ') : '(none)'}`,
       `- excludeNodeIds: ${filters.nodeIds.length ? filters.nodeIds.join(', ') : '(none)'}`,
       `- classification: ${classification}`,
     ].join('\n');
-    const memo = await executeInstructionPlan(model, compileInstructionPlan({
-      kind: 'text',
+    const memo = await model.completeText({
       phase: 'compose',
       system: definitions.discovery_summary_system,
-      facts: explorationFacts(analysisMode, targetColumns, {
-        classification,
-        memorySections: ['discovery_question', 'discovery_answer', 'approved_contract'],
-      }),
       messages: [modelUserMessage(buildDiscoverySummaryComposePrompt(
         lastDiscoveryQuestion, lastDiscoveryAnswer, contractSummary, definitions,
       ))],
       signal,
-    }));
+    });
     if (!memo) {
       logger?.warn('[DiscoveryHandoff] status=degraded reason=blank_summary');
       return undefined;

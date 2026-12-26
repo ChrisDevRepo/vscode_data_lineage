@@ -126,26 +126,6 @@ export function isPortCancellation(error: unknown): boolean {
   return error instanceof ModelPortError && error.code === 'cancelled';
 }
 
-/** Model-facing context used to audit which instruction fragments reached a generation. */
-export interface InstructionContext {
-  /** Which generation shape the audit describes — structured, converse (tool-capable), or text. */
-  readonly kind: 'structured' | 'converse' | 'text';
-  /** Approved engine analysis mode: `'bb'` whole-object exploration or `'ct'` column trace. */
-  readonly analysisMode?: 'bb' | 'ct';
-  /** Locked question classification in force for the turn. */
-  readonly classification?: 'business' | 'technical' | 'both';
-  /** Origin columns being traced; present only in `'ct'` mode. */
-  readonly targetColumns?: readonly string[];
-  /** Shipped output-template keys rendered into the instruction. */
-  readonly templateKeys: readonly string[];
-  /** Memory section identifiers included in the prompt context. */
-  readonly memorySections: readonly string[];
-  /** Names of tools offered to this generation; empty for structured and text kinds. */
-  readonly toolNames: readonly string[];
-  /** Identifier of the structured-output contract, present for structured generations. */
-  readonly schemaId?: string;
-}
-
 /** Provider-neutral tool metadata supplied to a tool-capable generation. */
 export interface ModelToolDefinition {
   readonly name: string;
@@ -172,8 +152,6 @@ export interface ToolGenerationInput {
   readonly signal?: AbortSignal;
   /** Graph phase label carried into diagnostics and trace records. */
   readonly phase: string;
-  /** Optional audit context naming which instruction fragments reached this generation. */
-  readonly instructionContext?: InstructionContext;
   /** Optional streaming callback invoked with each incremental text fragment. */
   readonly onTextDelta?: (text: string) => void;
 }
@@ -289,7 +267,8 @@ export interface GenerateStructuredInput<T> {
   readonly signal?: AbortSignal;
   /** Optional graph phase label for diagnostics. */
   readonly phase?: string;
-  readonly instructionContext?: InstructionContext;
+  /** Structured contract name included in provider diagnostics. */
+  readonly schemaId?: string;
 }
 
 /** Input contract for one text-only completion. */
@@ -301,7 +280,6 @@ export interface CompleteTextInput {
   readonly signal?: AbortSignal;
   /** Optional graph phase label for diagnostics. */
   readonly phase?: string;
-  readonly instructionContext?: InstructionContext;
 }
 
 /** Request-scoped model port that permits exactly one tool-capable generation at a time. */

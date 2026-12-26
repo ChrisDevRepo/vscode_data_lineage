@@ -337,7 +337,7 @@ export class ProviderModelPort implements ModelPort {
       tools: [],
       signal: input.signal,
       phase: input.phase,
-      structured: { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.instructionContext?.schemaId },
+      structured: { name: STRUCTURED_OUTPUT_TOOL, description: jsonReply ? STRUCTURED_OUTPUT_FORMAT_DESCRIPTION : STRUCTURED_OUTPUT_TOOL_DESCRIPTION, schema: outputSchema, schemaId: input.schemaId },
     }, report);
     this.logUsage({ phase: input.phase, finishReason, text: message.text, toolCalls: toolCalls.length, startedAt, fitFields, usage });
     const hasExtraCalls = jsonReply
