@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { changedIn, defaultRemoteBase } from './git-changes.mjs';
 import { classifyFastGate, stepOutcome } from './gate-status.mjs';
 import { nodeBin, npmCommand } from './npm-launcher.mjs';
 
@@ -67,30 +68,6 @@ const PHASE_3_ARTIFACT_CHECKS = [
   { name: 'third-party notices current', cmd: nodeBin, args: ['scripts/generate-third-party-notices.mjs', '--check'] },
 ];
 
-/** Collects repo-relative changed files against `baseRef` (plus dirty working-tree paths). Returns `null` when either Git read fails. */
-function changedFilesSince(baseRef = 'HEAD~1') {
-  const tryGit = (...args) => {
-    try { return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); }
-    catch { return null; }
-  };
-  const diff = tryGit('diff', '--name-only', '--no-renames', '-z', '--end-of-options', `${baseRef}...HEAD`, '--');
-  const status = tryGit('status', '--porcelain', '-z', '--untracked-files=all');
-  if (diff === null || status === null) return null;
-  const committed = diff.split('\0');
-  const statusTokens = status.split('\0');
-  const dirty = [];
-  for (let i = 0; i < statusTokens.length; i += 1) {
-    const entry = statusTokens[i];
-    if (!entry) continue;
-    const code = entry.slice(0, 2);
-    dirty.push(entry.slice(3));
-    if ((code.includes('R') || code.includes('C')) && statusTokens[i + 1]) {
-      dirty.push(statusTokens[++i]);
-    }
-  }
-  return [...new Set([...committed, ...dirty].map((s) => s.trim()).filter(Boolean))];
-}
-
 function parseArgs(argv) {
   const fast = argv.includes('--fast');
   const baseIdx = argv.indexOf('--base');
@@ -105,9 +82,9 @@ function parseArgs(argv) {
   return { fast, base: undefined };
 }
 
-function buildFastPlan(base) {
-  const changed = changedFilesSince(base);
-  if (changed === null) return { full: true, reason: `could not determine changes against ${base ?? 'HEAD~1'}`, phases: [] };
+function buildFastPlan(base = defaultRemoteBase(process.cwd())) {
+  const changed = changedIn(process.cwd(), base);
+  if (changed === null) return { full: true, reason: `could not determine changes against ${base ?? 'remote branch'}`, phases: [] };
   const plan = classifyFastGate(changed);
   if (plan.full) return { full: true, reason: plan.reason, phases: [] };
   if (plan.domains.length === 0 || plan.domains.every((d) => d === 'docs')) {
@@ -117,8 +94,8 @@ function buildFastPlan(base) {
   const existingLint = plan.lintFiles.filter((file) => existsSync(file));
   const phase1 = [
     npmRun('typecheck', 'typecheck'),
-    ...(changed.some((f) => f.startsWith('tests/unit/')) ? [npmRun('typecheck:tests', 'typecheck:tests')] : []),
-    ...(changed.some((f) => f.startsWith('tests/harness/')) ? [npmRun('typecheck:harness', 'typecheck:harness')] : []),
+    ...(changed.some((f) => f.startsWith('src/') || f.startsWith('tests/unit/')) ? [npmRun('typecheck:tests', 'typecheck:tests')] : []),
+    ...(changed.some((f) => f.startsWith('src/') || f.startsWith('tests/harness/')) ? [npmRun('typecheck:harness', 'typecheck:harness')] : []),
     ...(existingLint.length > 0 ? [{ name: `lint (${existingLint.length} changed file(s))`, cmd: nodeBin, args: ['node_modules/eslint/bin/eslint.js', ...existingLint] }] : []),
     ...HYGIENE_STEPS,
   ];

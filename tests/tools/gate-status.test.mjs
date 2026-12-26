@@ -132,7 +132,7 @@ test('classifyFastGate scopes domains and escalates shared contracts and unknown
   assert.deepEqual(classifyFastGate(['docs/README.md', 'CHANGELOG.md']), { full: false, domains: ['docs'], lintFiles: [], reason: 'domain-scoped fast gate' });
   assert.deepEqual(classifyFastGate(['src/ai/sm/smBase.ts', 'src/components/Graph.tsx']).domains, ['ai', 'webview']);
   assert.deepEqual(classifyFastGate(['src/host-vscode/webview/index.tsx']).domains, ['host', 'webview']);
-  for (const file of ['src/engine/types.ts', 'src/engine/shared/bridgeContract.ts', 'src/engine/shared/chatContract.ts', 'src/engine/shared/explorationDepthContract.ts', 'src/utils/sql.ts', 'package.json', 'tests/tools/gate.mjs', 'something/new.ts']) {
+  for (const file of ['src/configCore.ts', 'src/engine/shared/sqlSpans.ts', 'src/engine/shared/lineageTrace.ts', 'src/engine/types.ts', 'src/engine/shared/bridgeContract.ts', 'src/engine/shared/chatContract.ts', 'src/engine/shared/explorationDepthContract.ts', 'src/utils/sql.ts', 'package.json', 'tests/tools/gate.mjs', 'something/new.ts']) {
     assert.equal(classifyFastGate([file]).full, true, file);
   }
 });

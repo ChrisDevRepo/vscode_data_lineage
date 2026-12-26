@@ -43,6 +43,8 @@ const FULL_GATE_PATTERNS = [
   /^knip\./,
   /^src\/engine\/types\.ts$/,
   /^src\/engine\/shared\/[^/]+Contract\.ts$/,
+  /^src\/configCore\.ts$/,
+  /^src\/engine\/shared\/(?:modelSchemas|modelFilters|columnFacts|graphNodeAttributes|lineageTrace|nodeIdResolution|objectDetail|sqlSpans|sqlRegex|sqlIdentifier)\.ts$/,
   /^src\/ports\.ts$/,
   /^src\/utils\//,
   /^tests\/tools\//,
