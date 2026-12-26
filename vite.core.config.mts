@@ -2,6 +2,7 @@ import { defineConfig, esmExternalRequirePlugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { coreChatBuild } from './scripts/core-chat-build.mjs';
+import { isBuiltin } from 'node:module';
 import { resolve } from 'node:path';
 
 const external = [/^react(?:-dom)?(?:\/|$)/, 'graphology', 'zod'];
@@ -17,7 +18,7 @@ export default defineConfig({
         if (source === 'node:crypto' && importer === resolve('src/engine/modelBuilder.ts')) {
           return resolve('src/core/externalFileHash.browser.ts');
         }
-        if (source.startsWith('node:')) this.error(`The browser package cannot use ${source}, imported by ${importer}.`);
+        if (isBuiltin(source)) this.error(`The browser package cannot use ${source}, imported by ${importer}.`);
       },
     },
   ],

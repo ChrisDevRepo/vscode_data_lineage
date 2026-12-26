@@ -32,7 +32,7 @@ import {
 import type { HostEnvironment, HostFetch } from '../../ports';
 import {
   ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION, ANTHROPIC_ADAPTIVE_THINKING,
-  ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicStrictSchemaRefused,
+  ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicBetas, anthropicStrictSchemaRefused,
 } from './anthropicProtocol';
 import { azureEndpoint, effortOf, levelOf, outputCap, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, hostRoutes } from './hostRoutes';
@@ -291,8 +291,8 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, streami
     ...retryPolicyOf(retries),
     ...level,
     ...(Object.keys(outputConfig).length > 0 ? { outputConfig } : {}),
-    // A task budget makes the class send its own beta header, which replaces the client's.
-    ...(level.thinking && isRecord(written) && written.task_budget ? { betas: [ANTHROPIC_THINKING_BINDING_BETA] } : {}),
+    // With `betas` the class sends its own beta header, which replaces the client's.
+    ...(isRecord(written) && written.task_budget ? { betas: anthropicBetas(level.thinking, true) } : {}),
     // Without `max_tokens` in the entry none is sent, not a default cap of the class.
     invocationKwargs: { max_tokens: undefined, ...rest },
     // The SDK refuses a plain request whose output cap could run past ten minutes unless the

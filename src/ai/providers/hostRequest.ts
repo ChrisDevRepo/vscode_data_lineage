@@ -3,10 +3,9 @@ import { z } from 'zod';
 import {
   ANTHROPIC_ADAPTIVE_THINKING,
   ANTHROPIC_BETA_HEADER,
-  ANTHROPIC_TASK_BUDGET_BETA,
-  ANTHROPIC_THINKING_BINDING_BETA,
   ANTHROPIC_VERSION,
   ANTHROPIC_VERSION_HEADER,
+  anthropicBetas,
 } from './anthropicProtocol';
 import { DEFAULT_EFFORT, effortOf, isAppFilledKey, isCredentialOption, levelOf, type NamedModelEntry } from './modelEntries';
 import { isRecord } from '../../utils/isRecord';
@@ -144,7 +143,7 @@ export function hostRequestHeaders(
   if (entry.provider === 'anthropic') {
     headers[ANTHROPIC_VERSION_HEADER] = ANTHROPIC_VERSION;
     const { thinking, output_config: output } = validated.body ?? {};
-    const betas = [thinking && ANTHROPIC_THINKING_BINDING_BETA, isRecord(output) && output.task_budget && ANTHROPIC_TASK_BUDGET_BETA].filter(Boolean);
+    const betas = anthropicBetas(thinking, isRecord(output) && output.task_budget);
     if (betas.length) headers[ANTHROPIC_BETA_HEADER] = betas.join(',');
   }
   return headers;

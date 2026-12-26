@@ -3,8 +3,13 @@ export const ANTHROPIC_VERSION_HEADER = 'anthropic-version';
 export const ANTHROPIC_VERSION = '2026-10-21';
 export const ANTHROPIC_BETA_HEADER = 'anthropic-beta';
 export const ANTHROPIC_THINKING_BINDING_BETA = 'thinking-binding-controls-2026-08-01';
-/** The beta `ChatAnthropic` sends for `output_config.task_budget`. */
-export const ANTHROPIC_TASK_BUDGET_BETA = 'task-budgets-2026-03-13';
+const ANTHROPIC_TASK_BUDGET_BETA = 'task-budgets-2026-03-13';
+
+/** The betas of a request with these fields; `ChatAnthropic` knows the budget's for one model. */
+export const anthropicBetas = (thinking: unknown, taskBudget: unknown): string[] => [
+  ...(thinking ? [ANTHROPIC_THINKING_BINDING_BETA] : []),
+  ...(taskBudget ? [ANTHROPIC_TASK_BUDGET_BETA] : []),
+];
 
 export const ANTHROPIC_ADAPTIVE_THINKING = Object.freeze({
   type: 'adaptive',
