@@ -10,7 +10,7 @@ import { createLoadLifecycle } from '../../../src/bridge/connectors/lifecycle';
 import { createProjectLoadHandlers } from '../../../src/bridge/connectors/projectLoad';
 import { createLoadHandlers } from '../../../src/bridge/handlers/load';
 import { createProjectHandlers } from '../../../src/bridge/handlers/projects';
-import { createSettingsHandlers } from '../../../src/bridge/handlers/settings';
+import { createSettingsHandlers, formatDebugDump } from '../../../src/bridge/handlers/settings';
 import type { HandlerPorts, HandlerState } from '../../../src/bridge/host';
 import type { HostToUiMsg } from '../../../src/engine/shared/bridgeContract';
 import type { SettingReader } from '../../../src/configCore';
@@ -100,11 +100,22 @@ describe('a host that omits capability groups', () => {
 
   it('saves and deletes a view without a run memory store, and warns of nothing', async () => {
     const warn = vi.fn();
-    const { ports, state } = setup({ channel: { ...channel, warn } });
+    const project = createProject('P1', { type: 'dacpac', path: 'x.dacpac', displayName: 'x', schemas: ['dbo'] });
+    let current: ProjectStore = { schemaVersion: 1, lastOpenedId: project.id, projects: [project] };
+    const { ports, state } = setup({
+      channel: { ...channel, warn },
+      store: { load: () => current, save: async (next) => { current = next; } },
+    });
     const handlers = createProjectHandlers(state, ports);
-    const profile = { id: 'v1', name: 'View', createdAt: '2026-01-01T00:00:00Z' } as Parameters<typeof handlers['save-view']>[0]['profile'];
-    await handlers['save-view']({ type: 'save-view', projectId: 'p1', profile });
-    await handlers['delete-view']({ type: 'delete-view', projectId: 'p1', profileId: 'v1' });
+    const profile = {
+      id: 'v1', name: 'View', createdAt: '2026-01-01T00:00:00Z',
+      filter: {
+        schemas: ['dbo'], types: ['table'], searchTerm: '', hideIsolated: false,
+        focusSchemas: [], showExternalRefs: true, externalRefTypes: ['file', 'db'], exclusionPatterns: [],
+      },
+    } satisfies Parameters<typeof handlers['save-view']>[0]['profile'];
+    await handlers['save-view']({ type: 'save-view', projectId: project.id, profile });
+    await handlers['delete-view']({ type: 'delete-view', projectId: project.id, profileId: 'v1' });
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -208,5 +219,142 @@ describe('the webview error toast', () => {
     const pointed = setup({ diagnosticsPointer: 'see the "X" Output channel for details' });
     await createSettingsHandlers(pointed.state, pointed.ports).error(frame);
     expect(pointed.toasts).toEqual(['Data Lineage encountered an unexpected error — see the "X" Output channel for details.']);
+  });
+
+  it('does not claim reload for a detail-panel error boundary', async () => {
+    const { ports, state, toasts } = setup({
+      panel: { openSettings: vi.fn(), reload: vi.fn(), canReload: () => true },
+    });
+    const settings = createSettingsHandlers(state, ports);
+    const panel = { setTitle() {}, reveal() {}, dispose() {}, post: vi.fn(async () => true) };
+    let onMessage!: (raw: unknown) => Promise<void>;
+    const withPanel = { ...ports, detail: { open: (_t: string, h: (raw: unknown) => Promise<void>) => { onMessage = h; return panel; } } };
+    createDetailHandlers(state, withPanel, settings)['show-detail']({ type: 'show-detail' });
+    await onMessage({ type: 'error', error: 'boom', source: 'error-boundary', componentStack: 'at C\nPassword=Secret99' });
+    expect(toasts).toEqual(['Data Lineage encountered an unexpected error.']);
+    const dump = formatDebugDump({ version: '1', buildStamp: 'b', hostName: 'H', hostVersion: '1', platform: 'p', settings: () => ({}) }, state.getSession);
+    expect(dump).not.toContain('Secret99');
+  });
+});
+
+describe('bridge regression guards', () => {
+  it('clears cachedDacpac once a model is installed and refuses cross-project store mutations', async () => {
+    const dbProject = createProject('Live DB', { type: 'database', connectionInfo: { server: 's', database: 'd' }, sourceName: 's / d', schemas: ['dbo'] });
+    let current: ProjectStore = { schemaVersion: 1, lastOpenedId: dbProject.id, projects: [dbProject] };
+    const clearSpy = vi.fn(async () => {});
+    const { ports, state } = setup({
+      host: {
+        postMessage: async () => true,
+        getConfiguration: () => ({ get: ((_k: string, f?: unknown) => f) as SettingReader['get'] }),
+        getGlobalState: () => ({ get: () => undefined, update: clearSpy, keys: () => [] }),
+      },
+      store: { load: () => current, save: async (next) => { current = next; } },
+    });
+    state.cachedDacpac = { preview: { schemas: [], totalObjects: 0 }, elements: [], dspName: '', identifierCaseSensitive: false };
+    createLoadLifecycle(state, ports).installModel({ nodes: [], edges: [], schemas: [], neighborIndex: {}, catalog: {} }, { sourceLabel: 'dacpac' });
+    expect(state.cachedDacpac).toBeNull();
+
+    const projects = createProjectHandlers(state, ports);
+    await projects['save-project']({
+      type: 'save-project',
+      project: { id: dbProject.id, name: 'Clobber', createdAt: dbProject.createdAt, updatedAt: dbProject.updatedAt, connection: { type: 'dacpac', path: 'x.dacpac', displayName: 'x', schemas: [] } },
+    });
+    expect(current.projects[0].connection.type).toBe('database');
+    await projects['delete-view']({ type: 'delete-view', projectId: 'missing', profileId: 'other-id' });
+    expect(clearSpy).not.toHaveBeenCalled();
+    const saveSpy = vi.fn(async () => {});
+    const storeSaveSpy = vi.fn(async (next: ProjectStore) => { current = next; });
+    const p2 = setup({
+      host: {
+        postMessage: async () => true,
+        getConfiguration: () => ({ get: ((_k: string, f?: unknown) => f) as SettingReader['get'] }),
+        getGlobalState: () => ({ get: () => undefined, update: saveSpy, keys: () => [] }),
+      },
+      store: { load: () => current, save: storeSaveSpy },
+    });
+    await createProjectHandlers(p2.state, p2.ports)['save-view']({
+      type: 'save-view', projectId: 'missing',
+      profile: {
+        id: 'v1', name: 'View', createdAt: '2026-01-01T00:00:00Z',
+        filter: { schemas: ['dbo'], types: ['table'], searchTerm: '', hideIsolated: false, focusSchemas: [], showExternalRefs: true, externalRefTypes: ['file', 'db'], exclusionPatterns: [] },
+      },
+    });
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(storeSaveSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not persist a db-visualize project when phase 2 fails', async () => {
+    const save = vi.fn(async () => {});
+    const { ports, state, posted } = setup({
+      db: {
+        loadQueries: async () => [],
+        connect: async () => { throw new Error('phase 2 failed'); },
+      },
+      store: { load: () => ({ schemaVersion: 1, lastOpenedId: null, projects: [] }), save },
+    });
+    state.previewConnectionInfo = { server: 's', database: 'd' };
+    await createLoadHandlers(state, ports)['db-visualize']({ type: 'db-visualize', schemas: ['dbo'], projectName: 'Unsaved' });
+    expect(save).not.toHaveBeenCalled();
+    expect(posted.some((m) => m.type === 'projects-list')).toBe(false);
+    expect(posted.some((m) => m.type === 'load-error')).toBe(true);
+  });
+
+  it('does not emit load-error when post-load DACPAC store update throws', async () => {
+    const path = rootPath('assets/demo.dacpac');
+    const project = createProject('Saved', { type: 'dacpac', path, displayName: 'demo', schemas: ['dbo'] });
+    const file = { path, read: () => readFile(path) };
+    const { ports, state, posted } = setup({
+      store: { load: () => ({ schemaVersion: 1, lastOpenedId: project.id, projects: [project] }), save: async () => { throw new Error('disk full'); } },
+      dacpacs: { pick: async () => file, file: () => file, demo: () => file, isNotFound: () => false },
+    });
+    await createLoadHandlers(state, ports)['load-project']({ type: 'load-project', id: project.id });
+    expect(posted.some((m) => m.type === 'model-loaded')).toBe(true);
+    expect(posted.some((m) => m.type === 'load-error')).toBe(false);
+  });
+
+  it('aborts an earlier table-stats-request when superseded by a second request', async () => {
+    const signals: AbortSignal[] = [];
+    const { ports, state } = setup({
+      db: {
+        loadQueries: async () => [],
+        connect: async (_info, signal) => {
+          if (signal) signals.push(signal);
+          return new Promise(() => {});
+        },
+      },
+    });
+    const panel = { setTitle() {}, reveal() {}, dispose() {}, post: async () => true };
+    let onMessage!: (raw: unknown) => Promise<void>;
+    const withPanel = { ...ports, detail: { open: (_t: string, h: (raw: unknown) => Promise<void>) => { onMessage = h; return panel; } } };
+    const sess = state.getSession();
+    sess.isDbSession = true;
+    sess.modelConnectionInfo = { server: 's', database: 'd' };
+    sess.model = { nodes: [{ id: '[dbo].[T]', schema: 'dbo', name: 'T', fullName: '[dbo].[T]', type: 'table', columns: [{ name: 'a', type: 'int', nullable: 'NULL', extra: '' }] }], edges: [], schemas: [], neighborIndex: {}, catalog: {} };
+    await createDetailHandlers(state, withPanel, { log: vi.fn(), error: vi.fn(), 'show-warning': vi.fn() })['show-detail']({ type: 'show-detail' });
+    void onMessage({ type: 'table-stats-request', schema: 'dbo', objectName: 'T', mode: 'standard' });
+    await Promise.resolve();
+    void onMessage({ type: 'table-stats-request', schema: 'dbo', objectName: 'T', mode: 'standard' });
+    await Promise.resolve();
+    expect(signals.length).toBeGreaterThanOrEqual(2);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]!.aborted).toBe(false);
+  });
+
+  it('does not update saved project metadata when a reopened DACPAC exceeds maxNodes', async () => {
+    const path = rootPath('assets/demo.dacpac');
+    const project = createProject('Too big', { type: 'dacpac', path, displayName: 'demo', schemas: ['dbo'] });
+    const save = vi.fn(async () => {});
+    const file = { path, read: () => readFile(path) };
+    const { ports, state, posted } = setup({
+      host: {
+        postMessage: (msg: HostToUiMsg) => { posted.push(msg); return Promise.resolve(true); },
+        getConfiguration: () => ({ get: ((key: string, fallback?: unknown) => key === 'maxNodes' ? 1 : fallback) as SettingReader['get'] }),
+      },
+      store: { load: () => ({ schemaVersion: 1, lastOpenedId: project.id, projects: [project] }), save },
+      dacpacs: { pick: async () => file, file: () => file, demo: () => file, isNotFound: () => false },
+    });
+    await createLoadHandlers(state, ports)['load-project']({ type: 'load-project', id: project.id });
+    expect(save).not.toHaveBeenCalled();
+    expect(posted.some((m) => m.type === 'model-loaded')).toBe(false);
   });
 });

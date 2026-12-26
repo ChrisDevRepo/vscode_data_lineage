@@ -113,7 +113,7 @@ export const SearchWithAutocomplete = memo(function SearchWithAutocomplete({
           if (e.key === 'Enter' && onExecuteSearch) {
             e.preventDefault();
             if (allVisibleSuggestions.length > 0) {
-              selectSuggestion(allVisibleSuggestions[selectedIndex]);
+              selectSuggestion(allVisibleSuggestions[Math.max(0, Math.min(selectedIndex, allVisibleSuggestions.length - 1))]);
             } else if (searchTerm.trim()) {
               executeSearch({ name: searchTerm.trim() });
             }

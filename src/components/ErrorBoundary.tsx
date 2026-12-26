@@ -9,6 +9,8 @@ interface ErrorBoundaryProps {
   resetKey?: string;
   /** Structured diagnostic context sent to the host's diagnostic log. */
   context?: Record<string, unknown>;
+  /** Hide error message and stack traces that may include private object text. */
+  redactDetails?: boolean;
 }
 
 interface ErrorBoundaryState {
@@ -51,9 +53,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.context.post({
       type: 'error',
       source: 'error-boundary',
-      error: error.message,
-      stack: error.stack,
-      componentStack: errorInfo.componentStack ?? undefined,
+      error: this.props.redactDetails ? '[Detail] Render error' : error.message,
+      stack: this.props.redactDetails ? undefined : error.stack,
+      componentStack: this.props.redactDetails ? undefined : (errorInfo.componentStack ?? undefined),
       context: this.props.context,
       timestamp: Date.now()
     });

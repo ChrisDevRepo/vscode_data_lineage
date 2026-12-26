@@ -280,7 +280,7 @@ export function createSettingsHandlers(
       const err = new Error(msg.error);
       if (msg.stack) err.stack = msg.stack;
       const componentLine = msg.componentStack
-        ? trunc(sanitizeForLog(msg.componentStack), LOG_TRUNC_JSON)
+        ? trunc(sanitizeForLog(redactSecrets(msg.componentStack)), LOG_TRUNC_JSON)
         : '(no React tree)';
       const contextLine = msg.context
         ? safeStringifyForLog(msg.context, 500)
@@ -290,13 +290,16 @@ export function createSettingsHandlers(
         timestamp: msg.timestamp ?? Date.now(),
         source,
         message: redactSecrets(msg.error),
-        stack: msg.stack ? trunc(redactSecrets(sanitizeForLog(msg.stack)), 600) : undefined,
+        stack: msg.stack ? trunc(sanitizeForLog(redactSecrets(msg.stack)), 600) : undefined,
         componentStack: componentLine,
         context: msg.context,
       });
 
       const pointer = ports.diagnosticsPointer ? ` — ${ports.diagnosticsPointer}` : '';
-      const reloading = source === 'error-boundary' && !!ports.panel?.reload && (ports.panel.canReload?.() ?? true);
+      const reloading = source === 'error-boundary'
+        && msg.context?.surface !== 'detail-panel'
+        && !!ports.panel?.reload
+        && (ports.panel.canReload?.() ?? true);
       const userMessage = reloading
         ? `Data Lineage hit an error and is reloading the view${pointer}.`
         : `Data Lineage encountered an unexpected error${pointer}.`;

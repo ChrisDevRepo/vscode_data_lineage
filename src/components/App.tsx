@@ -230,7 +230,7 @@ export function App({
 
     host.post({ type: 'save-wizard-view', view: 'projects' });
     setLastLoad({ kind: 'project', id });
-    loader.loadProject(id);
+    loader.loadProject(id, project?.connection.type ?? null);
     setView('visualizing');
   }, [projects, loader.loadProject, host]);
 

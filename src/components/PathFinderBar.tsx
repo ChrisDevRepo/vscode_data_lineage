@@ -94,7 +94,7 @@ export const PathFinderBar = memo(function PathFinderBar({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 if (suggestions.length > 0) {
-                  handleSelect(suggestions[selectedIndex].id);
+                  handleSelect(suggestions[Math.max(0, Math.min(selectedIndex, suggestions.length - 1))].id);
                 }
               } else if (e.key === 'Escape') {
                 if (input) {

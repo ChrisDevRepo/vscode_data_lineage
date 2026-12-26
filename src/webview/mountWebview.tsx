@@ -78,6 +78,7 @@ export async function mountWebview(root: HTMLElement, options: WebviewOptions): 
       mounted.render(
         <HostContext.Provider value={host}>
           <ErrorBoundary
+            redactDetails
             onError={() => {
               // ErrorBoundary already posts the error and the host shows one toast; a second toast
               // would show the crash twice. The delay lets the fallback render before disposal.

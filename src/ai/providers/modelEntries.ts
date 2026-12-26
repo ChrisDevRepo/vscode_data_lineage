@@ -56,8 +56,8 @@ function parsed<T extends { readonly requestBody: z.output<typeof RequestBodySch
 ) {
   const requestBody: Record<string, unknown> = Object.fromEntries(Object.entries(entry.requestBody).flatMap(([key, value]) => {
     if (isAppFilledKey(provider, key)) return [];
-    if ((key !== 'text' && key !== 'output_config') || (value !== null && !isRecord(value))) return [[key, value]];
-    const { format: _format, ...rest } = value ?? {};
+    if ((key !== 'text' && key !== 'output_config') || value === null || !isRecord(value)) return [[key, value]];
+    const { format: _format, ...rest } = value;
     return Object.keys(rest).length > 0 ? [[key, rest]] : [];
   }));
   return { ...entry, requestBody, model: entry.requestBody.model };
@@ -67,11 +67,11 @@ function parsed<T extends { readonly requestBody: z.output<typeof RequestBodySch
 export const LIVE_MODEL_ID_PREFIX = 'lm:';
 
 /** Header names that carry a credential; a key never belongs in a settings file. */
-const CREDENTIAL_NAME = /authorization|api[-_]?key|subscription[-_]?key|secret|cookie/i;
+const CREDENTIAL_NAME = /authorization|api[-_]?key|subscription[-_]?key|secret|cookie|password|passphrase|private[-_]?key|credential|(?:^|[-_])pwd$/i;
 
 /** Credential-like names in provider options, where token counts are legitimate. */
 export function isCredentialOption(name: string): boolean {
-  return CREDENTIAL_NAME.test(name) || /^(?:(?:access|auth|bearer|refresh|session)[_-]?)?token$/i.test(name);
+  return CREDENTIAL_NAME.test(name) || /(?:(?:access|auth|bearer|refresh|session|id|github)[-_]?token|^token|[-_]token)$/i.test(name);
 }
 
 /** Longest display name of an entry. */
@@ -131,10 +131,11 @@ function checkUrl(url: string | undefined, ctx: z.RefinementCtx, validate = base
 }
 
 /** Adds the issue of a credential in the request, at any depth: settings are plain text. */
-function checkCredentials(body: object, ctx: z.RefinementCtx): void {
+function checkCredentials(body: object, ctx: z.RefinementCtx, path: readonly string[] = ['requestBody']): void {
   for (const [name, value] of Object.entries(body)) {
-    if (typeof value === 'object' && value !== null) checkCredentials(value, ctx);
-    if (isCredentialOption(name)) ctx.addIssue({ code: 'custom', path: ['requestBody', name], message: `requestBody "${name}" looks like a credential; store credentials separately from model settings` });
+    const nextPath = [...path, name];
+    if (isCredentialOption(name)) ctx.addIssue({ code: 'custom', path: nextPath, message: `requestBody "${name}" looks like a credential; store credentials separately from model settings` });
+    if (typeof value === 'object' && value !== null) checkCredentials(value, ctx, nextPath);
   }
 }
 

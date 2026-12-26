@@ -890,6 +890,9 @@ export function buildAgentGraph(
     const effectiveTargets = effectiveMode === 'ct'
       ? (refine.targetColumns ?? proposal.init.targetColumns ?? undefined)
       : undefined;
+    if (effectiveMode === 'ct' && !effectiveTargets?.length) {
+      return keepPendingGate('column trace requires at least one target column.');
+    }
     const priorAttempt = attemptStateFor(state, 'sm_entry');
     const messages = [
       ...state.messages,

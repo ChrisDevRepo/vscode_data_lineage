@@ -33,9 +33,20 @@ describe('bindModelToSession', () => {
     expect(session.sourceLabel).toBe('database (srv / db)');
     expect(session.currentProjectId).toBe('p1');
 
+    session.projectName = 'Saved';
+    session.uiState = { zoom: 1 };
+    session.renderState = { nodeCount: 1 };
+    session.filter = {
+      schemas: ['s'], types: ['table'], hideIsolated: false, focusSchemas: [],
+      showExternalRefs: true, externalRefTypes: ['file', 'db'], exclusionPatterns: [],
+    };
     bindModelToSession(session, m, { isDb: false, sourceLabel: 'dacpac' });
     expect(session.currentProjectId).toBeNull();
     expect(session.isDbSession).toBe(false);
+    expect(session.projectName).toBeNull();
+    expect(session.uiState).toBeNull();
+    expect(session.renderState).toBeNull();
+    expect(session.filter).toBeNull();
   });
 
   it('exposes nothing of the previous model analysis once another model is bound', () => {
@@ -67,11 +78,20 @@ describe('bindModelToSession', () => {
     const session = new AiSession();
     bindModelToSession(session, { ...model(), parseStats: { resolvedEdges: 1, parsedRefs: 1, droppedRefs: [], spDetails: [] } },
       { isDb: true, sourceLabel: 'database (srv / db)', projectId: 'p1', connectionInfo: { server: 'srv', database: 'db' } });
+    session.projectName = 'Saved';
+    session.uiState = { zoom: 1 };
+    session.renderState = { nodeCount: 1 };
+    session.filter = {
+      schemas: ['s'], types: ['table'], hideIsolated: false, focusSchemas: [],
+      showExternalRefs: true, externalRefTypes: ['file', 'db'], exclusionPatterns: [],
+    };
+    session.resultGraph = { nodeIds: ['[s].[t]'], edges: [], source: 'blackboard' };
     unbindModel(session);
-    const { model: bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats } = session;
-    expect({ bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats }).toEqual({
+    const { model: bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats, projectName, uiState, renderState, filter, resultGraph } = session;
+    expect({ bound, graph, isDbSession, modelConnectionInfo, currentProjectId, sourceLabel, parseStats, projectName, uiState, renderState, filter, resultGraph }).toEqual({
       bound: null, graph: null, isDbSession: false, modelConnectionInfo: undefined,
       currentProjectId: null, sourceLabel: 'N/A', parseStats: null,
+      projectName: null, uiState: null, renderState: null, filter: null, resultGraph: null,
     });
     expect(session.columnStore.getDdl('[s].[t]')).toBeUndefined();
   });

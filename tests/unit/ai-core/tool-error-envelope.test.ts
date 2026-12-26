@@ -1,5 +1,5 @@
 /** Deterministic production tool-error-envelope contract. */
-import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, renderRejection, repairHint, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
+import { readToolError, isConsentGateRejection, makeRejection, rejectionFromZodError, renderFaults, renderRejection, repairHint, setAtPath, type Resend } from '../../../src/ai/support/toolErrorEnvelope';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -194,5 +194,19 @@ describe("tool-error-envelope", () => {
     ])('%s', (_name, failedPath, held, line) => {
       expect(render(failedPath, held)).toContain(line);
     });
+  });
+
+  it('blocks prototype-polluting segments in setAtPath and ignores inherited keys in resolveAtPath', () => {
+    const target: Record<string, unknown> = {};
+    setAtPath(target, ['__proto__', 'polluted'], true);
+    setAtPath(target, ['constructor', 'prototype', 'polluted'], true);
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+    const schema = z.object({ a: z.string() }).strict();
+    const failure = new z.ZodError([{ code: 'unrecognized_keys', keys: ['toString'], path: [], message: 'Unrecognized key: "toString"' }]);
+    const envelope = rejectionFromZodError(failure, { code: 'invalid_input', input: { a: 'ok' }, schema });
+    expect(envelope.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: 'toString' }),
+    ]));
+    expect(JSON.stringify(envelope)).not.toContain('"function"');
   });
 });

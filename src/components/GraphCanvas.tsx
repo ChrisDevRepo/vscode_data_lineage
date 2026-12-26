@@ -163,6 +163,7 @@ export function scheduleGraphFrame(
   clear: (id: number) => void = (id) => cancelAnimationFrame(id),
   ready: () => boolean = () => true,
   maxDeferredFrames = 60,
+  onExpire?: () => void,
 ): () => void {
   const generation = ++generationRef.current;
   let cancelled = false;
@@ -171,7 +172,10 @@ export function scheduleGraphFrame(
   const run = () => {
     if (cancelled || generationRef.current !== generation) return;
     if (!ready()) {
-      if (deferred >= maxDeferredFrames) return;
+      if (deferred >= maxDeferredFrames) {
+        onExpire?.();
+        return;
+      }
       deferred++;
       id = schedule(run);
       return;
@@ -1695,7 +1699,10 @@ export function GraphCanvas(props: GraphCanvasProps) {
       const matched = visible.filter(node => aiPreview.nodeIds.has(node.id)).length;
       aiPreview.onRendered?.(matched, matched === visible.length && matched === aiPreview.nodeIds.size);
     }, undefined, undefined, () => !flowNodes.length
-      || graphReadyForFit(displayNodes, displayEdges, getNodes(), getEdges()));
+      || graphReadyForFit(displayNodes, displayEdges, getNodes(), getEdges()), undefined, () => {
+      reportedPreview.current = aiPreview;
+      aiPreview.onRendered?.(0, false);
+    });
   }, [aiPreview, isRebuilding, syncedGraph, flowNodes, flowEdges, displayNodes, displayEdges,
     nodesInitialized, paneWidth, paneHeight, getNodes, getEdges]);
   const minZoom = useMemo(

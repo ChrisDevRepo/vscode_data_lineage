@@ -46,7 +46,7 @@ export interface ModelLoaderState {
   openFile: () => void;
   /** Resets the internal loader state to the starting screen. */
   resetToStart: () => void;
-  loadProject: (id: string) => void;
+  loadProject: (id: string, context?: 'dacpac' | 'database' | null) => void;
   /** Loads the built-in demo project. */
   loadDemo: () => void;
   connectToDatabase: () => void;
@@ -255,11 +255,11 @@ export function useModelLoader(onConfigReceived: (config: ExtensionConfig) => vo
     setPendingVisualize(false);
   }, [cancelLoading]);
 
-  const loadProject = useCallback((id: string) => {
+  const loadProject = useCallback((id: string, context: 'dacpac' | 'database' | null = null) => {
     isDemoRef.current = false;
     setIsLoading(true);
     setStatus(null);
-    setLoadingContext(null); // set when response message type is known
+    setLoadingContext(context);
     host.post({ type: 'load-project', id, loadId: beginLoad() });
   }, [host, beginLoad]);
 

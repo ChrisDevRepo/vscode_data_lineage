@@ -41,7 +41,7 @@ export class Logger {
    * never user content.
    */
   forTurn(turnId: string, requestId: string): Logger {
-    return new Logger(this.ch, this.cat, ` turn=${turnId} requestId=${requestId}`, this.scope);
+    return new Logger(this.ch, this.cat, ` turn=${sanitizeForLog(turnId)} requestId=${sanitizeForLog(requestId)}`, this.scope);
   }
 
   private line(msg: string): string {

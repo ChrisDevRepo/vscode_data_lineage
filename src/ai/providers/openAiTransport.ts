@@ -63,7 +63,8 @@ function validatedFetch(apiType: OpenAiModelEntry['apiType']): typeof fetch {
 }
 
 /** A redirect can resend the entire POST even with SDK retries disabled. */
-export const SINGLE_SUBMISSION = { maxRetries: 0, fetchOptions: { redirect: 'error' } } as const;
+export const NO_REDIRECT = { fetchOptions: { redirect: 'error' } } as const;
+export const SINGLE_SUBMISSION = { maxRetries: 0, ...NO_REDIRECT } as const;
 
 /** Explicit limits permit only a pre-execution throttling refusal with a retry interval. */
 export function submissionPolicy(maxRetries: number) {
@@ -118,6 +119,7 @@ export function createChatOpenAi(
       timeout: NO_REQUEST_TIMEOUT, organization: null, project: null,
       dangerouslyAllowBrowser: false, ...configuration,
       ...(!background && retries === undefined ? { maxRetries: 2 } : SINGLE_SUBMISSION),
+      fetchOptions: { ...configuration?.fetchOptions, ...NO_REDIRECT.fetchOptions },
     },
     ...(retries === undefined ? { maxRetries: 0 } : submissionPolicy(retries)),
   };
@@ -173,16 +175,20 @@ function isOwnTurn(message: BaseMessage, entryId: string): boolean {
   return responseMetadata(message)[ENTRY_KEY] === entryId;
 }
 
+const FOREIGN_THINKING_TYPES = new Set(['thinking', 'redacted_thinking', 'reasoning']);
+
 /**
  * The messages one request sends: an assistant turn another endpoint produced loses its provider
  * state (reasoning, response items, ids), which only that endpoint can resolve.
  */
 export function ownProviderState(messages: readonly BaseMessage[], entryId: string): BaseMessage[] {
-  return messages.map((message) => (
-    AIMessage.isInstance(message) && !isOwnTurn(message, entryId)
-      ? new AIMessage({ content: message.content, tool_calls: message.tool_calls, name: message.name })
-      : message
-  ));
+  return messages.map((message) => {
+    if (!AIMessage.isInstance(message) || isOwnTurn(message, entryId)) return message;
+    const content = Array.isArray(message.content)
+      ? message.content.filter(block => !(isRecord(block) && FOREIGN_THINKING_TYPES.has(String(block.type))))
+      : message.content;
+    return new AIMessage({ content, tool_calls: message.tool_calls, name: message.name });
+  });
 }
 
 /**
@@ -199,9 +205,10 @@ function projectMessages(
   let last = messages.length - 1;
   while (last >= 0 && !(AIMessage.isInstance(messages[last]) && isOwnTurn(messages[last], entry.id))) last -= 1;
   const id: unknown = last >= 0 ? responseMetadata(messages[last]).id : undefined;
-  return typeof id === 'string' && id && last < messages.length - 1
-    ? { messages: projected.slice(last + 1), previousResponseId: id }
-    : { messages: projected };
+  if (typeof id === 'string' && id && last < messages.length - 1) {
+    return { messages: projected.slice(last + 1), previousResponseId: id };
+  }
+  return { messages: projected };
 }
 
 /** Stops on a provider failure or refusal, using the refusal text when the model supplies it. */

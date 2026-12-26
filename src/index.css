@@ -389,20 +389,33 @@ body:has(.ln-root) [data-slot$="-content"] {
 
 /* A host enables reduced motion with `data-ln-reduce-motion` on the body. The spinner keeps its
    animation to distinguish loading from an unresponsive view. */
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]),
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::before,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::before,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::after,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]),
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal])::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal])::after,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *::after,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"],
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"]::before,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *::before,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"]::after,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *::after {
   transition: none !important;
+  scroll-behavior: auto !important;
 }
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin),
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin),
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::before,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::before,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]):not(.animate-spin)::after,
-body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *:not(.animate-spin)::after {
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]):not(.animate-spin),
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *:not(.animate-spin),
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]):not(.animate-spin)::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *:not(.animate-spin)::before,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]):not(.animate-spin)::after,
+body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal]) *:not(.animate-spin)::after,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"]:not(.animate-spin),
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate-spin),
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"]:not(.animate-spin)::before,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate-spin)::before,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"]:not(.animate-spin)::after,
+body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate-spin)::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
 }
@@ -417,6 +430,7 @@ body[data-ln-reduce-motion] :where(.ln-root, [data-floating-ui-portal], body:has
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"])::after,
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) *::after {
     transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -5,7 +5,7 @@ import {
   TYPE_COLORS, createSchemaColorMap, getSchemaColorFromMap, getExternalNodeColor, isExternalOnlyTypeBreakdown,
 } from '../utils/schemaColors';
 import { graphObjectLabel } from '../engine/shared/graphNodeAttributes';
-import { escHtml } from '../utils/sql';
+import { escHtml, schemaKey } from '../utils/sql';
 
 /** An object card or a collapsed schema cluster, as the graph renders them. */
 export type DrawioNode = FlowNode<CustomNodeData> | FlowNode<SchemaNodeData>;
@@ -65,22 +65,23 @@ export function exportToDrawio(
   schemas: readonly string[],
   identifierCaseSensitive = false,
 ): string {
-  if (nodes.length === 0) return '';
-  const realSchemas = new Set(nodes.filter(node => !isExternal(node)).map(schemaOf));
-  const externalOnly = new Set(nodes.filter(isExternal).map(schemaOf).filter(schema => !realSchemas.has(schema)));
-  const legend = [...new Set([...schemas, ...nodes.map(schemaOf)])].filter(schema => schema.trim()).sort();
-  const colorMap = createSchemaColorMap(legend.filter(schema => !externalOnly.has(schema)), true, identifierCaseSensitive);
+  const visibleNodes = nodes.filter(node => !node.hidden);
+  if (visibleNodes.length === 0) return '';
+  const realSchemas = new Set(visibleNodes.filter(node => !isExternal(node)).map(node => schemaKey(schemaOf(node), identifierCaseSensitive)));
+  const externalOnly = new Set(visibleNodes.filter(isExternal).map(node => schemaKey(schemaOf(node), identifierCaseSensitive)).filter(key => !realSchemas.has(key)));
+  const legend = [...new Set([...schemas, ...visibleNodes.map(schemaOf)])].filter(schema => schema.trim()).sort();
+  const colorMap = createSchemaColorMap(legend.filter(schema => !externalOnly.has(schemaKey(schema, identifierCaseSensitive))), true, identifierCaseSensitive);
   const externalColor = getExternalNodeColor(true);
   const colorOf = (schema: string, external: boolean) =>
     (external ? externalColor : getSchemaColorFromMap(schema, colorMap, identifierCaseSensitive));
 
   const legendCells = legend.map((schema, i) => cell(
-    { id: `legend:${schema}`, value: escHtml(schema), style: `${CARD_STYLE}strokeColor=${colorOf(schema, externalOnly.has(schema))};`, vertex: 1, parent: 1 },
+    { id: `legend:${schema}`, value: escHtml(schema), style: `${CARD_STYLE}strokeColor=${colorOf(schema, externalOnly.has(schemaKey(schema, identifierCaseSensitive)))};`, vertex: 1, parent: 1 },
     { x: 10, y: 10 + i * 30, width: 200, height: 24 },
   ));
-  const minX = Math.min(0, ...nodes.map(node => node.position.x));
-  const minY = Math.min(0, ...nodes.map(node => node.position.y));
-  const cards = nodes.map(node => {
+  const minX = Math.min(0, ...visibleNodes.map(node => node.position.x));
+  const minY = Math.min(0, ...visibleNodes.map(node => node.position.y));
+  const cards = visibleNodes.map(node => {
     const [meta, width, height] = isCluster(node) ? [clusterMeta(node.data), 160, 56] : [objectMeta(node.data, identifierCaseSensitive), 180, 70];
     // The object wrapper carries the hover and tool metadata; its id is the card's edge endpoint.
     return {
@@ -91,8 +92,8 @@ export function exportToDrawio(
       ),
     };
   });
-  const ids = new Set(nodes.map(node => node.id));
-  const edgeCells = edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)).map((edge, i) => {
+  const ids = new Set(visibleNodes.map(node => node.id));
+  const edgeCells = edges.filter(edge => !edge.hidden && ids.has(edge.source) && ids.has(edge.target)).map((edge, i) => {
     const bidirectional = Boolean(edge.markerStart);
     return cell({
       id: `edge:${i}`,
@@ -106,7 +107,7 @@ export function exportToDrawio(
   const file = { mxfile: { diagram: { '@_name': 'Data Lineage', '@_id': 'lineage', mxGraphModel: { '@_tooltips': 1, root } } } };
   // Line breaks become &#10;: a raw newline in an attribute reads back as a space.
   const builder = new XMLBuilder({
-    ignoreAttributes: false, format: true, suppressEmptyNode: true, processEntities: false,
+    ignoreAttributes: false, format: true, suppressEmptyNode: true, processEntities: false, suppressBooleanAttributes: false,
     attributeValueProcessor: (_name, value) => escHtml(String(value)).replace(/\n/g, '&#10;'),
   });
   return `<?xml version="1.0" encoding="UTF-8"?>\n${builder.build(file)}`;

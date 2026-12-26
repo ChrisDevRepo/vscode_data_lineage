@@ -384,6 +384,9 @@ export function GraphWorkbench({
   expandedSchemaViewRef.current = expandedSchemaView;
   const pendingRefreshReset = useRef(false);
   const prevIsModeLocked = useRef(false);
+  const rebuildStartRef = useRef(0);
+  const rebuildTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const migratedViewsRef = useRef(new WeakMap<DatabaseModel, Set<string>>());
   const readyModelRef = useRef<DatabaseModel | null>(null);
 
   /**
@@ -646,6 +649,26 @@ export function GraphWorkbench({
     rebuildRef.current(source, f, settings, mode === 'full', mode);
   }, [reconcileExpandedSchemaView]);
 
+  /** Stops the rebuild watchdog ({@link REBUILD_TIMEOUT_MS}) or the minimum-spinner hold. */
+  const clearRebuildTimeout = useCallback(() => {
+    if (rebuildTimeoutRef.current) {
+      clearTimeout(rebuildTimeoutRef.current);
+      rebuildTimeoutRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearRebuildTimeout, [clearRebuildTimeout]);
+
+  const armRebuildTimeout = useCallback(() => {
+    clearRebuildTimeout();
+    rebuildTimeoutRef.current = setTimeout(() => {
+      rebuildTimeoutRef.current = null;
+      pendingRefreshReset.current = false;
+      setIsRebuilding(false);
+      notifyUser('Refresh timed out. The view was reset. Try again.');
+    }, REBUILD_TIMEOUT_MS);
+  }, [clearRebuildTimeout, notifyUser]);
+
   /** Embedded views already hold their settings; the project shell requests the latest ones. */
   const handleRefresh = useCallback(() => {
     setCanvasResetKey((k) => k + 1);
@@ -654,8 +677,9 @@ export function GraphWorkbench({
       return;
     }
     pendingRefreshReset.current = true;
+    armRebuildTimeout();
     host.post({ type: 'rebuild' });
-  }, [embedded, model, config, refreshView, host]);
+  }, [embedded, model, config, refreshView, armRebuildTimeout, host]);
 
   const handleResetAll = useCallback(() => {
     if (model) {
@@ -671,19 +695,6 @@ export function GraphWorkbench({
     }
   }, [model, config, rebuild, endTrace]);
 
-  const rebuildStartRef = useRef(0);
-  const rebuildTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  /** Stops the rebuild watchdog ({@link REBUILD_TIMEOUT_MS}) or the minimum-spinner hold. */
-  const clearRebuildTimeout = useCallback(() => {
-    if (rebuildTimeoutRef.current) {
-      clearTimeout(rebuildTimeoutRef.current);
-      rebuildTimeoutRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearRebuildTimeout, [clearRebuildTimeout]);
-
   /**
    * Rebuilds the graph structure, keeping the filter. Remounts the canvas ({@link canvasResetKey})
    * and arms a watchdog, so a lost reply cannot pin the spinner.
@@ -692,17 +703,11 @@ export function GraphWorkbench({
     if (model) {
       setIsRebuilding(true);
       rebuildStartRef.current = Date.now();
-      clearRebuildTimeout();
-      rebuildTimeoutRef.current = setTimeout(() => {
-        rebuildTimeoutRef.current = null;
-        pendingRefreshReset.current = false;
-        setIsRebuilding(false);
-        notifyUser('Refresh timed out. The view was reset. Try again.');
-      }, REBUILD_TIMEOUT_MS);
+      armRebuildTimeout();
     }
     setCanvasResetKey((k) => k + 1);
     host.post({ type: 'rebuild' });
-  }, [host, model, clearRebuildTimeout, notifyUser]);
+  }, [host, model, armRebuildTimeout]);
 
   const isTraceActive = modeCapabilities.isTraceActive;
 
@@ -834,22 +839,26 @@ export function GraphWorkbench({
 
   const handleToggleType = useCallback(
     (type: ObjectType) => {
-      const types = new Set(filter.types);
+      const current = filterRef.current;
+      const types = new Set(current.types);
       if (types.has(type)) types.delete(type);
       else types.add(type);
-      const next = { ...filter, types };
-      setFilter(() => next);
-      if (model) rebuild(model, next, config);
+      const next = { ...current, types };
+      filterRef.current = next;
+      setFilter(next);
+      if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
     },
-    [filter, model, config, rebuild],
+    [],
   );
 
   /** Toggles whether isolated (no-edge) nodes should be hidden. */
   const handleToggleIsolated = useCallback(() => {
-    const next = { ...filter, hideIsolated: !filter.hideIsolated };
-    setFilter(() => next);
-    if (model) rebuild(model, next, config);
-  }, [filter, model, config, rebuild]);
+    const current = filterRef.current;
+    const next = { ...current, hideIsolated: !current.hideIsolated };
+    filterRef.current = next;
+    setFilter(next);
+    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+  }, []);
 
   /**
    * Checks a schema selection against `maxNodes`; the admission check shows the
@@ -874,23 +883,26 @@ export function GraphWorkbench({
     options: { toggle?: boolean; forceLayout?: boolean; includeNeighbors?: boolean } = {},
   ): number => {
     const { toggle = false, forceLayout = false, includeNeighbors = true } = options;
-    if (!model) return 0;
+    const m = modelRef.current;
+    if (!m) return 0;
+    const current = filterRef.current;
 
-    if (schema === null || (toggle && filter.focusSchemas.has(schema))) {
-      const allSchemas = new Set(model.schemas.map(s => s.name));
-      if (!guardSchemaSelection(model, allSchemas)) return 0;
-      const next = { ...filter, focusSchemas: new Set<string>(), schemas: allSchemas };
-      const count = rebuild(model, next, config, forceLayout);
+    if (schema === null || (toggle && current.focusSchemas.has(schema))) {
+      const allSchemas = new Set(m.schemas.map(s => s.name));
+      if (!guardSchemaSelection(m, allSchemas)) return 0;
+      const next = { ...current, focusSchemas: new Set<string>(), schemas: allSchemas };
+      filterRef.current = next;
+      const count = rebuildRef.current(m, next, configRef.current, forceLayout);
       setFilter(next);
       return count;
     }
 
     const schemas = includeNeighbors
-      ? computeNeighborSchemas(model, schema)
+      ? computeNeighborSchemas(m, schema)
       : new Set<string>([schema]);
-    if (!guardSchemaSelection(model, schemas)) return 0;
+    if (!guardSchemaSelection(m, schemas)) return 0;
     const next = {
-      ...filter,
+      ...current,
       focusSchemas: includeNeighbors ? new Set([schema]) : new Set<string>(),
       schemas,
     };
@@ -899,10 +911,11 @@ export function GraphWorkbench({
       'debug',
       `applyStarSchema: schema="${schema}", schemas=[${[...schemas].join(',')}], forceLayout=${forceLayout}`,
     );
-    const count = rebuild(model, next, config, forceLayout);
+    filterRef.current = next;
+    const count = rebuildRef.current(m, next, configRef.current, forceLayout);
     setFilter(next);
     return count;
-  }, [model, config, rebuild, filter, guardSchemaSelection, webLog]);
+  }, [guardSchemaSelection, webLog]);
 
   const handleToggleFocusSchema = useCallback(
     (schema: string) => { applyStarSchema(schema, { toggle: true }); },
@@ -910,12 +923,13 @@ export function GraphWorkbench({
   );
 
   const handleGraphModeChange = useCallback((mode: GraphMode) => {
-    if (mode === graphMode) return;
+    if (mode === graphModeRef.current) return;
+    graphModeRef.current = mode;
     setGraphMode(mode);
-    if (mode === 'full' && model) {
-      rebuild(model, filter, config, true, 'full');
+    if (mode === 'full' && modelRef.current) {
+      rebuildRef.current(modelRef.current, filterRef.current, configRef.current, true, 'full');
     }
-  }, [graphMode, model, filter, config, rebuild]);
+  }, []);
 
   useEffect(() => {
     if (config.overview.enabled || graphMode === 'full') return;
@@ -959,25 +973,30 @@ export function GraphWorkbench({
   }, [expandAllSchemas, model]);
 
   const handleToggleExternalRefs = useCallback(() => {
-    const next = { ...filter, showExternalRefs: !filter.showExternalRefs };
-    setFilter(() => next);
-    if (model) rebuild(model, next, config);
-  }, [filter, model, config, rebuild]);
+    const current = filterRef.current;
+    const next = { ...current, showExternalRefs: !current.showExternalRefs };
+    filterRef.current = next;
+    setFilter(next);
+    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+  }, []);
 
   const handleToggleExternalRefType = useCallback((subType: 'file' | 'db') => {
-    const externalRefTypes = new Set(filter.externalRefTypes);
+    const current = filterRef.current;
+    const externalRefTypes = new Set(current.externalRefTypes);
     if (externalRefTypes.has(subType)) externalRefTypes.delete(subType);
     else externalRefTypes.add(subType);
-    const next = { ...filter, externalRefTypes };
-    setFilter(() => next);
-    if (model) rebuild(model, next, config);
-  }, [filter, model, config, rebuild]);
+    const next = { ...current, externalRefTypes };
+    filterRef.current = next;
+    setFilter(next);
+    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+  }, []);
 
   /** Adds a global exclusion regex pattern to filter out specific objects. */
   const handleAddExclusionPattern = useCallback((pattern: string) => {
     const current = filterRef.current;
     if (current.exclusionPatterns.includes(pattern)) return;
     const next = { ...current, exclusionPatterns: [...current.exclusionPatterns, pattern] };
+    filterRef.current = next;
     setFilter(next);
     if (modelRef.current && rebuildRef.current(modelRef.current, next, configRef.current) !== -1) {
       preserveViewportOnNextGraphChange();
@@ -985,19 +1004,23 @@ export function GraphWorkbench({
   }, [preserveViewportOnNextGraphChange]);
 
   const handleRemoveExclusionPattern = useCallback((pattern: string) => {
-    const next = { ...filter, exclusionPatterns: filter.exclusionPatterns.filter(p => p !== pattern) };
-    setFilter(() => next);
-    if (model) rebuild(model, next, config);
-  }, [filter, model, config, rebuild]);
+    const current = filterRef.current;
+    const next = { ...current, exclusionPatterns: current.exclusionPatterns.filter(p => p !== pattern) };
+    filterRef.current = next;
+    setFilter(next);
+    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
+  }, []);
 
   /** Applies a schema selection and rebuilds, unless the maxNodes guard refuses it. */
   const commitSchemaSelection = useCallback((nextSchemas: Set<string>) => {
     const prev = filterRef.current;
-    if (model && !guardSchemaSelection(model, nextSchemas)) return;
+    const m = modelRef.current;
+    if (m && !guardSchemaSelection(m, nextSchemas)) return;
     const next = { ...prev, schemas: nextSchemas, focusSchemas: new Set<string>() };
+    filterRef.current = next;
     setFilter(next);
-    if (modelRef.current) rebuildRef.current(modelRef.current, next, configRef.current);
-  }, [model, guardSchemaSelection]);
+    if (m) rebuildRef.current(m, next, configRef.current);
+  }, [guardSchemaSelection]);
 
   const handleToggleSchema = useCallback((schema: string) => {
     const schemas = new Set(filterRef.current.schemas);
@@ -1176,8 +1199,18 @@ export function GraphWorkbench({
     const isAdvanced = profile.filter.allowlistNodeIds !== undefined;
     const restored = deserializeFilter(profile.filter);
     if (!isAdvanced && model && !guardSchemaSelection(model, restored.schemas)) return;
+    clearPendingAiPreviewSave(aiPreviewRef.current);
+    aiPreviewRef.current = null;
+    setAiPreview(null);
+    setAnalysisMode(null);
+    endTrace();
     setActiveView(profile);
-    if (isAdvanced && !viewSnapshotRef.current) viewSnapshotRef.current = captureViewSnapshot();
+    if (isAdvanced) {
+      if (!viewSnapshotRef.current) viewSnapshotRef.current = captureViewSnapshot();
+    } else {
+      viewSnapshotRef.current = null;
+      setActiveAdvancedProfile(null);
+    }
     const shapeMode: GraphMode | undefined = isAdvanced
       ? 'full'
       : profile.graphMode
@@ -1185,6 +1218,7 @@ export function GraphWorkbench({
         ? profile.graphMode
         : undefined;
     if (shapeMode) {
+      graphModeRef.current = shapeMode;
       setGraphMode(shapeMode);
       setExpandedSchemaView(profile.expandedSchemaView
         ? {
@@ -1198,6 +1232,7 @@ export function GraphWorkbench({
     if (isAdvanced) {
       if (model) restored.schemas = new Set(model.schemas.map(s => s.name));
       restored.types = new Set<ObjectType>(['table', 'view', 'procedure', 'function', 'external']);
+      filterRef.current = restored;
       setFilter(restored);
       setActiveAdvancedProfile(profile);
       const annotatedNodeIds = profile.aiMetadata
@@ -1205,10 +1240,11 @@ export function GraphWorkbench({
         : undefined;
       if (model) rebuild(model, restored, config, false, targetMode, annotatedNodeIds);
     } else {
+      filterRef.current = restored;
       setFilter(restored);
       if (model) rebuild(model, restored, config, false, targetMode);
     }
-  }, [model, config, rebuild, graphMode, schemaViewSoftDisabled, guardSchemaSelection, captureViewSnapshot, host]);
+  }, [model, config, rebuild, graphMode, schemaViewSoftDisabled, guardSchemaSelection, captureViewSnapshot, clearPendingAiPreviewSave, endTrace, host]);
 
   const onDesktopConfigChange = desktop?.onConfigChange;
   useEffect(() => subscribeMainView(host, msg => {
@@ -1410,7 +1446,6 @@ export function GraphWorkbench({
   }, [
     filterKeyForHost,
     scopedViewShown,
-    filterProfiles,
     model,
     host,
     expandedSchemaView,
@@ -1441,8 +1476,16 @@ export function GraphWorkbench({
   const onDesktopSaveProfiles = desktop?.onSaveProfiles;
   useEffect(() => {
     if (!model || !activeProjectId) return;
-    const migrated = filterProfiles.flatMap(profile => migrateSavedView(profile, model) ?? []);
+    let posted = migratedViewsRef.current.get(model);
+    if (!posted) {
+      posted = new Set<string>();
+      migratedViewsRef.current.set(model, posted);
+    }
+    const migrated = filterProfiles
+      .filter(profile => !posted.has(`${activeProjectId}:${profile.id}`))
+      .flatMap(profile => migrateSavedView(profile, model) ?? []);
     if (!migrated.length) return;
+    for (const profile of migrated) posted.add(`${activeProjectId}:${profile.id}`);
     if (!embedded) onDesktopSaveProfiles?.(activeProjectId, migrated);
     const scope = embedded && loadedSessionKey && loadedSourceId && loadedRevision
       ? { sessionKey: loadedSessionKey, sourceId: loadedSourceId, revision: loadedRevision }

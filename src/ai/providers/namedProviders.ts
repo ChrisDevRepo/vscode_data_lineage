@@ -10,7 +10,7 @@
  * a started stream is never retried. A structured call is plain too, except on the Responses lanes.
  * The Anthropic capabilities lookup is retried by the same caller policy as that generation.
  */
-import type { Logger } from '../../utils/log';
+import { sanitizeForLog, type Logger } from '../../utils/log';
 import { isRecord } from '../../utils/isRecord';
 import Anthropic, { type ClientOptions } from '@anthropic-ai/sdk';
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
@@ -37,8 +37,8 @@ import {
 import { azureEndpoint, effortOf, levelOf, outputCap, type NamedModelEntry, type NamedProviderId } from './modelEntries';
 import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, hostRoutes } from './hostRoutes';
 import {
-  checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REQUEST_TIMEOUT, ownProviderState,
-  SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
+  checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REDIRECT, NO_REQUEST_TIMEOUT,
+  ownProviderState, SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
 
 /** The host's HTTP reason before the SDK adds diagnostic text. */
@@ -259,7 +259,8 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
 /** The Anthropic SDK client of an endpoint, for the chat class (its `options`) and the lookup. */
 function anthropicClient(apiKey: string, connection: ReturnType<typeof endpoint>, options: ClientOptions = {}): Anthropic {
   return new Anthropic({
-    ...options, apiKey, webhookKey: null, ...connection,
+    ...NO_REDIRECT, ...options, apiKey, webhookKey: null, ...connection,
+    fetchOptions: { ...options.fetchOptions, ...NO_REDIRECT.fetchOptions },
     defaultHeaders: { [ANTHROPIC_VERSION_HEADER]: ANTHROPIC_VERSION, ...options.defaultHeaders },
   });
 }
@@ -301,6 +302,7 @@ function createAnthropic(entry: NamedModelEntry, credential: Credential, streami
       timeout: NO_REQUEST_TIMEOUT, ...level.clientOptions,
       dangerouslyAllowBrowser: false,
       ...(retries === undefined ? {} : SINGLE_SUBMISSION),
+      fetchOptions: { ...level.clientOptions?.fetchOptions, ...NO_REDIRECT.fetchOptions },
     },
   });
 }
@@ -387,7 +389,7 @@ function capabilitiesOf(
       lookups.delete(route);
       const status = error instanceof Anthropic.APIConnectionTimeoutError ? 'timeout'
         : error instanceof Anthropic.APIError ? error.status ?? 'error' : 'error';
-      logger?.debug(`model-capabilities lookup failed model=${entry.model} status=${status}`);
+      logger?.debug(`model-capabilities lookup failed model=${sanitizeForLog(entry.model)} status=${status}`);
       throw toPortError(error, undefined, undefined, credential.kind === 'host' ? hostHttpReason(error) : undefined);
     },
   );
@@ -412,6 +414,7 @@ async function listAnthropic(credential: ApiKeyCredential, url: string | undefin
 /** OpenAI's list is ids only. */
 async function listOpenAi(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
   const client = new OpenAI({
+    ...NO_REDIRECT,
     apiKey: credential.apiKey,
     baseURL: withoutTrailingSlash(url ?? OPENAI_BASE_URL),
     organization: null,
@@ -493,7 +496,7 @@ function createNamedChat(entry: NamedModelEntry, credential: Credential, inferen
   const params = provider.responses ? (streamed as ChatOpenAI).invocationParams() : undefined;
   const effort = (params ? ('reasoning' in params ? params.reasoning?.effort : undefined)
     : levelOf(entry) ?? provider.effort(requested, policy.capabilities).outputConfig?.effort) ?? undefined;
-  if (requested !== undefined && effort !== requested) logger?.warn(`thinking level not sent: entry=${entry.id} model=${entry.model} (the model takes none, or its capabilities are unknown)`);
+  if (requested !== undefined && effort !== requested) logger?.warn(`thinking level not sent: entry=${sanitizeForLog(entry.id)} model=${sanitizeForLog(entry.model)} (the model takes none, or its capabilities are unknown)`);
   // Responses can normalize an omitted `strict` to true. Opt out explicitly on the lenient resend.
   const { strict: _strict, ...lenientOptions } = provider.callOptions;
   if (provider.responses) lenientOptions.strict = false;

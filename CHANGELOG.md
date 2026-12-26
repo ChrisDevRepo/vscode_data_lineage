@@ -19,6 +19,9 @@
 - The `@lineage` chat participant and its `#` tools; use the chat panel.
 
 ### Fixed
+- Draw.io exports omit hidden objects, hidden connections and connections to hidden objects.
+- Switching views cancels pending recovery timers so a previous error cannot reload the new view.
+- Database connection errors and webview crash reports redact sensitive details before logging.
 - Column traces no longer treat delete-only operations as sources of column values.
 - Lineage keeps same-named objects in different schemas or on different linked servers distinct.
 - Object names in string literals and file paths for `COPY` and `BULK INSERT` no longer create false dependencies.

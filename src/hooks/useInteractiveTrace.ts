@@ -256,6 +256,7 @@ export function useInteractiveTrace(
 
   const toggleUseFullModel = useCallback(() => {
     const next = !useFullModelRef.current;
+    useFullModelRef.current = next;
     setUseFullModel(next);
 
     const isTraceActive = isEditableTraceMode(trace.mode);
@@ -332,8 +333,8 @@ export function useInteractiveTrace(
       trace.upstreamLevels,
       trace.downstreamLevels
     );
-    return Math.max(0, fullResult.nodeIds.size - trace.tracedNodeIds.size);
-  }, [fullGraph, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.tracedNodeIds, useFullModel, trace.autoPromoted]);
+    return Math.max(0, fullResult.nodeIds.size - trace.baseNodeIds.size);
+  }, [fullGraph, trace.mode, trace.selectedNodeId, trace.upstreamLevels, trace.downstreamLevels, trace.baseNodeIds, useFullModel, trace.autoPromoted]);
 
   const traced = useMemo(
     (): { tracedNodes: FlowNode<CustomNodeData>[]; tracedEdges: FlowEdge[]; traceGraph: Graph | null; notice?: string } => {

@@ -6,7 +6,7 @@ let sqlReady: Promise<string> | undefined;
 /** Adds semantic SQL token spans to marked blocks while keeping the original text. */
 export async function colorizeSqlBlocks(root: ParentNode): Promise<void> {
   // Monaco's synchronous tokenizer needs the lazy SQL definition to finish loading first.
-  await (sqlReady ??= editor.colorize('', 'sql', {}));
+  await (sqlReady ??= editor.colorize('', 'sql', {}).catch((err) => { sqlReady = undefined; throw err; }));
   for (const block of root.querySelectorAll('code[data-lang="sql"]')) {
     const sql = block.textContent;
     const lines = sql.split(/\r\n|\r|\n/);

@@ -4,7 +4,7 @@
  */
 
 /** Credential key suffixes; prefixes are bounded so matching stays linear on adversarial input. */
-const SECRET_KEY_SUFFIX = String.raw`(?:password|passphrase|pwd|token|secret|account[_-]?key|access[_-]?key|api[_-]?key|private[_-]?key|subscription[_-]?key)`;
+const SECRET_KEY_SUFFIX = String.raw`(?:password|passphrase|pwd|token|secret|(?:set[-_])?cookie|account[_-]?key|access[_-]?key|api[_-]?key|private[_-]?key|subscription[_-]?key)`;
 /** Credential key names, with any `word_` prefix (`client_secret`, `SharedAccessKey`). */
 const SECRET_KEY = String.raw`\w*${SECRET_KEY_SUFFIX}`;
 /** Quoted JSON/object keys also allow hyphenated HTTP header prefixes (`x-api-key`). */
@@ -42,7 +42,19 @@ const PREFIXED_KEY_LOOSE = /\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi;
 /** Compiled once: {@link redactSecrets} runs on every bridge log line. */
 const KEY_EQUALS_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*=\s*${NOT_REDACTED_YET}${SECRET_VALUE}`, 'gi');
 const QUOTED_KEY_VALUE = new RegExp(String.raw`(["'])(${QUOTED_SECRET_KEY})\1(\s*:\s*)(["'])(?:(?!\4)[^\\]|\\.)*\4`, 'gi');
-const KEY_COLON_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*:\s*${NOT_REDACTED_YET}(?:"[^"\r\n]*"|'[^'\r\n]*'|${NOT_CLOSING_PUNCTUATION}[^;,\s]+)`, 'gi');
+const KEY_COLON_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*:\s*${NOT_REDACTED_YET}(?:"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|${NOT_CLOSING_PUNCTUATION}[^;,\s]+)`, 'gi');
+const COOKIE_HEADER = /\b((?:Set-)?Cookie)\s*:\s*(?!\[removed\])[^\r\n]+/gi;
+
+/**
+ * Redacts URL userinfo up to the last `@` before authority ends so `@` inside
+ * passwords cannot leak.
+ */
+function redactUrlUserinfo(text: string): string {
+  return text.replace(/:\/\/[^/?#\s]+/g, (segment) => {
+    const at = segment.lastIndexOf('@');
+    return at > 3 ? `://[removed]${segment.slice(at)}` : segment;
+  });
+}
 
 /**
  * Credentials that identify themselves (JWTs, bearer tokens, vendor-prefixed keys) without a key
@@ -68,10 +80,10 @@ export function redactCredentialLiterals(text: string): string {
  * line up to the next `;`, error text included.
  */
 export function redactSecrets(text: string): string {
-  return redactCredentialLiterals(text)
+  return redactCredentialLiterals(redactUrlUserinfo(text))
     .replace(PREFIXED_KEY_LOOSE, '[token removed]')
     .replace(/(\bAuthorization["']?\s*:\s*["']?Basic\s+)[\w+/=-]{8,}/gi, '$1[token removed]')
-    .replace(/(:\/\/)[^/?#\s@]+@/g, '$1[removed]@')
+    .replace(COOKIE_HEADER, '$1: [removed]')
     .replace(KEY_EQUALS_VALUE, '$1=[removed]')
     .replace(/(\bsig=)[^&#;\s]+/gi, '$1[removed]')
     .replace(QUOTED_KEY_VALUE, '$1$2$1$3$4[removed]$4')

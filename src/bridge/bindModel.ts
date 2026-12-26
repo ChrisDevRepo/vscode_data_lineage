@@ -20,6 +20,10 @@ export function bindModelToSession(session: AiSession, model: DatabaseModel, bin
   session.isDbSession = binding.isDb;
   session.modelConnectionInfo = binding.isDb ? binding.connectionInfo : undefined;
   session.currentProjectId = binding.projectId ?? null;
+  session.projectName = null;
+  session.uiState = null;
+  session.renderState = null;
+  session.filter = null;
   session.sourceLabel = binding.sourceLabel;
   recordParseStats(model, session, parseLogger);
 }
@@ -30,12 +34,17 @@ export function bindModelToSession(session: AiSession, model: DatabaseModel, bin
  */
 export function unbindModel(session: AiSession): void {
   session.columnStore.clear();
+  session.resetExploration();
   session.clearDiscoveryTranscript();
   session.model = null;
   session.graph = null;
   session.isDbSession = false;
   session.modelConnectionInfo = undefined;
   session.currentProjectId = null;
+  session.projectName = null;
+  session.uiState = null;
+  session.renderState = null;
+  session.filter = null;
   session.sourceLabel = 'N/A';
   session.parseStats = null;
 }

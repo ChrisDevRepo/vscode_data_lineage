@@ -68,10 +68,18 @@ export function createProjectHandlers(
   return {
     'save-project': async (msg) => {
       bridgeLogger.debug(`Saving project: ${msg.project.name}`);
-      const updated = await mutateStore(store, (current) => {
+      const { updated, rejected } = await mutateStore(store, (current) => {
+        const existing = current.projects.find(p => p.id === msg.project.id);
+        if (existing?.connection.type === 'database') {
+          return { next: current, result: { updated: current, rejected: true } };
+        }
         const next = updateProject(current, msg.project);
-        return { next, result: next };
+        return { next, result: { updated: next, rejected: false } };
       });
+      if (rejected) {
+        bridgeLogger.warn('Refused save-project targeting an existing database project');
+        return;
+      }
       const sess = getSession();
       sess.currentProjectId = msg.project.id;
       sess.projectName = msg.project.name;
@@ -96,10 +104,17 @@ export function createProjectHandlers(
     },
     'save-view': async (msg) => {
       bridgeLogger.debug(`Saving filter view: "${msg.profile.name}" (projectId: ${msg.projectId})`);
-      const updated = await mutateStore(store, (current) => {
+      const { updated, changed } = await mutateStore(store, (current) => {
+        if (!current.projects.some(p => p.id === msg.projectId)) {
+          return { next: current, result: { updated: current, changed: false } };
+        }
         const next = { ...current, projects: addFilterProfileTo(current.projects, msg.projectId, msg.profile) };
-        return { next, result: next };
+        return { next, result: { updated: next, changed: true } };
       });
+      if (!changed) {
+        bridgeLogger.warn('Ignored save-view for an unknown project');
+        return;
+      }
       bridgeLogger.info('Saved filter view');
       postProjectsList(host, updated, bridgeLogger);
       try {
@@ -126,10 +141,15 @@ export function createProjectHandlers(
     },
     'delete-view': async (msg) => {
       bridgeLogger.debug(`Deleting filter view: ${msg.profileId}`);
-      const updated = await mutateStore(store, (current) => {
+      const { updated, changed } = await mutateStore(store, (current) => {
+        const target = current.projects.find(p => p.id === msg.projectId);
+        if (!target?.filterProfiles?.some(fp => fp.id === msg.profileId)) {
+          return { next: current, result: { updated: current, changed: false } };
+        }
         const next = { ...current, projects: deleteFilterProfileFrom(current.projects, msg.projectId, msg.profileId) };
-        return { next, result: next };
+        return { next, result: { updated: next, changed: true } };
       });
+      if (!changed) return;
       postProjectsList(host, updated, bridgeLogger);
       await clearStoredRunLogged(msg.profileId);
     },

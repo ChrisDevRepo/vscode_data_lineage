@@ -36,6 +36,16 @@ const DANGEROUS_KW = words(
   'APPLY PIVOT UNPIVOT FOR OPTION WRITETEXT UPDATETEXT READTEXT HOLDLOCK UPDLOCK XLOCK TABLOCKX',
 );
 const FROM_ENDS = words('WHERE GROUP HAVING ORDER UNION INTERSECT EXCEPT OFFSET');
+const CALL_ALLOWED_KEYWORDS = words(
+  'AS IN EXISTS AND OR NOT ON FROM JOIN WHERE WHEN THEN ELSE CASE SELECT VALUES ' +
+  'UNION INTERSECT EXCEPT GROUP HAVING ORDER BY OVER DISTINCT ALL ANY SOME ' +
+  'NVARCHAR VARCHAR NCHAR CHAR VARBINARY BINARY DECIMAL NUMERIC',
+);
+const ALLOWED_UNQUALIFIED_FUNCTIONS = words(
+  'COALESCE RTRIM COUNT TYPE_NAME MAX CAST SERVERPROPERTY ' +
+  'OBJECT_SCHEMA_NAME OBJECT_NAME COL_NAME OBJECTPROPERTY',
+);
+const SINGLE_ARG_ONLY_FUNCTIONS = words('OBJECT_NAME OBJECT_SCHEMA_NAME');
 
 export type CatalogQueryValidationCode =
   | 'invalid-yaml' | 'invalid-version' | 'invalid-queries' | 'unknown-query' | 'duplicate-query'
@@ -74,7 +84,13 @@ function scanTokens(sql: string, maxLength: number): Tok[] | CatalogQueryRejecti
     if (k === SQL_BLOCK_COMMENT) {
       const s = i;
       while (i < sql.length && mask[i] === SQL_BLOCK_COMMENT) i++;
-      if (i - s < 4 || !sql.startsWith('*/', i - 2)) return fail('disallowed-syntax', 'Catalog query contains an unterminated block comment.');
+      let commentDepth = 0;
+      for (let p = s; p + 1 < i; ) {
+        if (sql[p] === '/' && sql[p + 1] === '*') { commentDepth++; p += 2; continue; }
+        if (sql[p] === '*' && sql[p + 1] === '/') { commentDepth--; if (commentDepth < 0) break; p += 2; continue; }
+        p++;
+      }
+      if (i - s < 4 || commentDepth !== 0) return fail('disallowed-syntax', 'Catalog query contains an unterminated block comment.');
       continue;
     }
     if (k !== SQL_CODE) {
@@ -127,9 +143,11 @@ export function validateCatalogQuerySql(
 
   // Record CTE closing positions so CTEs are in scope only after their own body (blocks recursion).
   const cteCloseAt = new Map<number, string>();
+  const cteNamePositions = new Set<number>();
   if (kw(body[0], 'WITH')) {
     for (let p = 1; ; p++) {
       if (!id(body[p])) return fail('disallowed-syntax', 'Catalog query contains a malformed CTE.', safeName);
+      cteNamePositions.add(p);
       const cteName = body[p].val.toLowerCase();
       if (pu(body[p + 1], '(')) { for (p += 2; p < body.length && !pu(body[p], ')'); p++); }
       if (!kw(body[++p], 'AS') || !pu(body[++p], '(')) return fail('disallowed-syntax', 'Catalog query contains a malformed CTE.', safeName);
@@ -170,6 +188,24 @@ export function validateCatalogQuerySql(
     if (t.kind === 'w' && DANGEROUS_KW.has(t.up)) return fail('disallowed-keyword', 'Catalog query contains a disallowed SQL command.', safeName);
     if (i > 0 && kw(t, 'WITH')) return fail('disallowed-syntax', 'Catalog query contains a disallowed WITH clause.', safeName);
     if (pu(body[i + 1], '(') && pu(body[i - 1], '.')) return fail('disallowed-syntax', 'Schema-qualified function calls are not permitted.', safeName);
+    if (
+      pu(body[i + 1], '(')
+      && (t.kind === 'w' || t.kind === 'd')
+      && !cteNamePositions.has(i)
+      && !(t.kind === 'w' && (CALL_ALLOWED_KEYWORDS.has(t.up) || ALLOWED_UNQUALIFIED_FUNCTIONS.has(t.up)))
+    ) {
+      return fail('disallowed-syntax', 'Catalog query contains a disallowed function call.', safeName);
+    }
+    if (pu(body[i + 1], '(') && t.kind === 'w' && SINGLE_ARG_ONLY_FUNCTIONS.has(t.up)) {
+      let argDepth = 1;
+      for (let p = i + 2; p < body.length && argDepth > 0; p++) {
+        if (pu(body[p], '(')) argDepth++;
+        else if (pu(body[p], ')')) argDepth--;
+        else if (argDepth === 1 && pu(body[p], ',')) {
+          return fail('disallowed-syntax', 'Cross-database metadata lookup is not permitted.', safeName);
+        }
+      }
+    }
     if (pu(t, '(')) { inFrom[++depth] = false; continue; }
     if (pu(t, ')')) {
       if (!depth) return fail('disallowed-syntax', 'Catalog query has unbalanced parentheses.', safeName);

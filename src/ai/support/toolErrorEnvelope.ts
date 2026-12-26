@@ -2700,11 +2700,13 @@ function quoteKey(key: string): string {
 /** Whether a value is an object or a list. */
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 
+const FORBIDDEN_PROTO_KEYS = new Set<PropertyKey>(['__proto__', 'constructor', 'prototype']);
+
 /** Walks `input` down one Zod issue path; `undefined` when the path leaves the object graph. */
 function resolveAtPath(input: unknown, path: readonly PropertyKey[]): unknown {
   let value: unknown = input;
   for (const key of path) {
-    if (!isObject(value)) return undefined;
+    if (!isObject(value) || !Object.hasOwn(value, key)) return undefined;
     value = (value as Record<PropertyKey, unknown>)[key];
   }
   return value;
@@ -2715,6 +2717,7 @@ function resolveAtPath(input: unknown, path: readonly PropertyKey[]): unknown {
  * missing or scalar step holds.
  */
 export function setAtPath(root: object, path: readonly PropertyKey[], value: unknown): void {
+  if (path.some(segment => FORBIDDEN_PROTO_KEYS.has(segment))) return;
   let at = root as Record<PropertyKey, unknown>;
   path.forEach((segment, index) => {
     if (index === path.length - 1) at[segment] = value;

@@ -11,7 +11,7 @@ import { HostContext, useHost } from '../../../src/contexts/HostContext';
 import { ShortcutContext } from '../../../src/hooks/useKeyboardShortcut';
 import type { HostTransport } from '../../../src/ports';
 
-const seen = vi.hoisted(() => ({ appProps: undefined as Record<string, unknown> | undefined, throwInApp: false }));
+const seen = vi.hoisted(() => ({ appProps: undefined as Record<string, unknown> | undefined, throwInApp: false, throwInDetail: false }));
 
 vi.mock('../../../src/components/App', () => ({
   App: (props: Record<string, unknown>) => {
@@ -21,7 +21,10 @@ vi.mock('../../../src/components/App', () => ({
   },
 }));
 vi.mock('../../../src/detail/DetailApp', () => ({
-  DetailApp: () => <p>detail {useHost() ? 'with host' : ''}</p>,
+  DetailApp: () => {
+    if (seen.throwInDetail) throw new Error('private dbo.Payroll SQL text');
+    return <p>detail {useHost() ? 'with host' : ''}</p>;
+  },
 }));
 
 let state: Record<string, unknown> | undefined;
@@ -47,6 +50,7 @@ beforeEach(() => {
   state = undefined;
   seen.appProps = undefined;
   seen.throwInApp = false;
+  seen.throwInDetail = false;
   post.mockClear();
 });
 
@@ -107,5 +111,42 @@ describe('mountWebview', () => {
     expect(posted('error')[0][0]).toMatchObject({ source: 'window-error' });
     expect(root.textContent).toContain('could not load');
     expect(root.textContent?.includes('Reload')).toBe(supported);
+  });
+
+  it('redacts error message, stack, and componentStack when the detail view throws', async () => {
+    seen.throwInDetail = true;
+    await mount({ detail: true });
+    const [err] = posted('error')[0] ?? [];
+    expect(err).toMatchObject({ source: 'error-boundary', error: '[Detail] Render error', stack: undefined, componentStack: undefined });
+    expect(JSON.stringify(err)).not.toContain('Payroll');
+  });
+
+  it('respects defaultPrevented in useKeyboardShortcut', async () => {
+    const { useKeyboardShortcut } = await import('../../../src/hooks/useKeyboardShortcut');
+    const { createRoot } = await import('react-dom/client');
+    const fired = vi.fn();
+    function Probe() { useKeyboardShortcut('k', fired); return null; }
+    const el = document.createElement('div');
+    document.body.append(el);
+    const root = createRoot(el);
+    await act(async () => { root.render(<Probe />); });
+    const prevented = new KeyboardEvent('keydown', { key: 'k', cancelable: true, bubbles: true });
+    prevented.preventDefault();
+    document.dispatchEvent(prevented);
+    expect(fired).not.toHaveBeenCalled();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', cancelable: true, bubbles: true }));
+    expect(fired).toHaveBeenCalledOnce();
+    await act(async () => { root.unmount(); });
+  });
+
+  it('fires onExpire when scheduleGraphFrame exceeds maxDeferredFrames', async () => {
+    const { scheduleGraphFrame } = await import('../../../src/components/GraphCanvas');
+    const queue: Array<() => void> = [];
+    const fire = vi.fn();
+    const expire = vi.fn();
+    scheduleGraphFrame({ current: 0 }, fire, (run) => { queue.push(run); return queue.length; }, () => {}, () => false, 2, expire);
+    while (queue.length) queue.shift()!();
+    expect(fire).not.toHaveBeenCalled();
+    expect(expire).toHaveBeenCalledOnce();
   });
 });

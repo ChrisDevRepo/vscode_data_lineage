@@ -117,6 +117,10 @@ export const VisualizingScreen = memo(function VisualizingScreen({
 
   const [countdown, setCountdown] = useState<number | null>(null);
   const autoRetries = useRef(0);
+  const onRetryRef = useRef(onRetry);
+  onRetryRef.current = onRetry;
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
   const willRetry = onRetry !== null && autoRetry && autoRetries.current < AUTO_RETRY_MAX;
 
   useEffect(() => {
@@ -130,11 +134,11 @@ export const VisualizingScreen = memo(function VisualizingScreen({
       if (remaining <= 0) {
         clearInterval(tick);
         setCountdown(0);
-        if (onRetry && autoRetry && autoRetries.current < AUTO_RETRY_MAX) {
+        if (onRetryRef.current && autoRetry && autoRetries.current < AUTO_RETRY_MAX) {
           autoRetries.current += 1;
-          onRetry();
+          onRetryRef.current();
         } else {
-          onBack();
+          onBackRef.current();
         }
       } else {
         setCountdown(Math.ceil(remaining / 1000));
@@ -142,7 +146,7 @@ export const VisualizingScreen = memo(function VisualizingScreen({
     }, 250);
 
     return () => clearInterval(tick);
-  }, [error, autoRetry, onBack, onRetry]);
+  }, [error, autoRetry]);
 
   const hasError = !!error;
   const showCancel = phase === 'load' && !hasError;

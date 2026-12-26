@@ -44,9 +44,22 @@ interface ReloadBoundaryProps {
 export function ReloadBoundary({ children, recovering, resetKey, context }: ReloadBoundaryProps) {
   const host = useHost();
   const scheduled = useRef(false);
+  const scheduledForKey = useRef<string | undefined>(undefined);
   const [stalled, setStalled] = useState(false);
   const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stallTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const clearTimers = () => {
+    clearTimeout(reloadTimer.current);
+    clearTimeout(stallTimer.current);
+    scheduled.current = false;
+    scheduledForKey.current = undefined;
+  };
+  useEffect(() => {
+    if (scheduled.current && scheduledForKey.current !== resetKey) {
+      clearTimers();
+      setStalled(false);
+    }
+  }, [resetKey]);
   useEffect(() => () => {
     clearTimeout(reloadTimer.current);
     clearTimeout(stallTimer.current);
@@ -56,10 +69,14 @@ export function ReloadBoundary({ children, recovering, resetKey, context }: Relo
       resetKey={resetKey}
       context={context}
       onError={() => {
-        const timer = scheduled.current ? undefined : reloadOnce(host);
+        if (scheduled.current && scheduledForKey.current === resetKey) return;
+        clearTimers();
+        setStalled(false);
+        const timer = reloadOnce(host);
         if (timer === undefined) return;
         reloadTimer.current = timer;
         scheduled.current = true;
+        scheduledForKey.current = resetKey;
         // A refused reload leaves this page alive; the error then replaces the notice.
         stallTimer.current = setTimeout(() => setStalled(true), RELOAD_DELAY_MS + RELOAD_STALL_MS);
       }}

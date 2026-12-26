@@ -101,4 +101,29 @@ describe('ProviderModelPort streamed tool-call arguments', () => {
       new ToolMessage({ tool_call_id: 'call_1', content: 'extra' }),
     ])).toThrow(/duplicate/i);
   });
+
+  it('passes the untruncated error message to strictSchemaRefused', async () => {
+    const seen: string[] = [];
+    const tail = 'strict-schema-refusal-marker';
+    const longMsg = `${'x'.repeat(2_500)} ${tail}`;
+    const chat = {
+      id: 'test',
+      identity: { id: 'm', name: 'm', vendor: 'v', family: 'f', version: '1' },
+      strictSchemaRefused: (message: string) => { seen.push(message); return message.includes(tail); },
+      request: (messages: readonly unknown[]) => ({
+        model: {
+          bindTools: () => ({
+            invoke: async () => {
+              throw Object.assign(new Error(longMsg), { status: 400 });
+            },
+          }),
+        },
+        messages: [...messages],
+        options: { strict: true },
+      }),
+    };
+    const port = new ProviderModelPort(chat as never, { budget: shippedTurnBudget(0) });
+    await turn(port).catch(() => undefined);
+    expect(seen.some((m) => m.includes(tail))).toBe(true);
+  });
 });

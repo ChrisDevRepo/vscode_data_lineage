@@ -152,6 +152,16 @@ export function hostRequestHeaders(
 // Even a configured provider option must not introduce a transport or conversation override.
 const forbiddenOption = /^(?:headers|url|base[_-]?url|endpoint|credentials?|configuration|client[_-]?options|request[_-]?headers|__proto__|constructor|prototype)$/i;
 
+function hasForbiddenOptionKey(value: object, seen = new WeakSet<object>()): boolean {
+  if (seen.has(value)) return false;
+  seen.add(value);
+  for (const [key, child] of Object.entries(value)) {
+    if (isCredentialOption(key) || forbiddenOption.test(key)) return true;
+    if (typeof child === 'object' && child !== null && hasForbiddenOptionKey(child, seen)) return true;
+  }
+  return false;
+}
+
 /**
  * Validates the method, full pathname and JSON body of an untrusted serialized HostFetch call
  * against the entry and policy. The host owns authentication, destination, credentials and size
@@ -169,9 +179,11 @@ export function validateHostRequest(
   const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, effort);
   const options = Object.fromEntries(Object.entries(entry.requestBody).map(([key, value]) => {
     // A host route stores no request: `store` passes only as false, on a Responses provider.
-    if (isAppFilledKey(entry.provider, key) || (isRecord(value) && 'format' in value) ||
-        (key === 'store' && (value !== false || entry.provider === 'anthropic')) ||
-        isCredentialOption(key) || forbiddenOption.test(key)) {
+    if (isAppFilledKey(entry.provider, key)
+        || ((key === 'text' || key === 'output_config') && isRecord(value) && 'format' in value)
+        || (key === 'store' && (value !== false || entry.provider === 'anthropic'))
+        || isCredentialOption(key) || forbiddenOption.test(key)
+        || (typeof value === 'object' && value !== null && hasForbiddenOptionKey(value))) {
       throw new Error('Invalid host request option.');
     }
     const expected = z.json().safeParse(value);

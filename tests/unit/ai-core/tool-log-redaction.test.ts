@@ -9,6 +9,7 @@ import { NavigationEngine } from '../../../src/ai/sm/smBase';
 import type { DepthIntent } from '../../../src/ai/sm/smTypes';
 import { executePresentResult } from '../../../src/ai/tools/handlers/presentResult';
 import { Logger } from '../../../src/utils/log';
+import { redactSecrets } from '../../../src/utils/redact';
 import { directionFromDepth } from '../../../src/engine/shared/explorationDepthContract';
 import { buildModel } from './helpers/engineFixture';
 import { stubToolServices } from './helpers/toolServices';
@@ -101,5 +102,29 @@ describe('Logger redaction', () => {
       .toEqual(['[DB] FAILED: Open — NonError', '[DB] FAILED: Open — NonError', '[DB] FAILED: Load — code=no-config']);
     expect(String(ch.debug.mock.calls[0][0])).toContain('Password=[removed]');
     expect(String(ch.debug.mock.calls[0][0])).not.toContain(SECRET);
+  });
+
+  it('redacts escaped quotes, URL passwords containing @, and Cookie headers', () => {
+    expect(redactSecrets('password: "abc\\"def123"')).toBe('password: [removed]');
+    expect(redactSecrets("client_secret: 'it\\'sMySecret'")).toBe('client_secret: [removed]');
+    const urlOut = redactSecrets('https://user:p@ssw0rd123@db.example.com/path');
+    expect(urlOut).not.toContain('ssw0rd123');
+    expect(urlOut).toBe('https://[removed]@db.example.com/path');
+    const tokenUrlOut = redactSecrets('https://alice:sk-proj-secret1234567890@api.example.com/v1');
+    expect(tokenUrlOut).toBe('https://[removed]@api.example.com/v1');
+    expect(redactSecrets('Cookie: session=MyVal123')).toBe('Cookie: [removed]');
+    expect(redactSecrets('Set-Cookie: sid=MyVal123; HttpOnly')).toBe('Set-Cookie: [removed]');
+    expect(redactSecrets('"Cookie": "sid=MyVal123"')).toBe('"Cookie": "[removed]"');
+    expect(redactSecrets('"Set-Cookie": "sid=MyVal123; HttpOnly"')).toBe('"Set-Cookie": "[removed]"');
+    expect(redactSecrets('cookie=MyVal123; path=/')).toBe('cookie=[removed]; path=/');
+  });
+
+  it('sanitizes line breaks in Logger.forTurn identifiers', () => {
+    const ch = channel();
+    Logger.create(ch as never, 'AI').forTurn('t1\nforged', 'r1\r\nforged').info('ok');
+    const line = String(ch.info.mock.calls[0][0]);
+    expect(line).not.toContain('\n');
+    expect(line).not.toContain('\r');
+    expect(line).toContain('turn=t1 forged requestId=r1 forged');
   });
 });

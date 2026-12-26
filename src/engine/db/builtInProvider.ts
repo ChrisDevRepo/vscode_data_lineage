@@ -236,7 +236,7 @@ class BuiltInSession implements DbSession {
 
   private run(sql: string, options?: DbQueryOptions): Promise<SimpleExecuteResult> {
     if (this.closed) return Promise.reject(new Error(`The connection to ${this.label} is closed.`));
-    if (this.failure) return Promise.reject(new Error(`The connection to ${this.label} was lost: ${this.failure.message}`));
+    if (this.failure) return Promise.reject(new Error(`The connection to ${this.label} was lost: ${redactSecrets(this.failure.message)}`));
     const timeoutMs = options?.timeoutMs ?? this.queryTimeoutSeconds() * MS_PER_SECOND;
     const timeoutMessage = options?.timeoutMessage
       ?? `Query timed out after ${timeoutMs / MS_PER_SECOND}s.${this.timeoutAdvice ? ` ${this.timeoutAdvice}` : ''}`;
@@ -256,8 +256,11 @@ class BuiltInSession implements DbSession {
         settle();
       };
       const request = new this.lib.Request(sql, (err) => {
-        if (err) finish(() => reject(signal?.aborted ? signal.reason : timedOut ? new Error(timeoutMessage) : err));
-        else finish(() => resolve({ rowCount: rows.length, columnInfo: columns.map(toColumnInfo), rows }));
+        if (err || signal?.aborted || timedOut) {
+          finish(() => reject(signal?.aborted ? signal.reason : timedOut ? new Error(timeoutMessage) : err));
+        } else {
+          finish(() => resolve({ rowCount: rows.length, columnInfo: columns.map(toColumnInfo), rows }));
+        }
       });
       request.on('columnMetadata', (meta) => {
         resultSets++;
@@ -273,7 +276,11 @@ class BuiltInSession implements DbSession {
       }, timeoutMs);
       this.abortCurrent = (err) => finish(() => reject(err));
       signal?.addEventListener('abort', onAbort, { once: true });
-      this.connection.execSql(request);
+      try {
+        this.connection.execSql(request);
+      } catch (err) {
+        finish(() => reject(err));
+      }
     });
   }
 

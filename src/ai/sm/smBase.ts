@@ -2881,11 +2881,15 @@ export class NavigationEngine {
         }
         continue;
       }
-      this.pruneBallots.delete(nodeId);
       ready.push({ nodeId, voters });
     }
     if (ready.length === 0) return;
     const removal = this.removalSupport(this.removedSet, new Set([...this.removedSet, ...ready.map(r => r.nodeId)]));
+    if (removal.rejection) {
+      this.log?.debug(`[Prune] skipped invalid removal: ${removal.rejection}`);
+      return;
+    }
+    for (const { nodeId } of ready) this.pruneBallots.delete(nodeId);
     const first = [...ready].sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1))[0];
     for (const { nodeId, voters } of ready) {
       this.removedSet.add(nodeId);

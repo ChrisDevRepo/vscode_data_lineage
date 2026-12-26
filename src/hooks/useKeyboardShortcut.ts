@@ -63,7 +63,7 @@ interface RegisteredShortcut {
 const registrations = new WeakMap<Document, Set<RegisteredShortcut>>();
 
 function dispatch(this: Document, e: KeyboardEvent): void {
-  if (hasShortcutModifier(e)) return;
+  if (e.defaultPrevented || hasShortcutModifier(e)) return;
   const entries = registrations.get(this);
   if (!entries) return;
   const key = e.key.toLowerCase();

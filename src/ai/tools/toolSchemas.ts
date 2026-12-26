@@ -4,6 +4,7 @@ import { toolRepairMetadata } from './toolRepairMetadata';
 import { quotedWindow, WINDOW_AFTER } from '../support/inputNormalization';
 import { MAX_ID_LIST_LENGTH, ColumnTransformClassSchema, ObjectTypeSchema, isIndirectOnly } from '../../engine/shared/bridgeContract';
 import { explorationDepthSelectionSchema } from '../../engine/shared/explorationDepthContract';
+import { splitSqlName, stripBrackets } from '../../utils/sql';
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { declaredNumericDefault } from '../../configCore';
 import { jsonPointer, rowIssue, rejectionFromZodError, type CheckFact, type ToolRejection } from '../support/toolErrorEnvelope';
@@ -863,7 +864,7 @@ const NoteSchema = z.object({
  * case-sensitive, so a bare and a bracketed id name one note.
  */
 export function noteKey(note: { readonly node_id?: string }, identifierCaseSensitive: boolean): string {
-  const bare = (note.node_id ?? '').replace(/[[\]]/g, '').trim();
+  const bare = splitSqlName((note.node_id ?? '').trim()).map(part => stripBrackets(part.trim())).join('.');
   return identifierCaseSensitive ? bare : bare.toLowerCase();
 }
 

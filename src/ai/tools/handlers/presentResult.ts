@@ -630,6 +630,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         facts: { count: ids.length, connecting: connectors.length, ids: quoteIds(ids), origin, connectors: quoteIds(connectors) },
         typed: false,
       },
+      ...(graphEdits ? { issuePaths: ['add_node_ids', 'prune_node_ids'] } : {}),
     }));
 
   if (presentInput.add_node_ids?.length) {

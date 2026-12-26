@@ -589,9 +589,11 @@ export class ProviderModelPort implements ModelPort {
       // The strict fallback answers an explicit schema refusal before any reply part arrives.
       const cause = failure.cause;
       const providerCode = providerCodeOf(failure);
+      const rawMessage = error instanceof Error ? error.message : typeof error === 'string' ? error : failure.message;
       const refused = !cancelled && !received && strict && carriedStrict && isRecord(cause)
         && cause.status === 400
         && (isResponsesStrictSchemaRefusal(providerCode)
+          || this.chat.strictSchemaRefused?.(rawMessage)
           || this.chat.strictSchemaRefused?.(failure.message));
       if (!cancelled && !refused) {
         this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id), undefined);

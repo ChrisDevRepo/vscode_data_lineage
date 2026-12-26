@@ -5,7 +5,7 @@ import { coreChatBuild } from './scripts/core-chat-build.mjs';
 import { isBuiltin } from 'node:module';
 import { resolve } from 'node:path';
 
-const external = [/^react(?:-dom)?(?:\/|$)/, 'graphology', 'zod'];
+const external = [/^react(?:-dom)?(?:\/|$)/, /^@xyflow\/react(?:\/|$)/, 'graphology', 'zod'];
 
 export default defineConfig({
   plugins: [

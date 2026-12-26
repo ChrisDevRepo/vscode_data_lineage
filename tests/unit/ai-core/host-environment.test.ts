@@ -14,7 +14,10 @@ import { AgentRuntime } from '../../../src/ai/host/agentRuntime';
 import { createConfiguredModelPort, type ModelPortSources } from '../../../src/ai/providers/modelPortFactory';
 import { validateHostRequest } from '../../../src/ai/providers/hostRequest';
 import { createNamedModelPort } from '../../../src/ai/providers/namedProviders';
+import { AIMessage, HumanMessage } from '@langchain/core/messages';
+import { NO_REDIRECT, ownProviderState } from '../../../src/ai/providers/openAiTransport';
 import { parseModelEntries, type NamedModelEntry } from '../../../src/ai/providers/modelEntries';
+import { noteKey } from '../../../src/ai/tools/toolSchemas';
 import type { HostEnvironment } from '../../../src/ports';
 import { shippedTurnBudget } from '../../harness/turnBudget';
 
@@ -97,5 +100,58 @@ describe.each(['azure', 'openai', 'anthropic'] as const)('named %s endpoint by e
   it(`refuses a keyed ${provider} port when the environment is not stated`, () => {
     // @ts-expect-error `environment` is required on a named port's policy.
     expect(() => createNamedModelPort(entry, { kind: 'api-key', apiKey: 'k' }, { budget }, {})).toThrow('Browser inference requires a host-authorized transport.');
+  });
+});
+
+describe('provider and entry regression guards', () => {
+  it('keeps redirect errors enabled, strips foreign reasoning blocks, and preserves text: null', () => {
+    expect(NO_REDIRECT).toEqual({ fetchOptions: { redirect: 'error' } });
+    const foreign = new AIMessage({
+      content: [
+        { type: 'thinking', thinking: 'secret' },
+        { type: 'reasoning', summary: [] },
+        { type: 'redacted_thinking', data: 'x' },
+        { type: 'text', text: 'kept' },
+      ],
+      response_metadata: { entryId: 'other-entry' },
+    });
+    const own = new AIMessage({
+      content: [{ type: 'thinking', thinking: 'mine' }, { type: 'text', text: 'ok' }],
+      response_metadata: { entryId: 'this-entry' },
+    });
+    const out = ownProviderState([new HumanMessage('hi'), foreign, own], 'this-entry');
+    expect(out[1]!.content).toEqual([{ type: 'text', text: 'kept' }]);
+    expect(out[2]).toBe(own);
+
+    const parsedNull = parseModelEntries([{ ...BASE, provider: 'openai', requestBody: { model: 'm', text: null } }]);
+    expect(parsedNull.entries[0]?.requestBody).toHaveProperty('text', null);
+
+    const nestedCred = parseModelEntries([{ ...BASE, provider: 'openai', requestBody: { model: 'm', metadata: { nested: { access_token: 'abc' } } } }]);
+    expect(nestedCred.entries).toHaveLength(0);
+    expect(nestedCred.invalid[0]?.issues.some((i) => i.includes('requestBody.metadata.nested.access_token'))).toBe(true);
+    expect(parseModelEntries([{ ...BASE, provider: 'openai', requestBody: { model: 'm', user_pwd: 'x' } }]).entries).toHaveLength(0);
+    expect(parseModelEntries([{ ...BASE, provider: 'openai', requestBody: { model: 'm', metadata: { githubToken: 'x' } } }]).entries).toHaveLength(0);
+    expect(parseModelEntries([{ ...BASE, provider: 'openai', requestBody: { model: 'm', metadata: { myAuthToken: 'x' } } }]).entries).toHaveLength(0);
+
+    const entry = entryOf({ provider: 'openai', requestBody: { model: 'm', metadata: { format: 'json' } } });
+    const serialized = { method: 'POST', path: '/v1/responses', body: { ...entry.requestBody, input: [{ type: 'message', role: 'user', content: 'go' }] } };
+    expect(validateHostRequest(entry, serialized)).toEqual(serialized);
+
+    for (const badMeta of [
+      { headers: { x: '1' } },
+      { url: 'https://evil.example' },
+      { items: [{ api_key: 'sk-123' }] },
+      JSON.parse('{"__proto__":{"polluted":true}}'),
+    ]) {
+      const badEntry = { ...entry, requestBody: { model: 'm', metadata: badMeta } };
+      const badReq = { method: 'POST', path: '/v1/responses', body: { ...badEntry.requestBody, input: [{ type: 'message', role: 'user', content: 'go' }] } };
+      expect(() => validateHostRequest(badEntry, badReq)).toThrow();
+    }
+  });
+
+  it('normalizes bracketed note keys via SQL identifier rules', () => {
+    expect(noteKey({ node_id: '[dbo].[Orders]' }, false)).toBe('dbo.orders');
+    expect(noteKey({ node_id: '[dbo].[a]]b]' }, false)).toBe('dbo.a]b');
+    expect(noteKey({ node_id: '[Sales].[Orders]' }, true)).toBe('Sales.Orders');
   });
 });

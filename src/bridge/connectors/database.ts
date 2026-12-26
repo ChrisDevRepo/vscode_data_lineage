@@ -145,7 +145,14 @@ export function createDatabaseConnector(
         const installed = await runDbPhase2Host(host, session, inputs, signal, schemas, connection.sourceName, (m) => {
           install(m, session.connectionInfo, saved.current());
         }, projectId);
-        if (installed) await storeReconnected(session, signal);
+        if (installed) {
+          try {
+            await storeReconnected(session, signal);
+          } catch (err) {
+            bridgeLogger.warn('Skipped post-load project update after reconnect');
+            bridgeLogger.debug(`Post-load project update skipped: ${errorMessage(err)}`);
+          }
+        }
       }
     });
   }
@@ -193,11 +200,16 @@ export function createDatabaseConnector(
         }, pendingProject?.id);
 
         if (installed && pendingProject && !signal.aborted) {
-          const updated = await mutateStore(store, (current) => {
-            const next = updateProject(current, pendingProject);
-            return { next, result: next };
-          });
-          if (!signal.aborted) postProjectsList(host, updated, bridgeLogger);
+          try {
+            const updated = await mutateStore(store, (current) => {
+              const next = updateProject(current, pendingProject!);
+              return { next, result: next };
+            });
+            if (!signal.aborted) postProjectsList(host, updated, bridgeLogger);
+          } catch (err) {
+            bridgeLogger.warn('Failed to persist database project after loading');
+            bridgeLogger.debug(`Persist database project failed: ${errorMessage(err)}`);
+          }
         }
       });
     }),

@@ -88,17 +88,18 @@ export function createDacpacConnector(
     config: ReturnType<typeof buildExtensionConfig>,
     project: { id: string; name: string } | null,
     sourceName: string,
-  ): void {
+  ): boolean {
     const logger = Logger.create(channel, 'Parse');
     const model = extractDacpacFiltered(parseRules(), dacpac.elements, new Set(schemas), dacpac.dspName, logger, {
       externalRefsEnabled: config.externalRefs.enabled,
       identifierCaseSensitive: dacpac.identifierCaseSensitive,
       databaseName: dacpac.databaseName,
     });
-    if (isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return;
+    if (isModelOverLimit(model, config.maxNodes, inlineError(host, logger), ports.settingName)) return false;
     logger.info(`Dacpac filtered — ${model.nodes.length} nodes, ${model.edges.length} edges`);
     install(model, project);
     host.postMessage({ type: 'model-loaded', model, config, sourceName, projectId: project?.id });
+    return true;
   }
 
   const loadDemo = loadHandler(async (host, live) => {
@@ -135,18 +136,24 @@ export function createDacpacConnector(
       const extracted = await previewDacpac(file, host, live());
       if (!extracted || live().aborted) return;
 
-      await saved.update();
-      if (live().aborted) return;
-      const latest = saved.current();
-      postProjectsList(host, store.load(), bridgeLogger);
-
       const config = buildExtensionConfig(host.getConfiguration());
       const schemas = connection.schemas;
 
       if (schemas && schemas.length > 0) {
         bridgeLogger.debug(`Extracting filtered dacpac for schemas: ${trunc(schemas, LOG_TRUNC_LIST)}`);
-        installFilteredDacpac(host, extracted, schemas, config, latest, latest.name);
+        const latest = saved.current();
+        if (!installFilteredDacpac(host, extracted, schemas, config, latest, latest.name)) return;
+        try {
+          await saved.update();
+          if (!live().aborted) postProjectsList(host, store.load(), bridgeLogger);
+        } catch (err) {
+          bridgeLogger.warn('Skipped post-load project update for DACPAC');
+          bridgeLogger.debug(`Post-load DACPAC project update skipped: ${errorMessage(err)}`);
+        }
       } else {
+        await saved.update();
+        if (live().aborted) return;
+        postProjectsList(host, store.load(), bridgeLogger);
         bridgeLogger.debug('No schemas in project, showing preview');
         const { preview } = extracted;
         state.cachedDacpac = extracted;

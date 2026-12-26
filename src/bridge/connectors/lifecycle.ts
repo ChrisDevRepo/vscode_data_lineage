@@ -86,6 +86,7 @@ export function createLoadLifecycle(
     }, Logger.create(channel, 'Parse'));
     if (project) sess.projectName = project.name;
     ports.panel?.setModelLoaded?.(true);
+    state.cachedDacpac = null;
     if (!connectionInfo) state.previewConnectionInfo = undefined;
     state.lastDetailNode = null;
     state.lastDetailFindQuery = undefined;

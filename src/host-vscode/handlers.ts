@@ -234,6 +234,7 @@ export function createMessageHandlers(
     handlers,
     cleanup: async () => {
       lifetime.abort();
+      state.cachedDacpac = null;
       try {
         state.detailPanel?.dispose();
       } finally {

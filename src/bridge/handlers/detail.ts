@@ -37,6 +37,8 @@ export function createDetailHandlers(
   const { getSession } = state;
   const bridgeLogger = Logger.create(channel, 'Bridge');
   let detailAbort: AbortController | undefined;
+  let statsAbort: AbortController | undefined;
+  let statsRequestId = 0;
 
   function getDetailConfig() {
     const cfg = host.getConfiguration();
@@ -74,7 +76,11 @@ export function createDetailHandlers(
   async function handleTableStatsRequest(panel: DetailPanel, request: TableStatsRequest): Promise<void> {
     const logger = Logger.create(channel, 'Stats');
     const { model, columnStore, modelConnectionInfo: connectionInfo } = getSession();
-    const signals = [detailAbort?.signal, ports.lifetime].filter((s): s is AbortSignal => s !== undefined);
+    statsAbort?.abort();
+    const reqAbort = new AbortController();
+    statsAbort = reqAbort;
+    const reqId = ++statsRequestId;
+    const signals = [reqAbort.signal, detailAbort?.signal, ports.lifetime].filter((s): s is AbortSignal => s !== undefined);
     const signal = signals.length > 0 ? AbortSignal.any(signals) : undefined;
     let session: DbSession | undefined;
     try {
@@ -101,8 +107,9 @@ export function createDetailHandlers(
         },
         logger,
       });
-      if (state.detailPanel === panel && getSession().model === model) void panel.post(reply, logger);
+      if (reqId === statsRequestId && state.detailPanel === panel && getSession().model === model) void panel.post(reply, logger);
     } finally {
+      if (statsAbort === reqAbort) statsAbort = undefined;
       await disposeSession(session, logger);
     }
   }
@@ -131,7 +138,7 @@ export function createDetailHandlers(
     } else if (m.type === 'log') {
       forward.log(m);
     } else if (m.type === 'error') {
-      await forward.error(m);
+      await forward.error({ ...m, context: { ...m.context, surface: 'detail-panel' } });
     } else if (m.type === 'show-warning') {
       await forward['show-warning'](m);
     }
@@ -155,6 +162,8 @@ export function createDetailHandlers(
             (err) => bridgeLogger.error('Detail panel handler threw unexpectedly', err),
           ),
           () => {
+            statsAbort?.abort();
+            statsAbort = undefined;
             abort.abort();
             if (detailAbort === abort) detailAbort = undefined;
             state.detailPanel = undefined;

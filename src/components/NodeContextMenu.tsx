@@ -27,13 +27,7 @@ function useContextMenuFloating(x: number, y: number, onClose: () => void) {
     },
   });
 
-  useEffect(() => {
-    virtualRef.current.getBoundingClientRect = () => ({
-      x, y, width: 0, height: 0, top: y, right: x, bottom: y, left: x,
-    });
-  }, [x, y]);
-
-  const { refs, floatingStyles, context } = useFloating({
+  const { refs, floatingStyles, context, update } = useFloating({
     open: true,
     onOpenChange: (open) => { if (!open) onClose(); },
     middleware: [
@@ -42,6 +36,13 @@ function useContextMenuFloating(x: number, y: number, onClose: () => void) {
       shift({ padding: 8 }),
     ],
   });
+
+  useEffect(() => {
+    virtualRef.current.getBoundingClientRect = () => ({
+      x, y, width: 0, height: 0, top: y, right: x, bottom: y, left: x,
+    });
+    update();
+  }, [x, y, update]);
 
   useEffect(() => {
     refs.setReference(virtualRef.current);
@@ -149,9 +150,19 @@ export const NodeContextMenu = memo(function NodeContextMenu({
 }: NodeContextMenuProps) {
   const [copyFailed, setCopyFailed] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
-  }, []);
+  useEffect(() => {
+    setCopyFailed(false);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [nodeId]);
   const { refs, floatingStyles, context, getFloatingProps } = useContextMenuFloating(x, y, onClose);
 
   const title = schema ? `${schema}.${nodeName}` : nodeName;

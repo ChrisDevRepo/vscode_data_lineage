@@ -159,8 +159,9 @@ export function mutateStore<T>(
   change: (current: ProjectStore) => { next: ProjectStore; result: T },
 ): Promise<T> {
   const run = async () => {
-    const { next, result } = change(store.load());
-    await store.save(next);
+    const current = store.load();
+    const { next, result } = change(current);
+    if (next !== current) await store.save(next);
     return result;
   };
   const result = (storeTails.get(store) ?? Promise.resolve()).then(run, run);
