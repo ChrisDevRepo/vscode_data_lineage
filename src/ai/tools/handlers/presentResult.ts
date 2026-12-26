@@ -616,7 +616,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   }));
   /** A fault found after the graph edits joins the call's id faults in one rejection. */
   const rejectWithCallFaults = (...found: ToolRejection[]): ToolResult => {
-    const faults = [...found, ...callFaults(presentInput, s, sess, false), ...graphEditFaults()];
+    const faults = [...found, ...callFaults(input, s, sess, false), ...graphEditFaults()];
     oweFailedFields(faults);
     return reject(combineToolRejections(faults));
   };

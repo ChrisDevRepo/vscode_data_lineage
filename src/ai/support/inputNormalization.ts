@@ -283,11 +283,11 @@ export interface StringifiedArgumentsResult {
 }
 
 /** Parses a JSON text with the platform parser; `undefined` when the text is not valid JSON. */
-export function parseJson(text: string, onFault?: () => void): unknown {
+export function parseJson(text: string, onFault?: (error: unknown) => void): unknown {
   try {
     return JSON.parse(text);
-  } catch {
-    onFault?.();
+  } catch (error) {
+    onFault?.(error);
     return undefined;
   }
 }
@@ -316,7 +316,7 @@ const JSON_WHITESPACE = new Set([' ', '\t', '\n', '\r']);
  */
 function locateJsonTextFault(text: string): string | undefined {
   let fault: string | undefined;
-  parseJson(text, () => { fault = formatJsonTextFault(text); });
+  parseJson(text, error => { fault = formatJsonTextFault(error, text); });
   return fault;
 }
 
@@ -422,8 +422,15 @@ function firstJsonFault(text: string): { offset: number; afterValue: boolean } {
   }
 }
 
-function formatJsonTextFault(text: string): string {
-  const { offset, afterValue } = firstJsonFault(text);
+function formatJsonTextFault(error: unknown, text: string): string {
+  // V8 gives an absolute UTF-16 position for grammar errors. Some token errors and Safari give
+  // no absolute location, so retain the text-based fallback for those diagnostics.
+  const message = error instanceof SyntaxError ? error.message : '';
+  const position = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message);
+  const nativeOffset = position ? Number(position[1]) : -1;
+  const { offset, afterValue } = nativeOffset >= 0 && nativeOffset <= text.length
+    ? { offset: nativeOffset, afterValue: message.startsWith("Expected ','") }
+    : firstJsonFault(text);
   if (offset < 0) return '';
   const fault = [...text.slice(0, offset)].length;
   const chars = [...text];
@@ -483,7 +490,7 @@ function coerce(value: unknown, schema: z.ZodType | undefined, path: string, pat
     const types = new Set([...inputBranches(schema)].map(inputType));
     if (types.has('string') || (!types.has('array') && !types.has('object'))) return value;
     let fault: string | undefined;
-    const decoded = parseJson(value, () => { fault = formatJsonTextFault(value); });
+    const decoded = parseJson(value, error => { fault = formatJsonTextFault(error, value); });
     if (
       (Array.isArray(decoded) && types.has('array')) ||
       (isRecord(decoded) && types.has('object')) ||
