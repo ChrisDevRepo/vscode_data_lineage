@@ -50,3 +50,8 @@ export interface HostTransport {
   getState?(): Record<string, unknown> | undefined;
   setState?(state: Record<string, unknown>): void;
 }
+
+/** A host's report action: it receives the report markdown as an `ai-report` message. */
+export interface ReportAction {
+  label: string;
+}

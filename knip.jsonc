@@ -1,6 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "src/core/{workbench,settings,analysis,database,dacpac,chat,styles}.ts",
     "src/utils/layout.worker.ts",
     // Public server-side validation entries consumed by host adapters.
     "src/ai/providers/hostRequest.ts",
