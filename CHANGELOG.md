@@ -12,7 +12,7 @@
 - GUI adjustments across the graph, Detail Search and Draw.io export.
 
 ### Fixed
-- Lineage: missing and false links, same-named objects on different linked servers.
+- Lineage: optimized engine for more precise lineage results.
 - AI analysis: column traces, questions mixed up between chats or projects.
 - Database: import checks, paused Azure SQL databases.
 - GUI: bookmarks, loading and cancelling, contrast, accessibility.
