@@ -319,7 +319,7 @@ const CtNeighborQuestionSchema = NeighborQuestionSchema.extend({
 const COLUMN_FLOW_NOTE_MAX = 200;
 
 const ColumnRefSchema = z.object({
-  node: ModelNodeIdSchema.describe('ID of the node that has this column. For scalar calls, use the input column\'s source, never a columnless function; only a focus that is a procedure or scalar function also names the called function, with the output column as col.'),
+  node: ModelNodeIdSchema.describe('ID of the node that has this column. For scalar calls, use the input column\'s source; name the function as listed in Incoming columns, else only at a procedure or scalar-function focus with the output column as col.'),
   col: z.string().describe('The source column on that neighbor.'),
   transforms: z.array(ColumnTransformClassSchema).min(1).describe(BUNDLED_OUTPUT_DEFINITIONS.column_transform_classes),
   note: z.string().max(COLUMN_FLOW_NOTE_MAX).nullable().describe(
