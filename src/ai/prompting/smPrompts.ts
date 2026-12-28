@@ -104,8 +104,9 @@ function buildSynthesisReminder(question: string, definitions: OutputDefinitions
  * Buckets every traced node by its directed relation to the origin. The Column Trace Chain renders
  * in hop order, so the buckets state direction explicitly. A side branch reads a traced node but
  * lies on no path to or from the origin; calling it upstream would invert a real edge. A `delete`
- * edge carries no data; a node that deletes and feeds nothing is `deleteOnly`, unless its read puts
- * it downstream. A call leads downstream, and upstream only to a caller that has data to pass.
+ * edge carries no data; a node that deletes, feeds nothing and passes no call upstream is
+ * `deleteOnly`, unless it reads the origin or an object downstream. A call leads downstream, and
+ * upstream only to a caller that has data to pass.
  * `ends` are the last objects data reaches downstream; a landing table stays one when only its
  * writers read it. `sources` have no input; a table counts too when its writers read nothing but
  * the table itself.
@@ -141,8 +142,9 @@ function computeDirectionGroups(
   };
   const downstream = walk(id => forward.get(id) ?? []);
   const upstream = walk(id => backward.get(id) ?? []);
-  const purges = new Set([...deleteWriters].filter(n => n !== originNodeId && !feeding.has(n)));
-  const deleteOnly = new Set([...purges].filter(n => !downstream.has(n)));
+  const purges = new Set([...deleteWriters].filter(n => n !== originNodeId && !feeding.has(n) && !upstream.has(n)));
+  const readers = new Set(data.filter(e => e.from === originNodeId || downstream.has(e.from)).map(e => e.to));
+  const deleteOnly = new Set([...purges].filter(n => !readers.has(n)));
   // A purge passes nothing on, so what only filters its delete is not linked.
   const linked = walk(id => (purges.has(id) ? [] : [...forward.get(id) ?? [], ...backward.get(id) ?? []]));
   const sideBranch = [...linked].filter(n => !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));

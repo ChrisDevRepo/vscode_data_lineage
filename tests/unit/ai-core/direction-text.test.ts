@@ -49,6 +49,26 @@ describe('a delete edge carries no data', () => {
     expect(line(text, '- highlight_groups.source')).toMatch(/: dbo\.t$/);
   });
 
+  it('keeps a loader that empties its target before it calls the load on the upstream line, with its input', () => {
+    const text = reminder('dbo.t', 'upstream', [
+      ['dbo.cfg', 'dbo.main', 'read'], ['dbo.main', 'dbo.t', 'delete'], ['dbo.main', 'dbo.load', 'exec'], ['dbo.load', 'dbo.t', 'write'],
+    ], ['dbo.main', 'dbo.load']);
+    expect(line(text, '- upstream')).toMatch(/: dbo\.cfg, dbo\.load, dbo\.main$/);
+    expect(line(text, '- delete-only writers')).toBeUndefined();
+    expect(line(text, '- highlight_groups.source')).toMatch(/: dbo\.cfg$/);
+  });
+
+  it.each([
+    ['only called', [], ': dbo.purge'],
+    ['that reads what the load wrote', [['dbo.t', 'dbo.purge', 'read']], undefined],
+  ] as Array<[string, Array<[string, string, string]>, string | undefined]>)('names a purge below an orchestrator delete-only unless it reads: %s', (_name, reads, expected) => {
+    const text = reminder('dbo.main', 'downstream', [
+      ['dbo.main', 'dbo.purge', 'exec'], ['dbo.purge', 'dbo.t', 'delete'], ['dbo.main', 'dbo.load', 'exec'], ['dbo.load', 'dbo.t', 'write'], ...reads,
+    ], ['dbo.main', 'dbo.purge', 'dbo.load']);
+    expect(line(text, '- delete-only writers')?.slice(-11)).toBe(expected);
+    expect(line(text, '- downstream')).toMatch(/: dbo\.load, dbo\.purge, dbo\.t$/);
+  });
+
   it('does not call a purge delete-only that also fills a traced table', () => {
     const text = reminder('dbo.t', 'upstream', [
       ['dbo.old', 'dbo.move', 'read'], ['dbo.move', 'dbo.old', 'delete'], ['dbo.move', 'dbo.t', 'write'],
