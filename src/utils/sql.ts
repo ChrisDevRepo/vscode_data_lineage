@@ -160,9 +160,9 @@ export function compileExclusionMatcher(
   };
 }
 
-/** Escapes a string so it can be safely used as a literal part of a regular expression. */
+/** Escapes a string for literal use in a regular expression or exclusion pattern (`%` wildcard). */
 export function escapeRegexLiteral(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('%', '\\x25');
 }
 
 /**

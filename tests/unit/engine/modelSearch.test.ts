@@ -9,7 +9,7 @@ import {
   type SearchableNode,
 } from '../../../src/utils/modelSearch';
 import { SCRIPT_TYPES, type ColumnDef, type ObjectType } from '../../../src/engine/types';
-import { escapeRegexLiteral } from '../../../src/utils/sql';
+import { compileExclusionPattern, escapeRegexLiteral } from '../../../src/utils/sql';
 
 /**
  * Whether this runner's V8 implements ES2025 regexp modifier groups (`(?i:…)`, `(?-i:…)`).
@@ -586,4 +586,9 @@ describe('regexRejectHint', () => {
     expect(hint).toContain(cause);
     expect(hint).toContain(token);
   });
+});
+
+it('excludes by a literal name only the object that holds its percent sign', () => {
+  const pattern = compileExclusionPattern(`^${escapeRegexLiteral('dbo')}\\.${escapeRegexLiteral('Sales%Pct')}$`);
+  expect(['dbo.Sales%Pct', 'dbo.Sales_2024_Pct'].map(name => pattern.test(name))).toEqual([true, false]);
 });
