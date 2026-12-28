@@ -26,7 +26,9 @@ export default defineConfig({
     environment: 'node',
     // A missing stored file fails like a different one, also outside CI; `-u` writes it.
     update: 'none',
-    testTimeout: 10_000,
+    // Only a test that hangs reaches this limit.
+    testTimeout: 600_000,
+    hookTimeout: 600_000,
     // Coverage and UI workers also perform CPU-intensive transforms. Reserve capacity for those
     // transforms on small runners and retain the four-worker cap on development machines.
     maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),

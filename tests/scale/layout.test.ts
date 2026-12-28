@@ -14,4 +14,4 @@ it('lays out 1500 nodes without losing objects or reciprocal edge pairs', () => 
   expect(result.flowEdges).toHaveLength(pairs.size);
   expect(new Set(result.flowNodes.map(n => `${n.position.x},${n.position.y}`)).size).toBeGreaterThan(750);
   console.log(`scale correctness: 1500 nodes, ${model.edges.length} edges, ${Math.round(performance.now() - started)}ms; timing is descriptive`);
-}, 300_000);
+});

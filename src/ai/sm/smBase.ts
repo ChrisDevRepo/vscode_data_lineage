@@ -1486,14 +1486,16 @@ export class NavigationEngine {
   /**
    * The `upstream_columns` source ids of one hop: {@link columnContributorIds} not already pruned,
    * without a function that declares no columns where the focus can ask it through caller context,
-   * which needs a focus with columns.
+   * which needs a focus with columns and a function that did not hand its value down to this hop.
    */
   private columnSourceNodeIds(focusId: string): string[] {
     const callerContext = !!getNodeColumns(focusId, this.nodeMap, this.store ?? undefined)?.length;
+    const handedDown = new Set(this.getCurrentTasks().flatMap(task => (
+      task.kind === 'column_lineage' && task.traversalSide === 'downstream' ? task.sourceRefs ?? [] : [])).map(ref => ref.node));
     return [...this.columnContributorIds(focusId)].filter(id => {
       const node = this.nodeMap.get(id);
       if (!node || this.removedSet.has(id)) return false;
-      return node.type !== 'function' || (id !== focusId && !callerContext)
+      return node.type !== 'function' || (id !== focusId && (!callerContext || handedDown.has(id)))
         || (getNodeColumns(id, this.nodeMap, this.store ?? undefined)?.length ?? 0) > 0;
     }).sort();
   }

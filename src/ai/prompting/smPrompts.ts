@@ -104,10 +104,11 @@ function buildSynthesisReminder(question: string, definitions: OutputDefinitions
  * Buckets every traced node by its directed relation to the origin. The Column Trace Chain renders
  * in hop order, so the buckets state direction explicitly. A side branch reads a traced node but
  * lies on no path to or from the origin; calling it upstream would invert a real edge. A `delete`
- * edge carries no data; a node that deletes and feeds nothing is `deleteOnly`. A call leads
- * downstream, and upstream only to a caller that has data to pass. `ends` are the last objects data
- * reaches downstream; a landing table stays one when only its writers read it. `sources` have no
- * input; a table counts too when its writers read nothing but the table itself.
+ * edge carries no data; a node that deletes and feeds nothing is `deleteOnly`, unless its read puts
+ * it downstream. A call leads downstream, and upstream only to a caller that has data to pass.
+ * `ends` are the last objects data reaches downstream; a landing table stays one when only its
+ * writers read it. `sources` have no input; a table counts too when its writers read nothing but
+ * the table itself.
  */
 function computeDirectionGroups(
   originNodeId: string,
@@ -140,9 +141,10 @@ function computeDirectionGroups(
   };
   const downstream = walk(id => forward.get(id) ?? []);
   const upstream = walk(id => backward.get(id) ?? []);
-  const deleteOnly = new Set([...deleteWriters].filter(n => n !== originNodeId && !feeding.has(n)));
-  // A delete-only writer passes nothing on, so what only filters its delete is not linked.
-  const linked = walk(id => (deleteOnly.has(id) ? [] : [...forward.get(id) ?? [], ...backward.get(id) ?? []]));
+  const purges = new Set([...deleteWriters].filter(n => n !== originNodeId && !feeding.has(n)));
+  const deleteOnly = new Set([...purges].filter(n => !downstream.has(n)));
+  // A purge passes nothing on, so what only filters its delete is not linked.
+  const linked = walk(id => (purges.has(id) ? [] : [...forward.get(id) ?? [], ...backward.get(id) ?? []]));
   const sideBranch = [...linked].filter(n => !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
   const sources = [...feeding].filter(id => linked.has(id) && ((!backward.has(id) && !downstream.has(id))
     || (!writers.has(id) && backward.get(id)!.every(writer => backward.get(writer)?.every(input => input === id)))));

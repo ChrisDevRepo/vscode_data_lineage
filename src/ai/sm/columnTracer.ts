@@ -336,7 +336,7 @@ export class ColumnTracer {
         continue;
       }
 
-      if (!entry.returns_to && validFocusCols.size > 0 && !validFocusCols.has(outNorm)) {
+      if (!entry.returns_to && (validFocusCols.size > 0 ? !validFocusCols.has(outNorm) : entry.out_col.trim() === '')) {
         invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: focusId, path: `column_flow.${callIndex(entryIndex)}.out_col`, variant: 'focus', facts: { focus: focusId }, ...columnsOf(focusNode) }));
         continue;
       }
@@ -397,7 +397,7 @@ export class ColumnTracer {
       const toCol = resolvedTarget?.attributionCol ?? entry.out_col;
       if (toNodeObj && !entry.returns_to && !selfProcedureTarget) {
         const toCols = new Set<string>((getNodeColumns(toNodeObj.id, nodeMap, store ?? undefined) || []).map((c) => this.columnKey(c.name)));
-        if (toCols.size > 0 && !toCols.has(this.columnKey(toCol))) {
+        if (toCols.size > 0 ? !toCols.has(this.columnKey(toCol)) : toCol.trim() === '') {
           invalidRoutes.push(routeFault({ kind: 'bad_out_col', id: toNodeObj.id, path: `column_flow.${callIndex(entryIndex)}.writes_to.col`, variant: 'writes_to', ...columnsOf(toNodeObj) }));
           continue;
         }

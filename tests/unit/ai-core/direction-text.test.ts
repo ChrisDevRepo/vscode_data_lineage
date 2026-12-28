@@ -39,6 +39,16 @@ describe('a delete edge carries no data', () => {
     expect(line(text, '- delete-only writers')).toContain(': dbo.purge');
   });
 
+  it('lists a purge that reads the start table once, as downstream, and its filter table not at all', () => {
+    const text = reminder('dbo.t', 'downstream', [
+      ['dbo.t', 'dbo.purge', 'read'], ['dbo.keys', 'dbo.purge', 'read'], ['dbo.purge', 'dbo.t', 'delete'],
+    ], ['dbo.purge']);
+    expect(line(text, '- downstream')).toMatch(/: dbo\.purge$/);
+    expect(line(text, '- delete-only writers')).toBeUndefined();
+    expect(line(text, '- side branches')).toMatch(/: \(none\)$/);
+    expect(line(text, '- highlight_groups.source')).toMatch(/: dbo\.t$/);
+  });
+
   it('does not call a purge delete-only that also fills a traced table', () => {
     const text = reminder('dbo.t', 'upstream', [
       ['dbo.old', 'dbo.move', 'read'], ['dbo.move', 'dbo.old', 'delete'], ['dbo.move', 'dbo.t', 'write'],

@@ -414,7 +414,7 @@ it.each(['[]', '""'])('a name of 200 KB of blanks in %s parses in linear time', 
   parseSqlBody(PARSE_RULES, `SELECT a FROM dbo.${open}${' '.repeat(200_000)}x${close}`);
   // a few milliseconds in linear time, over 20 s when each blank starts a new search
   expect(performance.now() - started).toBeLessThan(3000);
-}, 120_000);
+});
 
 describe('the external-reference scan is linear in the size of the body', () => {
   const SIZES_KB = [25, 50, 100, 200];
@@ -445,7 +445,7 @@ describe('the external-reference scan is linear in the size of the body', () => 
       if (previous) expect(current / Math.max(previous, FLOOR_MS)).toBeLessThan(MAX_RATIO_PER_DOUBLING);
       previous = current;
     }
-  }, 120_000);
+  });
 });
 
 // A shape or documented limit: name, SQL, links, package dependencies.
@@ -611,5 +611,5 @@ describe('the statement reader is linear in the size of the body', () => {
     });
     expect(work[1] / work[0]).toBeLessThan(2.5);
     expect(work[2] / work[1]).toBeLessThan(2.5);
-  }, 120_000);
+  });
 });
