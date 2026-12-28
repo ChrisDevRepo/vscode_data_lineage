@@ -40,7 +40,7 @@ const RESERVED_KEYWORDS = `add all alter and any as asc authorization backup beg
   unpivot update updatetext use user values varying view waitfor when where while with writetext`.split(/\s+/);
 
 /** Any reserved keyword, to build a pattern with. */
-export const KEYWORD = `(?:${RESERVED_KEYWORDS.join('|')})`;
+const KEYWORD = `(?:${RESERVED_KEYWORDS.join('|')})`;
 
 /** Matches a whole regular identifier that is a reserved keyword; a delimited one never matches. */
 export const KEYWORDS_RE = new RegExp(`^${KEYWORD}$`, 'i');

@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
-import { readSql } from '../../../src/engine/shared/sqlReader';
+import { readSql, type SqlCatalog } from '../../../src/engine/shared/sqlReader';
 import { compileParseRules, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { splitStatements } from '../../../src/engine/shared/sqlStatements';
 import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
 
 // Recovery cases assert only the reader output affected by the damaged syntax.
-const catalog = { localFunction: () => false, targetSchema: () => 'dbo' };
+const catalog: SqlCatalog = {
+  resolveFile: (_source, path) => path, localFunction: () => false, targetSchema: () => 'dbo',
+};
 
 it.each([
   ['UPDATE dbo.A SET v=7 OUTPUT FROM_OLD + deleted.v INTO dbo.H', ['dbo.A']],
@@ -19,7 +21,7 @@ it.each([
   ['UPDATE dbo.A SET v+7 OUTPUT inserted.v INTO dbo.H', []],
   ['UPDATE dbo.A SET v.WRITE(NULL,0,1) OUTPUT inserted.other INTO dbo.H', []],
   ['UPDATE dbo.A SET v=99 OUTPUT deleted INTO dbo.H', []],
-  // The documented archive rule traces a single UPDATE assignment. Source wildcards have unknown width.
+  // The archive rule traces a single UPDATE assignment. Source wildcards have unknown width.
   ['MERGE dbo.A t USING dbo.B b ON b.id=t.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT inserted.w INTO dbo.H;', ['dbo.B']],
   ['INSERT dbo.H SELECT d.old FROM (MERGE dbo.A t USING dbo.B data_deleted ON t.id=data_deleted.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT deleted.v AS old, data_deleted.*) d;', ['dbo.B']],
   ['UPDATE dbo.A SET v=dateadd + v OUTPUT inserted.v INTO dbo.H', ['dbo.A']],
