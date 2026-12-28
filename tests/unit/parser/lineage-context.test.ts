@@ -113,6 +113,28 @@ const cases: [string, string][] = [
   ['EXPLAIN INSERT dbo.H SELECT v FROM dbo.A; INSERT dbo.B VALUES(1)', 'a>p, p>b'],
   ['EXPLAIN UPDATE dbo.A SET v=1; EXPLAIN DELETE FROM dbo.B', 'b>p'],
   ['EXPLAIN CREATE TABLE dbo.H AS SELECT v FROM dbo.A', 'a>p'],
+  // A string names an output field without AS.
+  [nested('d.prev', "deleted.v 'prev'"), archive],
+  // Nested DML keeps an old value through inserted.* as OUTPUT INTO does.
+  [nested('d.id', 'inserted.id'), archive],
+  ['INSERT dbo.H SELECT d.v FROM (UPDATE dbo.A SET v=v+1 OUTPUT inserted.v) d', archive],
+  // No read for a replaced field, an unused one, two output fields (PARSE_RULES) or a MERGE.
+  [nested('d.v', 'inserted.v'), writes],
+  [nested('7', 'inserted.id'), writes],
+  [nested('d.id', 'inserted.id, inserted.v'), writes],
+  ['INSERT dbo.H SELECT d.id FROM (MERGE dbo.A t USING dbo.B s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT inserted.id) d',
+    'b>p, p>a, p>h'],
+  // A column named output before the clause.
+  ['UPDATE dbo.A SET x=output+x OUTPUT inserted.x INTO dbo.H', archive],
+  ['UPDATE dbo.A SET output=1+output OUTPUT inserted.output INTO dbo.H', archive],
+  ['UPDATE dbo.A SET x=99 OUTPUT -deleted.v INTO dbo.H', archive],
+  // The query behind a CTE list may stand in two pairs of parentheses.
+  ['WITH A AS (SELECT v FROM dbo.B) ((SELECT v FROM A)) UPDATE A SET v=5', 'b>p, p>a'],
+  // The source of MERGE written without its schema keeps its alias.
+  ['MERGE dbo.A t USING .B s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=s.v.MyMethod();',
+    'b>p, p>a'],
+  ['MERGE dbo.A t USING .B ON t.id=B.id WHEN MATCHED THEN UPDATE SET v=B.v.MyMethod();',
+    'b>p, p>a'],
 ];
 
 describe.each(LOADS)('T-SQL context (%s)', path => {

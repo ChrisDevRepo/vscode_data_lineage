@@ -99,6 +99,8 @@ interface Change {
 }
 
 const CHANGE_VERBS = words('INSERT UPDATE DELETE MERGE TRUNCATE bulk_insert');
+/** Arithmetic and bitwise operators, also as part of a compound assignment. */
+const OPERATOR = /^[+*/%&|^-]$/;
 /** Words that start another clause, so a table list ends there; any other word goes on. */
 const ENDS_LIST = words('SELECT WHERE group_by ORDER OPTION FOR WHEN');
 /** Words behind which a query is no longer updatable (SQL Server messages 4403 and 4406). */
@@ -241,12 +243,13 @@ class SqlReader {
       const insert = verb === 'INSERT' && target && isLineageName(target);
       if (word === 'SELECT' && (insert || insertSource)) select = at + 1;
       // OUTPUT can also name a SET column before the clause or label a field at its end.
-      if (word === 'OUTPUT' && target?.changesRows && !output && !/^(=|,|INTO|FROM|WHERE|\))$/.test(this.key(at + 1)))
-        output = at + 1;
+      if (word === 'OUTPUT' && target?.changesRows && !output && !/^(=|,|INTO|FROM|WHERE|\))$/.test(this.key(at + 1))
+        && this.key(at - 1) !== '=' && !OPERATOR.test(this.key(at - 1))) output = at + 1;
       if (target && target.column === undefined
         && (word === 'SET' || (word === '(' && (at === target.at + 1 || this.key(at - 1) === 'INSERT')))) {
         const field = word === 'SET' ? this.writtenField(at + 1, to) : at + 1;
-        if (word === 'SET') assignment = field;
+        // Only an UPDATE can keep an old value through inserted.
+        if (word === 'SET' && verb === 'UPDATE') assignment = field;
         // A method such as column.WRITE(...) names the column before the method.
         target.column = this.fold(this.nameAt(field)?.at(this.key(field + 1) === '(' ? -2 : -1) ?? '');
       }
@@ -277,14 +280,15 @@ class SqlReader {
         const [, ...source] = this.tokens[at].parts;
         if (source.length) {
           this.add('read', source.length === 1 ? ['', ...source] : source);
-          at++;
+          this.aliases.add(this.fold(source.at(-1)!));
+          at = this.readBehindTable(at + 1, to, { alias: '' }, scope, query);
         } else at = this.readTableList(at + 1, to, [], scope, query);
       } else if (word === 'JOIN') {
         at = this.readTableList(at + 1, to, [], scope, query);
       } else if (word === 'INTO') {
         const sink = this.readChange('write', at + 1);
         if (target && output && sink.change && isLineageName(sink.change))
-          target.archivesDeleted = this.hasDeleted(output, at) || (verb === 'UPDATE' && assignment !== undefined && this.keepsInput(assignment, output, at));
+          target.archivesDeleted = this.hasDeleted(output, at) || (assignment !== undefined && this.keepsInput(assignment, output, at));
         output = undefined;
         at = sink.at;
       } else if (word === 'EXEC' || word === 'EXECUTE') {
@@ -300,7 +304,7 @@ class SqlReader {
       }
     }
     if (target && output && query?.select)
-      target.archivesDeleted = this.selectedDeleted(query.select, query.from, output, to);
+      target.archivesDeleted = this.selectedDeleted(query.select, query.from, output, to, assignment);
   }
 
   /** Reference used as a value, including the receiver of an instance method. */
@@ -332,7 +336,7 @@ class SqlReader {
   }
 
   private compound(at: number): boolean {
-    return /^[+*/%&|^-]$/.test(this.key(at + 1)) && this.key(at + 2) === '=';
+    return OPERATOR.test(this.key(at + 1)) && this.key(at + 2) === '=';
   }
 
   /** For one assignment and one output expression, an unchanged field, a compound
@@ -374,8 +378,9 @@ class SqlReader {
     return false;
   }
 
-  /** Match the outer SELECT to (change OUTPUT expressions) d(names), skipping unused fields. */
-  private selectedDeleted(select: number, open: number, output: number, end: number): boolean {
+  /** Match the outer SELECT to (change OUTPUT expressions) d(names), skipping unused fields.
+   * `set` is the assignment of an UPDATE. */
+  private selectedDeleted(select: number, open: number, output: number, end: number, set?: number): boolean {
     const fields = new Set<string>();
     let wildcard = false;
     for (let i = select; i < open - 1; i++) {
@@ -395,8 +400,11 @@ class SqlReader {
       if (i !== end && !/^(,|FROM|WHERE|OPTION)$/.test(word)) continue;
       const star = this.key(i - 1) === '*';
       const other = star && !/^(inserted|deleted)$/i.test(this.tokens[output].parts[0]);
-      const name = this.key(i - 2) === 'AS' ? this.label(i - 1) : this.nameAt(i - 1)?.at(-1);
-      items.push({ old: this.hasDeleted(output, i), star, other, name });
+      const name = this.label(i - 1);
+      // A single output field can also keep its old value through inserted.
+      const old: boolean = this.hasDeleted(output, i)
+        || (set !== undefined && word !== ',' && this.keepsInput(set, output, i));
+      items.push({ old, star, other, name });
       if (word !== ',') break;
       output = i + 1;
     }

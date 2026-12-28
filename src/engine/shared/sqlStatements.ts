@@ -93,10 +93,14 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
     const word = key(at);
     if (word === 'TOP') topEnd = close.get(at + 1) ?? at + 1;
     if (word === '(') {
-      if (key(at + 1) === 'SELECT' && topEnd !== at - 1) {
+      const prev = key(at - 1);
+      // The query behind a CTE list may stand in more than one pair of parentheses.
+      const main = current.verb === 'WITH' && prev === ')';
+      let first = at + 1;
+      while (main && key(first) === '(') first++;
+      if (key(first) === 'SELECT' && topEnd !== at - 1) {
         // A parenthesized query can consume a WITH or start the next statement.
-        const prev = key(at - 1);
-        if (current.verb === 'WITH' && prev === ')') Object.assign(current, { verb: 'SELECT', at });
+        if (main) Object.assign(current, { verb: 'SELECT', at });
         else if (current.verb === 'SELECT' && !cases && (prev === ')' || prev === 'NULL'
           || tokens[at - 1].text.startsWith('@') || key(at - 2) === 'AS'
           || tokens[at - 1]?.kind === 'number' || tokens[at - 1]?.kind === 'string')) end(at);

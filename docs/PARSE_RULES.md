@@ -30,7 +30,8 @@ A column trace follows single columns through the read and write links; it ends 
 
 The old-row rule covers explicit `deleted` references sent to a persistent table. It follows
 named fields or a wildcard through a nested DML result. In a direct single-assignment
-`UPDATE`, `OUTPUT inserted.v INTO dbo.History` also counts as a read if the update
+`UPDATE`, `OUTPUT inserted.v INTO dbo.History`, or an outer `INSERT ... SELECT` that
+takes `inserted.v` from that `UPDATE`, also counts as a read if the update
 leaves `v` unchanged or uses its old value, as in `SET v = v + 1`. Replacing it with
 a constant adds no read. This check covers one output field. It does not trace
 assignments through subqueries, temporary tables or table variables.
