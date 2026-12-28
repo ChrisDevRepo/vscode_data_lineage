@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readSql } from '../../../src/engine/shared/sqlReader';
 import { extractExternalRefs } from '../helpers/bodyNames';
 import { PARSE_RULES } from '../helpers/testUtils';
 import { LOADS, expected, lineageOf, load, tables } from '../helpers/loadPaths';
@@ -12,6 +13,11 @@ const both = 'a>p, b>p, p>a';
 const archive = 'a>p, p>a, p>h';
 const writes = 'p>a, p>h';
 const cases: [string, string][] = [
+  ['SELECT 1eFROM dbo.A', 'a>p'],
+  ...['at', 'time', 'zone'].flatMap((column): [string, string][] => [
+    [`UPDATE dbo.A SET [${column}]=SYSDATETIME() AT TIME ZONE 'UTC' OUTPUT inserted.[${column}] INTO dbo.H`, writes],
+    [`UPDATE dbo.A SET [${column}]=${column} AT TIME ZONE 'UTC' OUTPUT inserted.[${column}] INTO dbo.H`, archive],
+  ]),
   [`WITH c AS (SELECT a.v AS 'val', b.k ${joined}) UPDATE c SET val=9`, both],
   [`WITH c AS (SELECT 'val'=b.k, a.v ${joined}) UPDATE c SET val=9`, 'a>p, b>p, p>b'],
   [`UPDATE c SET val=9 FROM (SELECT a.v N'val', b.k ${joined}) c`, both],
@@ -156,4 +162,19 @@ it.each([
   ["BULK INSERT dbo.A FROM 'a.csv' WITH (DATA_SOURCE=)", ['a.csv']],
 ] as const)('only literal file paths survive incomplete SQL: %s', (sql, paths) => {
   expect(extractExternalRefs(PARSE_RULES, sql).map(file => file.url)).toEqual(paths);
+});
+
+it('binds only the literal paths of each OPENROWSET to its own data source', () => {
+  const sql = "SELECT * FROM OPENROWSET(BULK ('a.csv','b.csv'),DATA_SOURCE='landing',FORMAT='CSV') a "
+    + "JOIN OPENROWSET(BULK 'c.csv',DATA_SOURCE='archive',FORMAT='CSV') b ON 1=1";
+  expect(readSql(sql, false).files.map(({ url, dataSource }) => [url, dataSource])).toEqual([
+    ['a.csv', 'landing'], ['b.csv', 'landing'], ['c.csv', 'archive'],
+  ]);
+});
+
+it.each(LOADS)('resolves a Unicode schema resembling SELECT through %s', async path => {
+  const model = await load(path, { caseSensitive: true, objects: [
+    ...tables('ſELECT.T'), { name: 'dbo.P', type: 'procedure', sql: 'SELECT id FROM ſELECT.T' },
+  ] });
+  expect(lineageOf(model)).toEqual(expected('ſELECT.T>P'));
 });

@@ -50,3 +50,12 @@ describe('every kind of statement ends the one before it', () => {
     }
   });
 });
+
+it.each(['TABLE', 'VIEW', 'FUNCTION'])('DROP %s IF EXISTS does not read the reported DDL target', async kind => {
+  const name = 'stg.DdlTarget';
+  const sql = `DROP ${kind} IF EXISTS ${name} IF EXISTS (SELECT 1 FROM stg.S) SELECT a FROM stg.R`;
+  const type = kind === 'VIEW' ? 'view' : kind === 'FUNCTION' ? 'function' : 'table';
+  const model = await load('model', { objects: [...OBJECTS, { name, type }, { name: 'dbo.p', type: 'procedure', sql }],
+    listed: [['dbo.p', name], ['dbo.p', 'stg.S'], ['dbo.p', 'stg.R']] });
+  expect(lineageOf(model)).toEqual(expected('stg.r>p, stg.s>p'));
+});

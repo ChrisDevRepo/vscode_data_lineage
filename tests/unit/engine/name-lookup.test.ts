@@ -317,3 +317,13 @@ describe.each([false, true])('one database, three loads, case-sensitive %s', cas
     expect(shapeOf(await load(path, database))).toEqual(shapeOf(await load('model', database)));
   });
 });
+
+describe.each(LOADS)('reported bare write target through %s', path => {
+  it.each(['view', 'table'] as const)('uses the single reported %s among two schemas', async type => {
+    const model = await load(path, { objects: [
+      { name: 'finance.T', type }, { name: 'ops.T', type },
+      { name: 'sales.P', type: 'procedure', sql: 'UPDATE T SET quantity=7' },
+    ], listed: [['sales.P', 'ops.T']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>ops.t'));
+  });
+});

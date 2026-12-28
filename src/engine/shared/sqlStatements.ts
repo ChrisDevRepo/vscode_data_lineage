@@ -81,6 +81,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
   const goesOn = (at: number, word: string): boolean => {
     const behind = key(at - 1);
     if (GOES_ON.some(([w, b, verb]) => w.test(word) && b.test(behind) && (!verb || verb.test(current.verb)))) return true;
+    if (word === 'IF' && current.verb === 'DROP') return key(at + 1) === 'EXISTS' && key(at + 2) !== '(';
     if (word !== 'WITH') return false;
     // TOP's operand is a number token (including a trailing point) or a closed expression.
     if (/^(TIES|APPROXIMATE)$/.test(key(at + 1)) &&

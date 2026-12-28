@@ -6,7 +6,7 @@
  */
 
 import { stripBrackets } from '../../utils/sql';
-import { KEYWORD } from './sqlRegex';
+import { KEYWORDS_RE } from './sqlRegex';
 
 export interface SqlToken {
   /** A `word` is one unquoted identifier, a `name` is quoted or dotted, `open` is never closed. */
@@ -37,21 +37,18 @@ const PHRASES: Readonly<Record<string, string>> = {
     + `|FROM SERVICE(?= ${PART} TO SERVICE)`,
 };
 const PHRASE = Object.entries(PHRASES).map(([key, words]) => `(?<${key}>${words.replaceAll(' ', `${BLANK}+`)})`).join('|');
-const TOKEN_RE = new RegExp([
-  String.raw`(?<string>N?'[^']*(?:''[^']*)*'(?!'))`,
-  String.raw`(?<unclosed>N?'[\s\S]*)`,
-  // The first letters only save time.
-  String.raw`(?=[BCFGILMORTUW])(?:${PHRASE})(?![\p{ID_Continue}@$#])`,
-  // No name starts with a reserved word: `FROM .T` is two tokens. `USING` is not reserved, so
-  // `using.T` is a name until a MERGE expects its source.
-  String.raw`(?<keyword>${KEYWORD})(?=${BLANK}*\.)`,
-  `(?<name>${NAME})`,
-  // An unclosed quote or bracket takes the rest of the text, as on the server.
-  String.raw`(?<open>["\[][\s\S]*)`,
-  String.raw`(?<number>0x[\da-f]*|\d+(?:\.\d*)?(?:e[+-]?\d+)?)`,
-  // No unquoted name starts with `$`: `$action` and `$PARTITION.pf` are words of T-SQL.
-  String.raw`(?<mark>\$(?:${NAME})?|(?!${BLANK})\S)`,
-].join('|'), 'giu');
+const STRING_RE = /(?<string>N?'[^']*(?:''[^']*)*'(?!'))|(?<unclosed>N?'[\s\S]*)/iy;
+const PHRASE_RE = new RegExp(`(?:${PHRASE})(?![\\p{ID_Continue}@$#])`, 'iuy');
+const NAME_RE = new RegExp(`(?<name>${NAME})|(?<open>["\\[][\\s\\S]*)`, 'iuy');
+const NUMBER_RE = /(?<number>0x[\da-f]*|\d+(?:\.\d*)?(?:e[+-]?\d*)?)/iy;
+const MARK_RE = new RegExp(`(?<mark>\\$(?:${NAME})?|[\\s\\S])`, 'iuy');
+const BLANK_RE = new RegExp(`${BLANK}+`, 'uy');
+const IS_NAME = /[\p{ID_Start}\p{Pc}@#"\[]/uy;
+// A bare word that cannot begin a phrase skips the phrase alternatives.
+const PHRASE_FIRST = /^[BCFGILMORTUW]/iu;
+const BARE = /[A-Za-z_]+(?![\p{ID_Continue}\u180e\u2060\ufeff@$#])/uy;
+const DOTTED = new RegExp(`${BLANK}*\\.`, 'uy');
+
 /** A part of a dotted name; a period that another period follows stands for an omitted part. */
 const PART_RE = new RegExp(String.raw`${PART}|\.(?=${BLANK}*\.)`, 'gu');
 
@@ -71,7 +68,7 @@ export const namesIn = (text: string): string[][] => (text.match(new RegExp(PROS
 const BRACES: Readonly<Record<string, string>> = { '{': '(', '}': ')' };
 
 function tokenOf(groups: Record<string, string | undefined>): SqlToken {
-  const { string, name = groups.keyword, number, mark } = groups;
+  const { string, name, number, mark } = groups;
   const token = (kind: SqlToken['kind'], text: string, key = '', parts: readonly string[] = []) =>
     ({ kind, text, key, parts });
   if (string !== undefined) return token('string', string);
@@ -90,8 +87,39 @@ function tokenOf(groups: Record<string, string | undefined>): SqlToken {
 export function tokenizeSql(sql: string): SqlToken[] {
   const tokens: SqlToken[] = [];
   let omitted = false;
-  for (const { groups } of sql.matchAll(TOKEN_RE)) {
-    const token = tokenOf(groups!);
+  for (let at = 0; at < sql.length;) {
+    const read = (pattern: RegExp) => {
+      pattern.lastIndex = at;
+      return pattern.exec(sql);
+    };
+    if (read(BLANK_RE)) {
+      at = BLANK_RE.lastIndex;
+      continue;
+    }
+    const ch = sql[at];
+    let token: SqlToken;
+    if (ch === "'" || ((ch === 'N' || ch === 'n') && sql[at + 1] === "'")) {
+      token = tokenOf(read(STRING_RE)!.groups!);
+      at = STRING_RE.lastIndex;
+    } else if (read(IS_NAME)) {
+      const bare = read(BARE)?.[0], word = bare?.toUpperCase();
+      const phrase = PHRASE_FIRST.test(ch) && read(PHRASE_RE);
+      DOTTED.lastIndex = BARE.lastIndex;
+      if (phrase) {
+        token = tokenOf(phrase.groups!);
+        at = PHRASE_RE.lastIndex;
+      } else if (word && bare && (!DOTTED.test(sql) || KEYWORDS_RE.test(bare))) {
+        token = { kind: 'word', text: bare, key: word, parts: [bare] };
+        at = BARE.lastIndex;
+      } else {
+        token = tokenOf(read(NAME_RE)!.groups!);
+        at = NAME_RE.lastIndex;
+      }
+    } else {
+      const pattern = ch >= '0' && ch <= '9' ? NUMBER_RE : MARK_RE;
+      token = tokenOf(read(pattern)!.groups!);
+      at = pattern.lastIndex;
+    }
     // No name stands before this period: `.dbo.T` omits the database, `.T` the schema too.
     // The empty schema stays, as `.T` is no CTE and no alias.
     if (token.key !== '.') tokens.push(omitted && token.parts.length === 1 ? { ...token, parts: ['', ...token.parts] } : token);

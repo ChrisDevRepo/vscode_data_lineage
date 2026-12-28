@@ -519,7 +519,8 @@ class SqlReader {
     const end = this.close.get(rowset ? open : at + 1) ?? at;
     for (let i = rowset ? at + 1 : at + 2; i < end; i = this.behind(i)) {
       if (this.key(i) !== 'DATA_SOURCE' || this.key(i + 1) !== '=') continue;
-      const source = i + 2 < end && this.literal(i + 2);
+      // If '=' ends the list, the next token is its closing parenthesis, which is no literal.
+      const source = this.literal(i + 2);
       if (!source) break;
       const key = this.fold(source);
       for (let j = first; j < this.files.length; j++) this.files[j].dataSource = key;
