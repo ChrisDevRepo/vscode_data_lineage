@@ -88,6 +88,7 @@ const NO_SCHEMA: Row[] = [
   'SELECT * FROM T', 'INSERT INTO T VALUES (1)',
   'UPDATE T SET a = 1', 'EXEC Q', 'SELECT Q(1)',
   'SELECT * FROM .T', 'SELECT * FROM Own..T', 'UPDATE .T SET a = 1', 'EXEC .Q',
+  'SELECT * FROM Own...S', 'SELECT * FROM []..dbo.S',
   'SELECT * FROM Other..S', 'INSERT INTO Other..S (a) VALUES (1)', 'SELECT * FROM sales.', 'SELECT * FROM sales..',
   'EXEC Own..Q', 'SELECT Own..fn(1)', 'SELECT * FROM .#staging', 'SELECT * FROM .STRING_SPLIT(@s, 1)',
 ].map(sql => [sql.replace(/\s+/g, ' '), sql, '', '']);
@@ -325,5 +326,77 @@ describe.each(LOADS)('reported bare write target through %s', path => {
       { name: 'sales.P', type: 'procedure', sql: 'UPDATE T SET quantity=7' },
     ], listed: [['sales.P', 'ops.T']] });
     expect(lineageOf(model)).toEqual(expected('sales.p>ops.t'));
+  });
+});
+
+it.each(LOADS)('resolves a reported table and procedure of the same name through %s', async path => {
+  const model = await load(path, { objects: [
+    { name: 'finance.T', type: 'procedure' }, { name: 'ops.T', type: 'table' },
+    { name: 'sales.P', type: 'procedure', sql: 'EXEC finance.T; UPDATE T SET quantity=7' },
+  ], listed: [['sales.P', 'finance.T'], ['sales.P', 'ops.T']] });
+  expect(lineageOf(model)).toEqual(expected('sales.p>finance.t:exec, sales.p>ops.t'));
+});
+
+it.each(LOADS)('omits a DDL-only missing dependency from the missing-object report through %s', async path => {
+  const model = await load(path, { objects: [
+    { name: 'dbo.P', type: 'procedure', sql: 'DROP TABLE dbo.Gone' },
+  ], listed: [['dbo.P', 'dbo.Gone']] });
+  expect(model.nodes.find(node => node.type === 'procedure')?.notLoaded ?? []).toEqual([]);
+  expect(model.edges).toEqual([]);
+});
+
+describe.each(LOADS)('UPDATE target matching a CTE and a physical table through %s', path => {
+  it.each([
+    ['sales.C', 'sales.C', 'sales.p>sales.c, sales.c>sales.p'],
+    ['dbo.C', 'dbo.C', 'c>sales.p, sales.p>c'],
+    ['other.C', 'other.C', 'other.c>sales.p, sales.p>a'],
+  ])('binds the correct schema when the FROM clause contains %s', async (table, from, links) => {
+    const sql = `WITH C AS (SELECT v FROM dbo.A) UPDATE C SET v=7 FROM dbo.B b CROSS JOIN ${from} real`;
+    const model = await load(path, { objects: [
+      ...tables(`dbo.A dbo.B ${table}`), { name: 'sales.P', type: 'procedure', sql },
+    ] });
+    expect(lineageOf(model)).toEqual(expected(`a>sales.p, b>sales.p, ${links}`));
+  });
+});
+
+describe.each(LOADS)('catalog lookup by object kind through %s', path => {
+  it('resolves a reported external table as the target of an INSERT', async () => {
+    const model = await load(path, { objects: [
+      { name: 'ext.T', type: 'external' }, ...tables('ops.T'), procedure('sales.P', 'INSERT T SELECT 7'),
+    ], listed: [['sales.P', 'ext.T']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>ext.t'));
+  });
+
+  it('keeps damaged built-in rowset arguments out of the model when no such object exists', async () => {
+    const model = await load(path, { objects: [procedure('sales.P', 'SELECT * FROM REGEXP_MATCHES(3)')] });
+    expect(lineageOf(model)).toEqual([]);
+  });
+
+  it('does not infer a table read from a same-named procedure', async () => {
+    const model = await load(path, { objects: [
+      procedure('sales.P', 'SELECT * FROM Q'), procedure('sales.Q', 'SELECT 1'),
+    ] });
+    expect(lineageOf(model)).toEqual([]);
+  });
+
+  it('preserves reported spelling when a table is read by its qualified and bare name', async () => {
+    const model = await load(path, { objects: [
+      ...tables('dbo.MiXeD'), procedure('sales.P', 'SELECT id FROM dbo.MiXeD; SELECT id FROM MiXeD'),
+    ] });
+    expect(model.parseStats?.spDetails.find(entry => entry.name === 'sales.P')?.inRefs).toEqual(['dbo.MiXeD']);
+  });
+
+  it('keeps a built-in rowset distinct from a same-named table', async () => {
+    const model = await load(path, { objects: [
+      ...tables('dbo.REGEXP_MATCHES'), procedure('sales.P', "SELECT * FROM REGEXP_MATCHES('abc')"),
+    ] });
+    expect(lineageOf(model)).toEqual([]);
+  });
+
+  it('keeps a method receiver distinct from a database-qualified object', async () => {
+    const model = await load(path, { database: 'Own', objects: [
+      ...tables('dbo.T g.STAsText'), procedure('sales.P', 'SELECT Own.g.STAsText() FROM dbo.T Own'),
+    ] });
+    expect(lineageOf(model)).toEqual(expected('t>sales.p'));
   });
 });

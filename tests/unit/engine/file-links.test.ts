@@ -82,6 +82,9 @@ it.each(LOADS.filter(path => path !== 'dacpac'))('a loaded object knows the neig
 });
 
 it.each([
+  ['a leading and trailing SQL layout break', '\n  dbo.T.id \r\n', 'dbo.T.id'],
+  ['comment punctuation inside an escaped identifier', '[a]]--b] + x', '[a]]--b] + x'],
+  ['a break with no following blanks', 'a+\nb', 'a+ b'],
   ['a comment between two lines', 'a -- one\n + b', 'a + b'],
   ['a block comment', 'a /* one */ + b', 'a   + b'],
   ['a line break inside a string', "'a\r\nb'", "'a⏎b'"],

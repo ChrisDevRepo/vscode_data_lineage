@@ -13,3 +13,7 @@ it('preserves the Unicode spelling and omitted parts of identifiers', () => {
   ]);
   expect(tokenizeSql('Iſ DISTINCT FROM').map(token => token.key)).toEqual(['no_clause']);
 });
+
+it.each(["N'unclosed", '[unclosed', '"unclosed'])('represents an unterminated token uniformly: %s', sql => {
+  expect(tokenizeSql(sql)).toEqual([{ kind: 'open', text: '', key: '', parts: [] }]);
+});

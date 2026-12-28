@@ -13,6 +13,24 @@ const both = 'a>p, b>p, p>a';
 const archive = 'a>p, p>a, p>h';
 const writes = 'p>a, p>h';
 const cases: [string, string][] = [
+  ['INSERT dbo.H SELECT x.c4 FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.*, inserted.*) AS x(c1,c2,c3,c4)', writes],
+  [nested('ISNULL(d.fresh, 0) old', 'deleted.v AS old, inserted.v AS fresh'), writes],
+  [nested('CASE WHEN d.fresh>0 THEN 1 ELSE 0 END old', 'deleted.v AS old, inserted.v AS fresh'), writes],
+  [nested('d.fresh * 2', 'deleted.v AS old, inserted.v AS fresh'), writes],
+  ['UPDATE dbo.A SET v=99 OUTPUT deleted.g.STAsText() INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=(1+1), w=7 OUTPUT inserted.w INTO dbo.H', writes],
+  ['UPDATE dbo.A SET v=(SELECT MAX(b.v) FROM dbo.B b) OUTPUT inserted.v INTO dbo.H', 'b>p, p>a, p>h'],
+  ['UPDATE dbo.A SET v=dbo.Bump(1) OUTPUT inserted.v INTO dbo.H', 'bump>p, p>a, p>h'],
+  ['WITH B AS (SELECT * FROM dbo.C) MERGE dbo.A t USING.B s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=99;',
+    'b>p, c>p, p>a'],
+  ['INSERT dbo.H SELECT d.old FROM (MERGE dbo.A t USING dbo.B inserted_data ON t.id=inserted_data.id '
+    + 'WHEN MATCHED THEN UPDATE SET v=99 OUTPUT deleted.v AS old, inserted_data.*) d;', 'b>p, p>a, p>h'],
+  ['INSERT dbo.H SELECT x.old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v, inserted.v) AS x(old, fresh)', archive],
+  // The number of aliases gives the width of deleted.*. The final field comes from inserted.v.
+  ['INSERT dbo.H SELECT x.c3 FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.*, inserted.v) AS x(c1,c2,c3,c4)', archive],
+  ['INSERT dbo.H SELECT x.c3 FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.*, inserted.v) AS x(c1,c2,c3)', writes],
+  ["INSERT OPENQUERY(srv,'SELECT id FROM dbo.Archive') SELECT id FROM dbo.A", 'a>p'],
+  ["SELECT * FROM REGEXP_MATCHES('a','a')", ''],
   ['SELECT 1eFROM dbo.A', 'a>p'],
   ...['at', 'time', 'zone'].flatMap((column): [string, string][] => [
     [`UPDATE dbo.A SET [${column}]=SYSDATETIME() AT TIME ZONE 'UTC' OUTPUT inserted.[${column}] INTO dbo.H`, writes],
@@ -177,4 +195,15 @@ it.each(LOADS)('resolves a Unicode schema resembling SELECT through %s', async p
     ...tables('ſELECT.T'), { name: 'dbo.P', type: 'procedure', sql: 'SELECT id FROM ſELECT.T' },
   ] });
   expect(lineageOf(model)).toEqual(expected('ſELECT.T>P'));
+});
+
+it('recognizes SQL regex table functions when reading without catalog metadata', () => {
+  expect(readSql('SELECT * FROM REGEXP_MATCHES(3)', false).names).toEqual([]);
+});
+
+it('retains the write targets of a damaged UPDATE with a numeric assignment target', () => {
+  const found = readSql('UPDATE dbo.A SET 7=4 OUTPUT inserted.v INTO dbo.H', false);
+  expect(found.names.map(({ parts, use }) => [parts, use])).toEqual([
+    [['dbo', 'A'], 'write'], [['dbo', 'H'], 'write'],
+  ]);
 });

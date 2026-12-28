@@ -275,3 +275,35 @@ describe('the examples that ship', () => {
     expect(lineageOf(buildModel(compiled.rules, catalog, [], catalog))).toEqual(expected(links));
   });
 });
+
+it('reports malformed rule records and identifies the field with an invalid expression', () => {
+  const { rules, errors } = compileParseRules({ rules: [
+    null, { name: 'invalid target', objects: ['.+'], target: '[' },
+  ] });
+  expect(rules).toHaveLength(0);
+  expect(errors[0]).toMatch(/^rule 1:/);
+  expect(errors[1]).toMatch(/invalid target:.*invalid regular expression.*unterminated/i);
+  expect(errors.every(error => !/\s{2,}/.test(error))).toBe(true);
+});
+
+it('applies named rules only to a supplied object and uses the default case-insensitive policy', () => {
+  const { rules } = compileParseRules({ rules: [rule({ objects: ['.+'], source: 'source (\\S+)' })] });
+  expect(parseSqlBody(rules, '-- source dbo.T').rules).toHaveLength(0);
+  const named = compileParseRules({ rules: [rule({ objects: ['DBO\\.P'], source: 'source (\\S+)' })] });
+  expect(parseSqlBody(named.rules, '-- source dbo.T', 'dbo.p').names.map(n => n.parts)).toEqual([['dbo','T']]);
+});
+
+it('ignores a matched alternative when capture group one did not participate', () => {
+  const { rules } = compileParseRules({ rules: [rule({ objects: ['dbo\\.p'], source: 'tag(?: (dbo\\.A)| none)' })] });
+  expect(parseSqlBody(rules, '-- tag none; tag dbo.A', 'dbo.p').names.map(n => n.parts)).toEqual([['dbo', 'A']]);
+});
+
+it('logs the result of each rule separately from other rules and the built-in reader', () => {
+  const { lines } = build([
+    rule({ name: 'first', source: 'first (\\S+)' }), rule({ name: 'second', source: 'second (\\S+)' }),
+  ], 'SELECT * FROM dbo.T1; -- first dbo.S1 second dbo.S2');
+  expect(lines).toEqual([
+    expect.stringMatching(/Parse rule first on dbo\.p: added; source: dbo\.S1$/),
+    expect.stringMatching(/Parse rule second on dbo\.p: added; source: dbo\.S2$/),
+  ]);
+});
