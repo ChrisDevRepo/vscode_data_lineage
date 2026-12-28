@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 
 import { joinSqlLines } from '../../../src/engine/shared/sqlSpans';
 import { nodeId } from '../../../src/engine/shared/sqlIdentifier';
@@ -7,53 +7,28 @@ import { LOADS, load, tables } from '../helpers/loadPaths';
 
 const LONG = `${'x'.repeat(50)}.csv`;
 
-describe('a file link keeps no secret', () => {
-  it.each<[string, string, string, string, boolean?]>([
-    ['a plain address stays as written', 'https://Acct.blob.core.windows.net/c/a.csv', 'https://Acct.blob.core.windows.net/c/a.csv', 'a.csv'],
-    ['a path of the server', 'C:\\Data\\a.csv', 'C:\\Data\\a.csv', 'C:\\Data\\a.csv'],
-    ['a folder', 'https://h/c/folder/', 'https://h/c/folder/', 'folder'],
-    ['no path at all', '?x', '?x', '?x'],
-    ['a long name', `https://h/${LONG}`, `https://h/${LONG}`, LONG.slice(-40)],
-    ['a signature', 'https://h/a.csv?sig=abc&v=1', 'https://h/a.csv?sig=REDACTED&v=1', 'a.csv'],
-    ['a user with a password', 'https://user:pw@h/a.csv', 'https://h/a.csv', 'a.csv'],
-    ['the container of a storage account', 'abfss://box@acct.dfs.core.windows.net/a.csv', 'abfss://box@acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['a container with a password', 'abfss://box:pw@acct.dfs.core.windows.net/a.csv', 'abfss://acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['ABS uppercase host', 'abs://west@acct.BLOB.core.windows.net/a.csv', 'abs://west@acct.BLOB.core.windows.net/a.csv', 'a.csv'],
-    ['ABS container', 'abs://west@acct.blob.core.windows.net/a.csv', 'abs://west@acct.blob.core.windows.net/a.csv', 'a.csv'],
-    ['ABS credential', 'abs://west:pw@acct.blob.core.windows.net/a.csv', 'abs://acct.blob.core.windows.net/a.csv', 'a.csv'],
-    ['ABS unrelated host', 'abs://west@acct.blob.core.windows.net.example/a.csv', 'abs://acct.blob.core.windows.net.example/a.csv', 'a.csv'],
-    ['ADLS credential', 'adls://box:pw@acct.dfs.core.windows.net/a.csv', 'adls://acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['ADLS invalid container', 'adls://User@acct.dfs.core.windows.net/a.csv', 'adls://acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['ADLS adjacent hyphens', 'adls://a--b@acct.dfs.core.windows.net/a.csv', 'adls://acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['ADLS unrelated host', 'adls://user@acct.dfs.core.windows.net.example/a.csv', 'adls://acct.dfs.core.windows.net.example/a.csv', 'a.csv'],
-    ['ADLS encoded credential', 'adls://user%3Apw@acct.dfs.core.windows.net/a.csv', 'adls://acct.dfs.core.windows.net/a.csv', 'a.csv'],
-    ['ADLS signature', 'adls://box@acct.blob.core.windows.net/a.csv?sig=abc', 'adls://box@acct.blob.core.windows.net/a.csv?sig=REDACTED', 'a.csv'],
-    ['a container before no valid host', 'abfss://box@acct name/a.csv', 'abfss://box@acct name/a.csv', 'a.csv'],
-    ['a warehouse file name', 'https://h/raw/key_metrics2024.csv', 'https://h/raw/key_metrics2024.csv', 'key_metrics2024.csv', true],
-    ['a dimension folder', 'https://h/sk_dimension1/x', 'https://h/sk_dimension1/x', 'x', true],
-    ['a Windows file name', 'D:\\landing\\api_customers.csv', 'D:\\landing\\api_customers.csv', 'D:\\landing\\api_customers.csv', true],
-    ['a credential in a folder', 'https://h/raw/ghp_012345678901234567890/x', 'https://h/raw/[token removed]/x', 'x'],
-    ['a key-like query value', 'https://h/x?q=api_012345678901', 'https://h/x?q=REDACTED', 'x'],
-    ['a password in the path', 'https://h/password=abc/a.csv', 'https://h/password=[removed]/a.csv', 'a.csv'],
-    ['an encoded password in the path', 'https://h/password%3Dabc/a.csv', 'https://h/password=[removed]/a.csv', 'a.csv'],
-    ['an encoded password as a parameter', 'https://h/a.csv?password%253Dabc=1', 'https://h/a.csv?REDACTED=1', 'a.csv'],
-    ['a token in the fragment', 'https://h/a.csv#token=abc&part&k=v', 'https://h/a.csv#token=REDACTED&part&k=v', 'a.csv'],
-  ])('%s', async (_case, url, shown, name, legacyAlias = false) => {
-    const sql = `BULK INSERT dbo.T FROM '${url}'`;
-    const model = await load('model', { objects: [...tables('dbo.T'), { name: 'dbo.p', type: 'procedure', sql }] });
-    const file = model.nodes.find(({ externalType }) => externalType === 'file')!;
-    expect([file.externalUrl, file.name]).toEqual([shown, name]);
-    expect(Boolean(file.externalFileIdAliases)).toBe(shown !== url || legacyAlias);
-  });
-});
-
-it.each(LOADS)('redacted folder names keep their topology across credential rotation through %s', async path => {
-  const urls = ['daily', 'monthly', 'daily'].map((name, i) => `https://user:pw${i}@h/raw/token=${name}/x?sig=${i}`);
-  const sql = urls.map(url => `SELECT * FROM OPENROWSET(BULK '${url}', SINGLE_BLOB) f`).join(';');
-  const model = await load(path, { objects: [{ name: 'dbo.p', type: 'procedure', sql }] });
-  const files = model.nodes.filter(node => node.externalType === 'file');
-  expect(files.map(node => node.externalUrl)).toEqual(Array(2).fill('https://h/raw/token=[removed]/x?sig=REDACTED'));
-  expect(model.edges.map(edge => edge.source).sort()).toEqual(files.map(file => file.id).sort());
+it.each([
+  ['https://Acct.blob.core.windows.net/c/a.csv', 'a.csv'],
+  ['C:\\Data\\a.csv', 'C:\\Data\\a.csv'],
+  ['https://h/c/folder/', 'folder'],
+  ['?x', '?x'],
+  [`https://h/${LONG}`, LONG.slice(-40)],
+  ['https://h/a.csv?sig=abc&v=1', 'a.csv'],
+  ['https://h/a.csv#part', 'a.csv'],
+  ['https://h/raw/PO #1.csv', 'PO #1.csv'],
+  ['https://h/raw/key-customers-2024.csv', 'key-customers-2024.csv'],
+  ['https://h/raw/token=daily/x', 'x'],
+  ['abfss://box@acct.dfs.core.windows.net/Umsätze 2024/a.csv', 'a.csv'],
+  ['abs://$web@acct.blob.core.windows.net/a.csv', 'a.csv'],
+  ['adls://raw@$(Account).dfs.core.windows.net/a.csv', 'a.csv'],
+  ['D:\\landing\\api_customers.csv', 'D:\\landing\\api_customers.csv'],
+  [`D:\\exports\\2024\\${'y'.repeat(30)}#1.csv`, `${'y'.repeat(30)}#1.csv`],
+  [`\\\\nas01\\exports\\2024\\${'y'.repeat(30)}.csv`, `${'y'.repeat(30)}.csv`],
+])('a file shows its address as the SQL writes it: %s', async (url, name) => {
+  const sql = `BULK INSERT dbo.T FROM '${url}'`;
+  const model = await load('model', { objects: [...tables('dbo.T'), { name: 'dbo.p', type: 'procedure', sql }] });
+  const file = model.nodes.find(({ externalType }) => externalType === 'file')!;
+  expect([file.externalUrl, file.name]).toEqual([url, name]);
 });
 
 it.each(LOADS)('key-like partition names retain separate file nodes through %s', async path => {
@@ -63,6 +38,24 @@ it.each(LOADS)('key-like partition names retain separate file nodes through %s',
   const files = model.nodes.filter(node => node.externalType === 'file');
   expect(files.map(node => node.externalUrl).sort()).toEqual(urls);
   expect(model.edges.map(edge => edge.source).sort()).toEqual(files.map(file => file.id).sort());
+});
+
+it.each(LOADS)('local files whose names differ behind # are two nodes through %s', async path => {
+  const paths = [1, 2].map(i => `C:\\in\\a#key=${i}.csv`);
+  const sql = paths.map(name => `BULK INSERT dbo.T FROM '${name}'`).join(';');
+  const model = await load(path, { objects: [...tables('dbo.T'), { name: 'dbo.p', type: 'procedure', sql }] });
+  expect(model.nodes.filter(node => node.externalType === 'file').map(node => node.externalUrl)).toEqual(paths);
+});
+
+it.each([
+  ['[C:\\in\\a.csv]', 'C:\\in\\a.csv'],
+  ['[C:\\in\\a]]b.csv]', 'C:\\in\\a]b.csv'],
+  ['orders_file', 'orders_file'],
+  ['@file', undefined],
+])('BULK INSERT takes the file name also as one identifier: %s', async (name, shown) => {
+  const sql = `BULK INSERT dbo.T FROM ${name}`;
+  const model = await load('model', { objects: [...tables('dbo.T'), { name: 'dbo.p', type: 'procedure', sql }] });
+  expect(model.nodes.find(node => node.externalType === 'file')?.externalUrl).toBe(shown);
 });
 
 it.each(LOADS)('ADLS container is part of the file identity through %s', async path => {

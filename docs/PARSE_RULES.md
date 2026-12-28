@@ -33,7 +33,7 @@ named fields or a wildcard through a nested DML result. In a direct single-assig
 `UPDATE`, `OUTPUT inserted.v INTO dbo.History`, or an outer `INSERT ... SELECT` that
 takes `inserted.v` from that `UPDATE`, also counts as a read if the update
 leaves `v` unchanged or uses its old value, as in `SET v = v + 1`. Replacing it with
-a constant adds no read. This check covers one output field. It does not trace
+a constant adds no read, and a `SET` that calls a method, such as `v.WRITE(..)`, is not checked. This check covers one output field. It does not trace
 assignments through subqueries, temporary tables or table variables.
 When the nested output includes a joined table's `alias.*`, its width is unknown.
 Only an outer wildcard proves that the old values are included in that case.
@@ -48,7 +48,7 @@ Only an outer wildcard proves that the old values are included in that case.
 | System databases (`master`, `model`, `msdb`, `tempdb`) and the schemas `sys` and `INFORMATION_SCHEMA` | no node |
 | `Other..T`, another database without its schema | no link |
 | Statements that define, permit or keep: `ALTER TABLE` (also `SWITCH`, which moves rows), `CREATE INDEX`, `GRANT`, `DROP`, `UPDATE STATISTICS`, constraints | no link |
-| `OPENDATASOURCE(...)`, `OPENXML(...) WITH table`, `READTEXT`, `WRITETEXT`, `UPDATETEXT`, the target of `CREATE REMOTE TABLE` | no link to that table |
+| `OPENDATASOURCE(...)`, `OPENROWSET('provider', ...)` without `BULK`, `OPENXML(...) WITH table`, `READTEXT`, `WRITETEXT`, `UPDATETEXT`, the target of `CREATE REMOTE TABLE` | no link to that table |
 | A procedure `WITH ENCRYPTION`, or one you may not view | a node with a warning |
 | A change through a common table expression or subquery that joins tables, when the changed column cannot be tied to one table (`SELECT *`, an unqualified column or a positional column list) | the reads. The write link can be missing. A qualified field such as `a.v AS value` can identify the written table across nested queries |
 

@@ -164,6 +164,7 @@ This does not grant access to encrypted or restricted definitions.
 | `U` | Table |
 | `V` | View |
 | `P` | Stored Procedure |
+| `RF` | Replication filter procedure, read as a stored procedure |
 | `FN` | Scalar Function |
 | `IF` | Inline Table-Valued Function |
 | `TF` | Multi-Statement Table-Valued Function |

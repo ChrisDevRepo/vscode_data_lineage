@@ -71,6 +71,20 @@ function buildSyntheticResults(): DmvResults {
     expect(unresolved.nodes.filter(n => n.externalType === 'file')).toHaveLength(2);
   });
 
+  it.each([
+    ['T10:00.csv', 'https://store/east/T10:00.csv'],
+    ['C:\\in\\a.csv', 'C:\\in\\a.csv'],
+    ['https://other/a.csv', 'https://other/a.csv'],
+  ])('a BULK name is relative to its data source also with a colon: %s', (path, shown) => {
+    const nodes = makeDmvResult(['schema_name', 'object_name', 'type_code', 'body_script'], [
+      ['dbo', 'Load', 'P', `BULK INSERT dbo.T FROM '${path}' WITH (DATA_SOURCE='East');`],
+    ]);
+    const dataSources = makeDmvResult(['name', 'location'], [['East', 'https://store/east']]);
+    const input = { ...buildSyntheticResults(), nodes, dependencies: makeDmvResult([], []), dataSources };
+    const model = buildModelFromDmv(PARSE_RULES, input);
+    expect(model.nodes.find(n => n.externalType === 'file')?.externalUrl).toBe(shown);
+  });
+
   it('probes catalog case sensitivity directly on the built-in dbo schema', () => {
     const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
     const probe = config.queries.find(q => q.name === 'platform-info')?.sql.replace(/\s+/g, ' ');
@@ -871,6 +885,27 @@ function testPkOrdinalFromDmv() {
     });
     expect(model.nodes.find(n => n.type === 'procedure')?.bodyScript).toBe(body);
     expect(model.edges).toMatchObject([{ source: '[dbo].[orders]', target: '[dbo].[reader]' }]);
+  });
+
+  it('loads a replication filter procedure (sys.objects type RF) as a procedure, as the package does', () => {
+    const config = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
+    for (const name of ['schema-preview', 'all-objects', 'nodes']) {
+      expect(config.queries.find(q => q.name === name)!.sql, name).toMatch(/o\.type IN \([^)]*'RF'/);
+    }
+    const model = buildModelFromDmv(PARSE_RULES, {
+      nodes: makeDmvResult(dmvColumnNames.nodes, [
+        ['dbo', 'rf', 'RF', 'CREATE PROCEDURE dbo.rf FOR REPLICATION AS SELECT id FROM dbo.A;'],
+        ['dbo', 'A', 'U ', null],
+      ]),
+      columns: makeDmvResult([], []),
+      dependencies: makeDmvResult([], []),
+    });
+    expect(linksOf(model)).toEqual(['a>rf']);
+  });
+
+  it('maps the RF type code to a procedure', () => {
+    const preview = makeDmvResult(['schema_name', 'type_code', 'object_count'], [['dbo', 'P ', '1'], ['dbo', 'RF', '2']]);
+    expect(buildSchemaPreview(preview).schemas[0].types.procedure).toBe(3);
   });
 
   it('the columns query names a CLR type through its user type', () => {

@@ -19,14 +19,12 @@ import {
   NeighborIndex,
 } from './types';
 import { parseSqlBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
-import { quoteIdentifier, stripBrackets, schemaKey } from '../utils/sql';
+import { quoteIdentifier, schemaKey } from '../utils/sql';
 import { sanitizeForLog, type Logger } from '../utils/log';
-import { redactFilePathSecrets, redactSecrets } from '../utils/redact';
 import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
 import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
 import type { NameUse } from './shared/sqlReader';
 import { computeSchemas } from './shared/modelSchemas';
-import { legacyExternalFileId } from './shared/nodeIdResolution';
 
 export { normalizeName };
 
@@ -183,15 +181,15 @@ interface FoundObject {
  *   says nothing about the bare name if the module's schema holds a table of that name too.
  */
 function reportedTable(
-  name: string, module: LineageNode, reported: readonly FoundObject[], named: ReadonlySet<string>, ctx: LinkContext,
+  name: string, module: LineageNode, reported: ReadonlyMap<string, FoundObject>, named: ReadonlySet<string>, ctx: LinkContext,
 ): FoundObject | undefined {
   const cs = ctx.identifierCaseSensitive;
-  const tables = reported.filter(({ type, parts }) =>
-    (type === 'table' || type === 'view' || type === 'external') && schemaKey(parts[1], cs) === schemaKey(name, cs));
+  const table = (object?: FoundObject) => ['table', 'view', 'external'].includes(object?.type ?? '') ? object : undefined;
   const [own, dbo] = [module.schema, 'dbo'].map(schema => nodeId([schema, name], cs));
-  if (!ctx.types.has(own) && !ctx.types.has(dbo)) return tables.length === 1 ? tables[0] : undefined;
-  const table = (wanted: string) => tables.find(({ id }) => id === wanted);
-  return table(own) ?? (ctx.types.has(own) && named.has(dbo) ? undefined : table(dbo));
+  if (ctx.types.has(own) || ctx.types.has(dbo))
+    return table(reported.get(own)) ?? (ctx.types.has(own) && named.has(dbo) ? undefined : table(reported.get(dbo)));
+  const tables = [...reported.values()].filter(object => table(object) && schemaKey(object.parts[1], cs) === schemaKey(name, cs));
+  return tables.length === 1 ? tables[0] : undefined;
 }
 
 /** The IDs in the whole database, unloaded schemas included, a name without schema can mean. */
@@ -213,7 +211,7 @@ function onlyObject(name: string, use: NameUse, ctx: LinkContext): FoundObject |
  * none of its objects as written.
  */
 function isOwnDatabase([database, ...object]: readonly string[], ctx: LinkContext): boolean {
-  const written = database.toLowerCase();
+  const written = schemaKey(database);
   const id = nodeId(object, ctx.identifierCaseSensitive);
   if (written !== OWN_DATABASE_VARIABLE && written !== ctx.database) {
     return ctx.database === undefined && !SYSTEM_DATABASES.has(written) && ctx.loaded.has(id);
@@ -239,23 +237,23 @@ function withoutSchema(parts: readonly string[], ctx: LinkContext): string | und
  *   database that no catalog lists, unless a rule gives it.
  */
 function lookUp(
-  { parts: name, use, rule }: BodyName, module: LineageNode, reported: readonly FoundObject[] | undefined, ctx: LinkContext,
+  { parts: name, use, rule }: BodyName, module: LineageNode, reported: ReadonlyMap<string, FoundObject> | undefined, ctx: LinkContext,
   named: ReadonlySet<string> = new Set(),
 ): FoundObject | undefined {
-  if (!name.at(-2)) {
+  // `server..schema.object` and `server...object` leave the rest to the linked server.
+  const noDatabase = name.length === 4 && !name[1];
+  if (!name.at(-2) && !noDatabase) {
     const bare = withoutSchema(name, ctx);
     return rule || !reported || !bare ? undefined
       : reportedTable(bare, module, reported, named, ctx) ?? onlyObject(bare, use, ctx);
   }
   const own = name.length === 3 && isOwnDatabase(name, ctx);
   const parts = own ? name.slice(1) : name;
-  // `server..schema.object` leaves the database to the linked server.
-  const noDatabase = parts.length === 4 && !parts[1];
-  if (parts.length > 4 || parts.some((part, at) => !part && !(noDatabase && at === 1))) return undefined;
+  if (parts.length > 4 || parts.some((part, at) => !part && !(noDatabase && (at === 1 || at === 2)))) return undefined;
   const id = nodeId(parts, ctx.identifierCaseSensitive);
   const type = ctx.types.get(id);
   const [, schema, database = ''] = parts.map(part => part.toLowerCase()).reverse();
-  const byDatabase = type !== undefined && (!reported || reported.some(other => other.id === id));
+  const byDatabase = type !== undefined && (!reported || reported.has(id));
   const system = SYSTEM_SCHEMAS.has(schema)
     || (parts.length === 2 && !byDatabase && SYSTEM_DATABASE_SCHEMAS.has(schema))
     // `dbo.sysobjects` is a view SQL Server owns, unless the database lists an own object so named.
@@ -263,9 +261,9 @@ function lookUp(
   // A case-sensitive catalog may list a user schema such as `Sys`.
   const listed = ctx.identifierCaseSensitive && type !== undefined;
   if (SYSTEM_DATABASES.has(database) || (system && !listed)) return undefined;
-  // In two parts, only the SQL can mean a method: a column of that name is no schema of the model.
+  // In two parts it is a method unless the model has a schema of that name.
   if (readsAsTypeMethod({ use, parts }) && type === undefined
-    && (name.length > 2 || (reported && !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive))))) return undefined;
+    && (name.length > 2 || !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive)))) return undefined;
   if (parts.length > 2) {
     // A listed name keeps its spelling; one the SQL writes folds as the database compares names.
     const spelled = reported ? parts.map(part => schemaKey(part, ctx.identifierCaseSensitive)) : parts;
@@ -298,7 +296,7 @@ const isChange = (use: NameUse): use is Change => use !== 'read' && use !== 'cal
 /** Every object a module uses, once: as the database reports it and as its SQL uses it. */
 function usesOf(
   node: LineageNode, body: ParsedBody | undefined, ctx: LinkContext,
-): { uses: ObjectUse[]; changes: ObjectUse[]; listed: ReadonlySet<string>; missing: ReadonlySet<BodyName>; ambiguous: boolean } {
+): { uses: ObjectUse[]; changes: ObjectUse[]; listed: ReadonlyMap<string, FoundObject>; missing: ReadonlySet<BodyName>; ambiguous: boolean } {
   const uses = new Map<string, ObjectUse>(), written = new Set<ObjectUse>();
   const useOf = (object: FoundObject): ObjectUse => {
     const known = uses.get(object.id) ?? { object, read: false };
@@ -327,20 +325,23 @@ function usesOf(
     useOf(object);
     if (parts.length > 2) withDatabase.add(object.id);
   }
-  const reported = [...uses.values()].map(({ object }) => object);
+  const reported = new Map([...uses].map(([id, { object }]) => [id, object]));
 
-  const listed = new Set(reported.map(({ id }) => id));
   // SQL Server refuses a change in a function or view; a rule of the user may still state one.
   // The heaviest use comes last, so it is the one that stays.
   const names = (body?.names ?? [])
-    .filter(({ use, rule }) => rule || node.type === 'procedure' || use === 'read' || use === 'call')
+    .filter(({ use, rule }) => rule || node.type === 'procedure' || use === 'read' || use === 'call' || use === 'exec')
     .sort((a, b) => USES.indexOf(a.use) - USES.indexOf(b.use));
   const missing = new Set<BodyName>();
   let ambiguous = false;
   const named = new Set(names.flatMap(name => (name.parts.at(-2) ? lookUp(name, node, reported, ctx)?.id ?? [] : [])));
   for (const name of names) {
     const object = lookUp(name, node, reported, ctx, named);
-    record(object, name.use, Boolean(name.parts.at(-2)), listed.has(object?.id ?? ''));
+    // A function can only `EXEC` another function.
+    const inFunction = name.use === 'exec' && node.type !== 'procedure';
+    if (!inFunction || object?.type !== 'procedure') {
+      record(object, inFunction ? 'call' : name.use, Boolean(name.parts.at(-2)), reported.has(object?.id ?? ''));
+    }
     if (object && name.changesRows) useOf(object).changesRows = true;
     const bare = withoutSchema(name.parts, ctx);
     if (!object && !name.rule && bare) ambiguous ||= sameNamed(bare, ctx).length > 1;
@@ -351,7 +352,7 @@ function usesOf(
   // A table listed with its database, loaded or of another one, stays read where the SQL changes
   // rows of it that are there.
   const defined = new Set((body?.defined ?? []).map(parts => lookUp({ use: 'read', parts }, node, reported, ctx, named)?.id));
-  for (const object of reported) {
+  for (const object of reported.values()) {
     const use = uses.get(object.id)!;
     // It also lists what the SQL only defines, as in `ALTER TABLE T`: no data flows there.
     if (!use.read && !use.change && defined.has(object.id)) {
@@ -363,7 +364,7 @@ function usesOf(
     else if (use.changesRows && object.place !== 'known' && withDatabase.has(object.id)) use.read = true;
   }
   const changes = [...new Set([...written, ...uses.values()])].filter(({ change }) => change);
-  return { uses: [...uses.values()], changes, listed, missing, ambiguous };
+  return { uses: [...uses.values()], changes, listed: reported, missing, ambiguous };
 }
 
 /**
@@ -427,7 +428,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
       resolveFile: ctx.resolveFile,
       localFunction: parts => !parts.at(-2)
         ? onlyObject(parts.at(-1)!, 'read', ctx)?.type === 'function'
-        : parts.length === 3 && parts[0].toLowerCase() === ctx.database
+        : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
     })
@@ -525,6 +526,7 @@ function buildNodesAndEdges(
   const sameNamed = new Map<string, string[]>();
   for (const id of allObjects ? types.keys() : []) {
     const name = nameParts(id).at(-1)!;
+    if (COMPATIBILITY_VIEWS.has(name)) continue; // SQL Server reads its own view.
     const ids = sameNamed.get(name);
     if (ids) ids.push(id);
     else sameNamed.set(name, [id]);
@@ -542,10 +544,11 @@ function buildNodesAndEdges(
   }
   const ctx: LinkContext = {
     parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs,
-    database: currentDatabase && stripBrackets(currentDatabase).toLowerCase(),
+    database: currentDatabase && schemaKey(currentDatabase),
     fromPackage,
     resolveFile(source, path) {
-      if (URL.canParse(path)) return path;
+      // `T10:00.csv` is a relative path, not a URL.
+      if (/^[a-z][\w+.-]*:[\\/]/i.test(path)) return path;
       // A storage location is a directory even without a trailing slash. Keep a named
       // fallback when metadata is hidden and never carry a root's query credentials.
       const root = dataSources.get(source)?.split(/[?#]/, 1)[0] || quoteIdentifier(source);
@@ -584,90 +587,10 @@ function externalFileId(url: string): string {
   return `[__ext__].[${hash}]`;
 }
 
-const SENSITIVE_QUERY_PARAM = /^(?:sig|sas|sv|token|access_token|api[-_]?key|key|secret|password|pwd|auth|authorization|credential)$/i;
-const AZURE_STORAGE_SCHEMES = new Set(['abfs:', 'abfss:', 'wasb:', 'wasbs:']);
-/** ADLS and ABS accept a container before the account on Azure storage endpoints. */
-function azureContainer({ protocol, username, host }: URL): boolean {
-  return (protocol === 'adls:' || (protocol === 'abs:' && /\.blob\./i.test(host)))
-    && /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]$/.test(username)
-    && /^[a-z0-9]{3,24}\.(?:dfs|blob)\.core\.windows\.net$/i.test(host);
-}
-const AZURE_STORAGE_CONTAINER_PREFIX = /^((?:abfs|abfss|wasb|wasbs):\/\/[^/?#\s:@]+@)/i;
-
-/** Applies secret redaction to a URL piece, decoding percent-escapes when that exposes a secret. */
-function redactUrlText(text: string, redact = redactSecrets): string {
-  const direct = redact(text);
-  if (direct !== text) return direct;
-  try {
-    const decoded = decodeURIComponent(text);
-    if (decoded !== text) {
-      const redacted = redact(decoded);
-      if (redacted !== decoded) return redacted;
-    }
-  } catch {
-    // Keep malformed percent-escapes untouched.
-  }
-  return text;
-}
-
-/** Redacts secret params and credential literals inside a URL fragment. */
-function redactFragment(hash: string): string {
-  const parts = hash.slice(1).split('&').map((part) => {
-    const eq = part.indexOf('=');
-    if (eq >= 0) {
-      const k = part.slice(0, eq);
-      const v = part.slice(eq + 1);
-      if (SENSITIVE_QUERY_PARAM.test(k) || redactUrlText(v) !== v) return `${k}=REDACTED`;
-    }
-    return redactUrlText(part);
-  });
-  return `#${parts.join('&')}`;
-}
-
-/**
- * Strips URL userinfo (keeping Azure `container@account` when there is no password) and redacts
- * secrets in query, path and fragment before storage.
- */
-function sanitizeExternalUrl(url: string, redactPath = redactFilePathSecrets): string {
-  if (URL.canParse(url)) {
-    const parsed = new URL(url);
-    const keepContainer = parsed.password === '' && (AZURE_STORAGE_SCHEMES.has(parsed.protocol) || azureContainer(parsed));
-    if (!keepContainer && (parsed.username || parsed.password)) {
-      parsed.username = '';
-      parsed.password = '';
-    }
-    for (const [k, v] of [...parsed.searchParams.entries()]) {
-      if (
-        SENSITIVE_QUERY_PARAM.test(k) ||
-        redactUrlText(v) !== v ||
-        redactSecrets(`${k}=${v}`) !== `${k}=${v}`
-      ) {
-        parsed.searchParams.set(k, 'REDACTED');
-      } else if (redactUrlText(k) !== k) {
-        parsed.searchParams.delete(k);
-        parsed.searchParams.append('REDACTED', v);
-      }
-    }
-    const serialized = parsed.toString();
-    const tail = parsed.pathname + parsed.search + parsed.hash;
-    const authority = serialized.slice(0, serialized.length - tail.length);
-    const safePath = parsed.pathname.split('/').map(segment => redactUrlText(segment, redactPath)).join('/');
-    const safeHash = parsed.hash ? redactFragment(parsed.hash) : '';
-    const safe = `${authority}${safePath}${parsed.search}${safeHash}`;
-    // With nothing cut, the text stays as the SQL writes it, not as the URL type spells it.
-    return safe === new URL(url).toString() && redactPath(url) === url ? url : safe;
-  }
-  const containerMatch = AZURE_STORAGE_CONTAINER_PREFIX.exec(url);
-  if (containerMatch) {
-    return containerMatch[1] + redactPath(url.slice(containerMatch[1].length));
-  }
-  return redactPath(url);
-}
-
 /** Extracts the last path segment of a URL, capped at `maxLen` characters. */
 function lastUrlSegment(url: string, maxLen = 40): string {
-  const cleaned = url.replace(/[?#].*$/, '');
-  const segments = cleaned.split('/');
+  const local = /^(?:[a-z]:|\\\\)/i.test(url);
+  const segments = (local ? url : url.replace(/\?.*$/, '').replace(/(\.\w+)#.*$/, '$1')).split(local && url.length > maxLen ? /[\\/]/ : '/');
   const last = segments.pop() || segments.pop() || url;
   return last.length > maxLen ? last.slice(-maxLen) : last;
 }
@@ -677,21 +600,10 @@ function lastUrlSegment(url: string, maxLen = 40): string {
  * is checked afterwards by {@link checkObjectLimit} in `modelFilters.ts`.
  */
 function linkFile(module: LineageNode, { url }: ExternalRef, ctx: LinkContext): void {
-  const safeUrl = sanitizeExternalUrl(url);
-  // A folder may look like a credential assignment (token=daily). Preserve its identity only in
-  // the file hash. Userinfo, query and fragment credentials must never distinguish files.
-  const path = URL.canParse(url) ? new URL(url).pathname : url.split(/[?#]/, 1)[0].replace(/^\w+:\/\/[^/]+/, '');
-  const hiddenPath = path.split('/').some(segment => redactUrlText(segment, redactFilePathSecrets) !== segment);
-  const id = externalFileId(hiddenPath ? JSON.stringify([safeUrl, path]) : safeUrl);
-  const file: LineageNode = ctx.nodes.get(id) ?? {
-    id, schema: '', name: lastUrlSegment(safeUrl), fullName: id, type: 'external',
-    externalType: 'file', externalUrl: safeUrl,
-  };
-  ctx.nodes.set(id, file);
-  const oldUrl = sanitizeExternalUrl(url, redactSecrets);
-  if (safeUrl !== url || oldUrl !== safeUrl) {
-    const aliases = [externalFileId(url), legacyExternalFileId(url), externalFileId(oldUrl), legacyExternalFileId(oldUrl)].filter(alias => alias !== id);
-    file.externalFileIdAliases = [...new Set([...file.externalFileIdAliases ?? [], ...aliases])];
-  }
+  const id = externalFileId(url);
+  ctx.nodes.set(id, ctx.nodes.get(id) ?? {
+    id, schema: '', name: lastUrlSegment(url), fullName: id, type: 'external',
+    externalType: 'file', externalUrl: url,
+  });
   addEdge(ctx, id, module.id);
 }

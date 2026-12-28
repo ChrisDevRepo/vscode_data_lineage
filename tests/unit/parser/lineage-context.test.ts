@@ -20,6 +20,7 @@ const cases: [string, string][] = [
   ['UPDATE dbo.A SET v=99 OUTPUT deleted.g.STAsText() INTO dbo.H', archive],
   ['UPDATE dbo.A SET v=(1+1), w=7 OUTPUT inserted.w INTO dbo.H', writes],
   ['UPDATE dbo.A SET v=(SELECT MAX(b.v) FROM dbo.B b) OUTPUT inserted.v INTO dbo.H', 'b>p, p>a, p>h'],
+  ['UPDATE dbo.A SET v=A.v.Plus(1) OUTPUT inserted.v INTO dbo.H', 'a>p, p>a, p>h'],
   ['UPDATE dbo.A SET v=dbo.Bump(1) OUTPUT inserted.v INTO dbo.H', 'bump>p, p>a, p>h'],
   ['WITH B AS (SELECT * FROM dbo.C) MERGE dbo.A t USING.B s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=99;',
     'b>p, c>p, p>a'],
@@ -130,6 +131,9 @@ const cases: [string, string][] = [
   [nested("JSON_VALUE(@j,'$.v' RETURNING int)", 'deleted.v AS [returning]'), writes],
   [nested("d.curr AT TIME ZONE 'UTC'", 'deleted.v AS zone, inserted.v AS curr'), writes],
   ['UPDATE dbo.A SET v=v+1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=a.v+1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=b.v OUTPUT inserted.v INTO dbo.H FROM dbo.B b WHERE b.id=dbo.A.id', 'b>p, p>a, p>h'],
+  ['UPDATE dbo.A SET v=NEXT VALUE FOR dbo.v OUTPUT inserted.v INTO dbo.H', writes],
   ['UPDATE dbo.A SET v=99 OUTPUT inserted.id INTO dbo.H', archive],
   ['UPDATE dbo.A SET v=99 OUTPUT inserted.v INTO dbo.H WHERE v=1', writes],
   ['SELECT * FROM dbo.A explain INSERT dbo.B SELECT v FROM dbo.A', 'a>p, p>b'],
@@ -139,6 +143,13 @@ const cases: [string, string][] = [
   ['EXPLAIN CREATE TABLE dbo.H AS SELECT v FROM dbo.A', 'a>p'],
   // A string names an output field without AS.
   [nested('d.prev', "deleted.v 'prev'"), archive],
+  [nested('GETDATE() AT TIME ZONE d.old', 'deleted.v AS old'), archive],
+  [nested('d.old.STSrid', 'deleted.g AS old'), archive],
+  [nested('old.STSrid', 'deleted.g AS old'), archive],
+  [nested('{fn CONVERT(d.old, SQL_VARCHAR)}', 'deleted.v AS old'), archive],
+  [nested('d.fresh.STSrid', 'deleted.g AS old, inserted.g AS fresh'), writes],
+  ['UPDATE dbo.A SET v=99 OUTPUT inserted.g.STAsText() INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=99 OUTPUT inserted.v.STSrid INTO dbo.H', writes],
   // Nested DML keeps an old value through inserted.* as OUTPUT INTO does.
   [nested('d.id', 'inserted.id'), archive],
   ['INSERT dbo.H SELECT d.v FROM (UPDATE dbo.A SET v=v+1 OUTPUT inserted.v) d', archive],
@@ -188,6 +199,16 @@ it('binds only the literal paths of each OPENROWSET to its own data source', () 
   expect(readSql(sql, false).files.map(({ url, dataSource }) => [url, dataSource])).toEqual([
     ['a.csv', 'landing'], ['b.csv', 'landing'], ['c.csv', 'archive'],
   ]);
+});
+
+// SQL Server takes these format characters inside a name without quotes.
+it.each(LOADS)('keeps a name with a format character whole, and binds a trailing one, through %s', async path => {
+  const model = await load(path, { objects: [
+    ...tables('dbo.Sales dbo.Sales\u200eArchive dbo.Src'),
+    { name: 'dbo.P', type: 'procedure', sql: 'INSERT INTO dbo.Sales\u200eArchive (id) SELECT id FROM dbo.Src' },
+    { name: 'dbo.Q', type: 'procedure', sql: 'UPDATE dbo.Sales\u202c SET id = 1 FROM dbo.Src\u200e' },
+  ] });
+  expect(lineageOf(model)).toEqual(expected('src>p, p>sales\u200earchive, src>q, q>sales'));
 });
 
 it.each(LOADS)('resolves a Unicode schema resembling SELECT through %s', async path => {

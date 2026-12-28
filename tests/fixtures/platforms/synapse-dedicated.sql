@@ -1,0 +1,19 @@
+CREATE SCHEMA stg;
+GO
+CREATE EXTERNAL DATA SOURCE lake WITH (TYPE = HADOOP, LOCATION = 'abfss://box@acct.dfs.core.windows.net');
+GO
+CREATE EXTERNAL FILE FORMAT pq WITH (FORMAT_TYPE = PARQUET);
+GO
+CREATE TABLE dbo.T (a int, b varchar(100)) WITH (DISTRIBUTION = ROUND_ROBIN, HEAP);
+GO
+CREATE EXTERNAL TABLE stg.E (a int, b varchar(100)) WITH (LOCATION = '/in/e/', DATA_SOURCE = lake, FILE_FORMAT = pq);
+GO
+CREATE PROCEDURE dbo.p_copy AS COPY INTO dbo.T (a DEFAULT 1 1, b 2) FROM 'https://acct.blob.core.windows.net/raw/key-customers-2024.csv', 'https://acct.blob.core.windows.net/raw/Umsätze 2024/' WITH (FILE_TYPE = 'CSV', FIELDTERMINATOR = ';');
+GO
+CREATE PROCEDURE dbo.p_ctas AS CREATE TABLE dbo.C WITH (DISTRIBUTION = HASH(a), CLUSTERED COLUMNSTORE INDEX) AS SELECT a, b FROM stg.E;
+GO
+CREATE PROCEDURE dbo.p_cetas AS CREATE EXTERNAL TABLE stg.X WITH (LOCATION = '/out/', DATA_SOURCE = lake, FILE_FORMAT = pq) AS SELECT a, b FROM dbo.T;
+GO
+CREATE PROCEDURE dbo.p_load AS BEGIN TRUNCATE TABLE dbo.T; INSERT INTO dbo.T SELECT a, b FROM stg.E OPTION (LABEL = 'load'); UPDATE dbo.T SET a = a + 1; END;
+GO
+CREATE PROCEDURE dbo.p_rename AS RENAME OBJECT dbo.T TO T_old;

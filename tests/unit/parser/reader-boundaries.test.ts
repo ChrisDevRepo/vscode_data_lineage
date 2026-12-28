@@ -104,6 +104,7 @@ it.each([
   ['WITH C AS (SELECT * FROM dbo.A) (SELECT * FROM C) SELECT * FROM dbo.B',
     [['WITH', 'SELECT', false], ['SELECT', 'SELECT', false]]],
   ['SELECT 1 copy FROM dbo.A', [['SELECT', 'SELECT', false]]],
+  ['CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 AS x)', [['CREATE', 'CREATE', false], ['RETURN', 'RETURN', false]]],
 ] satisfies [string, [string, string, boolean][]][])('recognizes the extent, verb and plan status of %s', (sql, expected) => {
   const tokens = tokenizeSql(sql);
   const statements = splitStatements(tokens, matchParens(tokens)).filter(s => s.to > s.from);

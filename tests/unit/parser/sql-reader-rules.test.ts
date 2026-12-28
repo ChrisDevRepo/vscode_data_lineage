@@ -169,6 +169,26 @@ describe('a write through a CTE or derived table that joins goes to the table of
     ['a derived table behind a table hint', `UPDATE x SET a = 1 FROM dbo.D d WITH (NOLOCK) JOIN (SELECT t.a ${join}) x ON 1 = 1`, `d>p p>t1 ${read}`],
     // SQL Server rejects it (Msg 4405)
     ['DELETE through a join', `${cte('t.a')}DELETE FROM c`, read],
+    ['DELETE beside a list in another CTE', `WITH i AS (SELECT value FROM STRING_SPLIT(@s, ',')), c AS (SELECT t.a FROM dbo.T1 t JOIN i ON i.value = t.a) DELETE FROM c`,
+      'p>t1:delete t1>p'],
+    ['UPDATE beside a list in a subquery', 'WITH c AS (SELECT a FROM dbo.T1 JOIN (SELECT value FROM (VALUES (1)) v(value)) i ON i.value = id) UPDATE c SET a = 1', 'p>t1 t1>p'],
+    ['DELETE through a join with OUTPUT', `${cte('t.a')}DELETE FROM c OUTPUT deleted.a INTO dbo.T2`, `p>t2 ${read}`],
+    // without a column list the first column is written
+    ['INSERT .. OUTPUT INTO', `${cte('t.a')}INSERT INTO c OUTPUT inserted.a INTO dbo.T2 VALUES (1)`, `p>t1 p>t2 ${read}`],
+    ['INSERT .. OUTPUT', `${cte('t.a')}INSERT c OUTPUT inserted.a VALUES (1)`, `p>t1 ${read}`],
+    ['INSERT with a prefix in the column list', `${cte('s.z, t.a')}INSERT INTO c (t.a) VALUES (1)`, `p>t1 ${read}`],
+    ['INSERT with a column list behind a hint', `${cte('s.z, t.a')}INSERT INTO c WITH (TABLOCK) (a) VALUES (1)`, `p>t1 ${read}`],
+    ['INSERT with a hint, its list names another table than the first column', `${cte('t.a, s.z')}INSERT INTO c WITH (TABLOCK) (z) VALUES (1)`, `p>s1 ${read}`],
+    ['INSERT into the identity column', `${cte('t.a')}INSERT INTO c ($identity) VALUES (1)`, `p>t1 ${read}`],
+    ['INSERT with a hint and no column list', `${cte('t.a')}INSERT INTO c WITH (TABLOCK) VALUES (1)`, `p>t1 ${read}`],
+    ['INSERT with a prefix in a longer column list', `${cte('s.z, t.a, t.b')}INSERT INTO c (dbo.T1.a, t.b) SELECT 1, 2`, `p>t1 ${read}`],
+    ['INSERT .. EXEC', `${cte('t.a')}INSERT INTO c EXEC dbo.P1`, `p>t1 p>p1:exec ${read}`],
+    ['INSERT .. DEFAULT VALUES', `${cte('t.a')}INSERT INTO c DEFAULT VALUES`, `p>t1 ${read}`],
+    ['INSERT behind a table hint', `${cte('t.a')}INSERT c WITH (TABLOCK) SELECT a FROM dbo.S2`, `p>t1 s2>p ${read}`],
+    ['MERGE that inserts without a column list', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT VALUES (u.a);`, `p>t1 s2>p ${read}`],
+    // SQL Server runs it and deletes from that table
+    ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `p>t1 s2>p ${read}`],
+    ['INSERT from a FROM-first query (Fabric)', `${cte('t.a')}INSERT INTO c FROM dbo.S2 SELECT a`, `p>t1 s2>p ${read}`],
   ])('%s', expectLinks);
 
   // SQL Server writes one of the two, but the SQL alone does not say which
@@ -186,6 +206,13 @@ describe('OPENROWSET(BULK ..), OPENXML and words that name no table', () => {
     ['a list of files', "SELECT * FROM OPENROWSET(BULK ('a.csv', 'b.csv'), FORMAT = 'CSV') r", 'a.csv>p b.csv>p'],
     // the table only lends its columns and supplies no rows
     ['OPENXML .. WITH a table', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.S1", ''],
+    ['the queue of RECEIVE, first in the body', 'RECEIVE TOP (1) message_body FROM S1', ''],
+    ['the queue of RECEIVE behind a statement, INTO a variable', 'SELECT a FROM dbo.S2; RECEIVE a FROM S1 INTO @t; INSERT INTO dbo.T1 SELECT * FROM @t JOIN dbo.S3 ON 1 = 1', 'p>t1 s2>p s3>p'],
+    ['the queue of RECEIVE in WAITFOR and behind BEGIN', 'BEGIN RECEIVE dbo.fn(a) FROM S1 END; WAITFOR (RECEIVE * FROM S2), TIMEOUT 1', 'fn>p'],
+    ['the queue of RECEIVE behind BEGIN TRY and a label', 'BEGIN TRY RECEIVE a FROM S1 END TRY BEGIN CATCH PRINT 1 END CATCH\nagain: RECEIVE a FROM S2', ''],
+    ['the queue of GET CONVERSATION GROUP', 'GET CONVERSATION GROUP @g FROM S1; WAITFOR (GET CONVERSATION GROUP @g FROM S2); SELECT a FROM dbo.S3', 's3>p'],
+    ['a queue of another database', 'RECEIVE * FROM Oth.dbo.q; GET CONVERSATION GROUP @g FROM Oth..q', ''],
+    ['receive as a column before FROM', 'SELECT receive FROM S1; SELECT (SELECT receive FROM S2) FROM dbo.S3', 's1>p s2>p s3>p'],
   ])('%s', expectLinks);
 
   it.each([

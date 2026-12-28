@@ -31,12 +31,12 @@ export interface SqlName {
 
 /** Variables and temp tables are never lineage nodes. */
 export function isLineageName({ parts }: Pick<SqlName, 'parts'>): boolean {
-  return parts[0] !== VARIABLE && !parts[0]?.startsWith('#') && !parts.at(-1)?.startsWith('#');
+  return parts[0] !== VARIABLE && !parts.at(-1)?.startsWith('#');
 }
 
 export interface SqlReading {
   names: SqlName[];
-  /** Names in statements that hold no data, such as `ALTER TABLE T`. */
+  /** Names that hold no data, such as `ALTER TABLE T` or a sequence of another database. */
   defined: (readonly string[])[];
   files: ExternalRef[];
   unsupported: ReadonlySet<'Cursor' | 'Dynamic SQL'>;
@@ -187,6 +187,11 @@ class SqlReader {
     return (this.close.get(at) ?? at) + 1;
   }
 
+  /** Where a column list can start behind a changed table. */
+  private behindHint(table: number): number {
+    return this.key(table + 1) === 'WITH' ? this.behind(table + 2) : table + 1;
+  }
+
   /** Queues the parenthesis at `at`; an unclosed one is read as if it were not there. */
   private enter(at: number, scope?: Scope, query?: Query, insertSource = false): number {
     const end = this.close.get(at);
@@ -210,6 +215,8 @@ class SqlReader {
       if (parts.length > 2 && !this.catalog?.localFunction(parts)) this.qualified.set(this.names.at(-1)!, this.aliases);
     }
     if (word === 'CURSOR') this.unsupported.add('Cursor');
+    const sequence = word === 'NEXT' && this.key(at + 1) === 'VALUE' && this.key(at + 2) === 'FOR' && this.nameAt(at + 3);
+    if (sequence && sequence.length > 2) this.defined.push(sequence);
     if (query && READ_ONLY.has(word)) query.readOnly = true;
     return at + 1;
   }
@@ -246,12 +253,14 @@ class SqlReader {
       if (word === 'OUTPUT' && target?.changesRows && !output && !/^(=|,|INTO|FROM|WHERE|\))$/.test(this.key(at + 1))
         && this.key(at - 1) !== '=' && !OPERATOR.test(this.key(at - 1))) output = at + 1;
       if (target && target.column === undefined
-        && (word === 'SET' || (word === '(' && (at === target.at + 1 || this.key(at - 1) === 'INSERT')))) {
+        && (word === 'SET' || (word === '(' && (at === this.behindHint(target.at) || this.key(at - 1) === 'INSERT')))) {
         const field = word === 'SET' ? this.writtenField(at + 1, to) : at + 1;
         // Only an UPDATE can keep an old value through inserted.
         if (word === 'SET' && verb === 'UPDATE') assignment = field;
-        // A method such as column.WRITE(...) names the column before the method.
-        target.column = this.fold(this.nameAt(field)?.at(this.key(field + 1) === '(' ? -2 : -1) ?? '');
+        // `column.WRITE(..)` and `column.STSrid =` name the column first.
+        const name = this.nameAt(field), first = name?.at(-2);
+        const member = word === 'SET' && (this.key(field + 1) === '(' || (first && !this.aliases.has(this.fold(first))));
+        target.column = this.fold((member ? first : name?.at(-1)) ?? '');
       }
       if (word === '(') {
         // A query in a second pair of parentheses is still this query.
@@ -260,6 +269,11 @@ class SqlReader {
         if (operandFrom) {
           operandFrom = false;
           at++;
+          // RECEIVE and GET CONVERSATION GROUP name a queue, not a table.
+        } else if (this.nameAt(at + 1)?.length !== 2 && (this.key(verbAt) === 'RECEIVE' || this.key(at - 2) === 'GROUP')) {
+          const queue = this.nameAt(at + 1);
+          if (queue) this.defined.push(queue);
+          at += 2;
         } else if (verb === 'COPY' || verb === 'bulk_insert') at = this.readFiles(at + 1, verb === 'COPY' ? 'copy_from' : 'bulk_from');
         else {
           const members: Member[] = [];
@@ -288,7 +302,7 @@ class SqlReader {
       } else if (word === 'INTO') {
         const sink = this.readChange('write', at + 1);
         if (target && output && sink.change && isLineageName(sink.change))
-          target.archivesDeleted = this.hasDeleted(output, at) || (assignment !== undefined && this.keepsInput(assignment, output, at));
+          target.archivesDeleted = this.hasDeleted(output, at) || (assignment !== undefined && this.keepsInput(assignment, output, at, target));
         output = undefined;
         at = sink.at;
       } else if (word === 'EXEC' || word === 'EXECUTE') {
@@ -304,7 +318,7 @@ class SqlReader {
       }
     }
     if (target && output && query?.select)
-      target.archivesDeleted = this.selectedDeleted(query.select, query.from, output, to, assignment);
+      target.archivesDeleted = this.selectedDeleted(query.select, query.from, output, to, target, assignment);
   }
 
   /** Reference used as a value, including the receiver of an instance method. */
@@ -342,7 +356,7 @@ class SqlReader {
   /** For one assignment and one output expression, an unchanged field, a compound
    * assignment or an explicit use of the old field can supply the archived value.
    */
-  private keepsInput(at: number, output: number, into: number): boolean {
+  private keepsInput(at: number, output: number, into: number, { parts: table }: Change): boolean {
     const column = this.nameAt(at)?.at(-1);
     const compound = this.compound(at);
     if (!column || (!compound && this.key(at + 1) !== '=')) return false;
@@ -356,10 +370,12 @@ class SqlReader {
       if (i === output - 1) continue;
       if (i < output) {
         const name = this.operand(i, this.key(i - 1), this.key(i + 1));
-        if (name && this.fold(name) === field) used = true;
+        const owner = this.nameAt(i)?.at(this.key(i + 1) === '(' ? -3 : -2);
+        // `SET v = s.v` takes the field of another table.
+        if (name && this.fold(name) === field && (!owner || this.fold(owner) === this.fold(table.at(-1)!))) used = true;
       } else {
         const parts = this.tokens[i].parts;
-        if (parts.length === 2 && parts[0].toLowerCase() === 'inserted')
+        if (parts.length > 1 && parts[0].toLowerCase() === 'inserted')
           archived ||= used || this.fold(parts[1]) !== field;
       }
     }
@@ -380,13 +396,17 @@ class SqlReader {
 
   /** Match the outer SELECT to (change OUTPUT expressions) d(names), skipping unused fields.
    * `set` is the assignment of an UPDATE. */
-  private selectedDeleted(select: number, open: number, output: number, end: number, set?: number): boolean {
+  private selectedDeleted(select: number, open: number, output: number, end: number, target: Change, set?: number): boolean {
     const fields = new Set<string>();
     let wildcard = false;
+    const source = this.fold(this.nameAt(end + (this.key(end + 1) === 'AS' ? 2 : 1))?.[0] ?? '');
     for (let i = select; i < open - 1; i++) {
       const before = this.key(i - 1), after = this.key(i + 1);
       const last = after === ',' || after === 'FROM';
       if (this.key(i) === '*' && last) wildcard = true;
+      // The nested change is the only source, so a dotted name holds its field.
+      const { parts } = this.tokens[i];
+      if (parts.length > 1) { fields.add(this.fold(parts[this.fold(parts[0]) === source ? 1 : 0])); continue; }
       const name = this.operand(i, before, after);
       if (!name) continue;
       // Both `label = expression` and `expression label` introduce an output name.
@@ -403,7 +423,7 @@ class SqlReader {
       const name = this.label(i - 1);
       // A single output field can also keep its old value through inserted.
       const old: boolean = this.hasDeleted(output, i)
-        || (set !== undefined && word !== ',' && this.keepsInput(set, output, i));
+        || (set !== undefined && word !== ',' && this.keepsInput(set, output, i, target));
       items.push({ old, star, other, name });
       if (word !== ',') break;
       output = i + 1;
@@ -482,9 +502,10 @@ class SqlReader {
     const name = this.key(at + 2) === '=' ? at + 3 : at + 1;
     const parts = this.nameAt(name);
     const variable = parts?.[0] === VARIABLE;
-    if (!parts || variable || parts.at(-1)!.toLowerCase() === 'sp_executesql') this.unsupported.add('Dynamic SQL');
+    const dynamic = !parts || variable || parts.at(-1)!.toLowerCase() === 'sp_executesql';
+    if (dynamic) this.unsupported.add('Dynamic SQL');
     if (!parts) return name;
-    if (!variable) this.add('exec', parts);
+    if (!dynamic) this.add('exec', parts);
     return name + 1;
   }
 
@@ -506,7 +527,9 @@ class SqlReader {
     const first = this.files.length;
     if (list) at++;
     while (at < this.tokens.length) {
-      const url = this.literal(at);
+      // BULK INSERT also takes its file as a name.
+      const url = this.literal(at)
+        ?? (kind === 'bulk_from' && this.tokens[at].text[0] !== '@' ? this.nameAt(at)?.[0] : undefined);
       if (url === undefined) break;
       if (url) this.files.push({ url, kind });
       at++;
@@ -730,8 +753,9 @@ class SqlReader {
   }
 
   /** The one table a change of `member` reaches through queries, if there is a single one. */
-  private baseTable(member: Member | undefined, { column, at }: Change): readonly string[] | undefined {
-    const implicit = !column && /^(VALUES|SELECT)$/.test(this.key(at + 1));
+  private baseTable(member: Member | undefined, { column, byAlias }: Change): readonly string[] | undefined {
+    // Without a column list, an INSERT or MERGE writes the first column.
+    const implicit = !column && !byAlias;
     const seen = new Set<Query>();
     while (member?.query) {
       const { query } = member;
@@ -739,7 +763,8 @@ class SqlReader {
       seen.add(query);
       this.steps += query.members.length;
       // A query of no table, such as `(SELECT 1 x)`, is nothing to change.
-      const writable = query.members.filter(next => !next.pivoted && (next.parts || (next.query?.members.length && !next.query.readOnly)));
+      const writable = query.members.filter(next => !next.pivoted
+        && (next.parts || (!next.query?.readOnly && next.query?.members.some(({ parts, query: inner }) => parts || inner?.members.length))));
       // Of several tables, the written column names one; a function among others is no target.
       const projected = (column || implicit) && (writable.length > 1 || writable[0]?.query)
         ? this.projection(query, column) : undefined;

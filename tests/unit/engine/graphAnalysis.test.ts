@@ -350,6 +350,7 @@ describe('analyzeExternalRefs', () => {
   });
 
   it.each<[string, Record<string, unknown>, string]>([
+    ['by the node name also with # in it', { name: 'PO #1.csv', externalUrl: 'https://host/PO #1.csv', externalDatabase: '' }, 'PO #1.csv'],
     ['with a URL by its basename', { name: 'report.csv', externalUrl: 'https://host/path/report.csv', externalDatabase: '' }, 'report.csv'],
     ['with no URL by the node name', { name: 'orphan.csv', externalUrl: '', externalDatabase: '' }, 'orphan.csv'],
     ['whose URL has no path segment by the node name', { name: 'slash-only', externalUrl: '///', externalDatabase: '' }, 'slash-only'],

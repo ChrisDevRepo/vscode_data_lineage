@@ -80,17 +80,12 @@ export function redactCredentialLiterals(text: string): string {
  * line up to the next `;`, error text included.
  */
 export function redactSecrets(text: string): string {
-  return redactFilePathSecrets(text).replace(PREFIXED_KEY_LOOSE, (_match, sqlName: string | undefined) => sqlName ?? '[token removed]');
-}
-
-/** Path components can be ordinary identifiers like api_customers. Strong literals and explicitly
- * labelled secrets still need redaction before an external path is stored in the model. */
-export function redactFilePathSecrets(text: string): string {
   return redactCredentialLiterals(redactUrlUserinfo(text))
     .replace(/(\bAuthorization["']?\s*:\s*["']?Basic\s+)[\w+/=-]{8,}/gi, '$1[token removed]')
     .replace(COOKIE_HEADER, '$1: [removed]')
     .replace(KEY_EQUALS_VALUE, '$1=[removed]')
     .replace(/(\bsig=)[^&#;\s]+/gi, '$1[removed]')
     .replace(QUOTED_KEY_VALUE, '$1$2$1$3$4[removed]$4')
-    .replace(KEY_COLON_VALUE, '$1: [removed]');
+    .replace(KEY_COLON_VALUE, '$1: [removed]')
+    .replace(PREFIXED_KEY_LOOSE, (_match, sqlName: string | undefined) => sqlName ?? '[token removed]');
 }

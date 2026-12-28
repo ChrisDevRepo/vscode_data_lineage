@@ -569,10 +569,10 @@ function resolveComputedColumnTypes(objects: ExtractedObject[], computedSources:
 
 function extractDependencies(elements: XmlElement[], allElements: XmlElement[]): ExtractedDependency[] {
   const deps: ExtractedDependency[] = [];
-  // A constraint is a part of its table, and a type is no object: a module uses neither as one.
-  // A table type may share its name with a table, so the name of an object stays listed.
-  const noObjects = new Set(allElements.filter(el => /(Constraint|Type)$/.test(el['@_Type'] ?? '')).map(el => el['@_Name']));
-  for (const el of allElements) if (TRACKED_ELEMENT_TYPES.has(el['@_Type'])) noObjects.delete(el['@_Name']);
+  // None of these is an object of its own; `Disambiguator` tells one from a table of the same name.
+  const keyOf = (item: XmlElement | XmlReference) => `${item['@_Disambiguator'] ?? ''} ${item['@_Name']}`;
+  const noObjects = new Set(allElements.filter(el => /(Constraint|Type|XmlSchemaCollection)$/.test(el['@_Type'] ?? '')).map(keyOf));
+  for (const el of allElements) if (TRACKED_ELEMENT_TYPES.has(el['@_Type'])) noObjects.delete(keyOf(el));
 
   for (const el of elements) {
     const name = el['@_Name'];
@@ -581,7 +581,7 @@ function extractDependencies(elements: XmlElement[], allElements: XmlElement[]):
 
     const bodyDeps = extractBodyDependencies(el);
     for (const dep of bodyDeps) {
-      if (!noObjects.has(dep)) deps.push({ sourceName: name, targetName: dep });
+      if (!noObjects.has(keyOf(dep))) deps.push({ sourceName: name, targetName: dep['@_Name'] });
     }
   }
 
@@ -802,14 +802,14 @@ const DEPENDENCY_RELATIONSHIPS = new Set([
   'CheckExpressionDependencies',
 ]);
 
-function extractBodyDependencies(el: XmlElement): string[] {
-  const deps: string[] = [];
+function extractBodyDependencies(el: XmlElement): XmlReference[] {
+  const deps: XmlReference[] = [];
   collectDeps(el, deps);
   return deps;
 }
 
 /** Iteratively collects object-level dependency references from XML relationships into `deps`. */
-function collectDeps(root: XmlElement, deps: string[]): void {
+function collectDeps(root: XmlElement, deps: XmlReference[]): void {
   const stack: XmlElement[] = [root];
   while (stack.length > 0) {
     const el = stack.pop()!;
@@ -821,7 +821,7 @@ function collectDeps(root: XmlElement, deps: string[]): void {
           for (const ref of asArray(entry.References)) {
             if (ref['@_ExternalSource']) continue;
             const refName = ref['@_Name'];
-            if (refName && isObjectLevelRef(refName)) deps.push(refName);
+            if (refName && isObjectLevelRef(refName)) deps.push(ref);
           }
         }
       }

@@ -465,3 +465,11 @@ it.each([
   expect(types.get('WrongOwnerCase')).toBe(cs ? '—' : 'int');
   if (cs) expect(types.get('LowerCaseTwin')).toBe('money');
 });
+
+it('CI folds a capital sigma at the end of a name as the database does', () => {
+  const model = buildModel(PARSE_RULES, [
+    { fullName: '[dbo].[ΑΣ]', type: 'table' },
+    { fullName: '[dbo].[Loader]', type: 'procedure', bodyScript: 'CREATE PROCEDURE dbo.Loader AS INSERT INTO dbo.ασ SELECT 1 FROM ΒΑΣ.dbo.ας' },
+  ], [], [{ fullName: '[dbo].[ΑΣ]', type: 'table' }, { fullName: '[dbo].[Loader]', type: 'procedure' }], 'βασ');
+  expect(model.edges.map(e => [e.source, e.target])).toEqual([['[dbo].[ασ]', '[dbo].[loader]'], ['[dbo].[loader]', '[dbo].[ασ]']]);
+});

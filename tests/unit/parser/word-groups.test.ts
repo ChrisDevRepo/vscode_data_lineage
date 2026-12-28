@@ -57,6 +57,8 @@ describe.each(LOADS)('words that mean nothing on their own (%s)', path => {
     ['CTEs of a table from a query', 'CREATE TABLE dbo.A AS WITH B AS (SELECT a FROM stg.A), c AS (SELECT a FROM B) SELECT a FROM c', 'p>a, stg.a>p'],
     ['a column of a CTE with its database', 'WITH c AS (SELECT Own.stg.A.a, stg.B.b FROM stg.A JOIN stg.B ON stg.B.id = stg.A.id) UPDATE c SET a = 5',
       'stg.a>p, stg.b>p, p>stg.a'],
+    ['a query as the TOP of an INSERT behind a CTE', 'WITH B AS (SELECT a FROM stg.A) INSERT TOP ((SELECT 1)) INTO dbo.A SELECT a FROM B', 'stg.a>p, p>a'],
+    ['sp_executesql of another database', "EXEC Oth.dbo.sp_executesql N'SELECT 1'", ''],
     ['namespaces without a CTE', "WITH XMLNAMESPACES ('urn:x' AS x) SELECT a FROM stg.A", 'stg.a>p'],
     ['a hint before USING', 'MERGE stg.A WITH (HOLDLOCK) USING stg.B s ON s.id = stg.A.id WHEN MATCHED THEN UPDATE SET a = 7;', 'stg.b>p, p>stg.a'],
     ['an empty path', "BULK INSERT stg.A FROM ''", 'p>stg.a'],
@@ -80,6 +82,9 @@ describe.each(LOADS)('words that mean nothing on their own (%s)', path => {
     ['a delete beside a table function', 'DELETE x FROM (SELECT t.id FROM stg.A t CROSS APPLY dbo.f(t.a) f) x', 'f>p, stg.a>p, p>stg.a:delete'],
     ['a table from two queries in parentheses', 'CREATE TABLE dbo.A AS (SELECT a FROM stg.A) UNION ALL (SELECT a FROM stg.B)', 'p>a, stg.a>p, stg.b>p'],
     ['a table variable is one', 'DECLARE @SALES TABLE (a int); UPDATE @SALES SET a = 1', ''],
+    ['the ALL of a partition ends before SELECT', 'ALTER INDEX ix ON stg.B REBUILD PARTITION = ALL SELECT a FROM stg.A', 'stg.a>p'],
+    ['the ALL of statistics ends before SELECT INTO', 'UPDATE STATISTICS stg.B WITH FULLSCAN, ALL SELECT a INTO dbo.A2 FROM stg.A', 'p>a2, stg.a>p'],
+    ['the ALL of FOR SYSTEM_TIME ends before SELECT', 'WITH A2 AS (SELECT a FROM stg.B) SELECT a FROM A2, stg.A FOR SYSTEM_TIME ALL SELECT a FROM A2', 'a2>p, stg.a>p, stg.b>p'],
   ])('%s', async (_case, sql, links) => {
     const objects = [...tables('stg.A stg.B apply.R using.R dbo.A2 dbo.A dbo.NO dbo.Operations dbo.ROOT dbo.StatisticsLog dbo.Range dbo.[@SALES] stg.\u0e17\u0e35\u0e48'),
       { name: 'dbo.q', type: 'procedure' as const, sql: 'SELECT 1' }, { name: 'dbo.f', type: 'function' as const }, { name: 'off.fn', type: 'function' as const }];
@@ -98,6 +103,7 @@ it('a materialized view with its query in parentheses', async () => {
 it.each<[string, string, string[] | undefined]>([
   ['a column named sp_executesql', 'SELECT a AS sp_executesql FROM stg.A', undefined],
   ['a call of it', "EXEC sp_executesql N'SELECT 1'", ['Dynamic SQL']],
+  ['a call of it in another database', "EXEC Oth.dbo.sp_executesql N'SELECT 1'", ['Dynamic SQL']],
   ['a call of it with its schema', "DECLARE @r int; EXEC @r = sys.sp_executesql N'SELECT 1'", ['Dynamic SQL']],
 ])('the warning for dynamic SQL: %s', async (_case, sql, marks) => {
   const model = await load('model', { objects: [...tables('stg.A'), { name: 'dbo.p', type: 'procedure', sql }] });

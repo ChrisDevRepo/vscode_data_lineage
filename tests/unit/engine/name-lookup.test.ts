@@ -79,6 +79,7 @@ const SYSTEM: Row[] = [
   ['a user schema master', 'SELECT * FROM master.T', undefined, 'master.T>sales.P'],
   ['a user schema msdb', 'SELECT * FROM msdb.T', undefined, 'msdb.T>sales.P'],
   ['a user schema tempdb', 'SELECT * FROM tempdb.T', undefined, 'tempdb.T>sales.P'],
+  ['a linked server named like the database', 'SELECT * FROM Own...S', undefined, 'Own...S>sales.P'],
   ['a variable and a temporary table', 'INSERT INTO @rows SELECT * FROM #staging', '', ''],
   ['a temporary table behind tempdb', 'SELECT * FROM tempdb..#staging', '', ''],
   ['a fetch from a cursor', 'FETCH NEXT FROM S INTO @a', '', ''],
@@ -88,7 +89,7 @@ const NO_SCHEMA: Row[] = [
   'SELECT * FROM T', 'INSERT INTO T VALUES (1)',
   'UPDATE T SET a = 1', 'EXEC Q', 'SELECT Q(1)',
   'SELECT * FROM .T', 'SELECT * FROM Own..T', 'UPDATE .T SET a = 1', 'EXEC .Q',
-  'SELECT * FROM Own...S', 'SELECT * FROM []..dbo.S',
+  'SELECT * FROM []..dbo.S',
   'SELECT * FROM Other..S', 'INSERT INTO Other..S (a) VALUES (1)', 'SELECT * FROM sales.', 'SELECT * FROM sales..',
   'EXEC Own..Q', 'SELECT Own..fn(1)', 'SELECT * FROM .#staging', 'SELECT * FROM .STRING_SPLIT(@s, 1)',
 ].map(sql => [sql.replace(/\s+/g, ' '), sql, '', '']);
@@ -205,6 +206,12 @@ describe.each(LOADS)('name lookup, loaded through %s', path => {
 it.each(LOADS)('a blank at the end of a listed name does not count, loaded through %s', async path => {
   const objects: SourceObject[] = [{ name: 'dbo.[B ]' }, { name: 'dbo.p', type: 'procedure', sql: 'INSERT INTO dbo.B SELECT a FROM dbo.[B ]' }];
   expect(lineageOf(await load(path, { objects }))).toEqual(expected('b>p, p>b'));
+});
+
+it.each(LOADS)('a name of blanks only counts as one blank, loaded through %s', async path => {
+  const sql = 'INSERT INTO dbo." " SELECT a FROM [   ].T';
+  const objects: SourceObject[] = [{ name: 'dbo.[ ]' }, { name: '[ ].T' }, { name: 'dbo.p', type: 'procedure', sql }];
+  expect(lineageOf(await load(path, { objects }))).toEqual(expected(' .t>p, p> '));
 });
 
 // A load that knows no database name, as with a package without readable metadata.

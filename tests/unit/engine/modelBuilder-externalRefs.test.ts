@@ -176,6 +176,14 @@ describe('names of the own database', () => {
     expect(near('Warehouse.')).toEqual({ in: ['[raw].[s]', '[raw].[fn]'], out: ['[raw].[u]', '[raw].[usp]', '[raw].[t]'] });
   });
 
+  it.each(['Ware]house', 'Ware"house', 'Ware[1]'])('takes %s, the name of the database, as it stands', database => {
+    const bracketed = `[${database.replaceAll(']', ']]')}]`;
+    const quoted = `"${database.replaceAll('"', '""')}"`;
+    expect(links(`SELECT * FROM ${bracketed}.dbo.T1`, database)).toEqual(['[dbo].[t1]>[dbo].[p]']);
+    expect(links(`SELECT * FROM ${quoted}.dbo.T1`, database)).toEqual(['[dbo].[t1]>[dbo].[p]']);
+    expect(links('SELECT * FROM Warehouse.dbo.T1', database)).toEqual(['[warehouse].[dbo].[t1]>[dbo].[p]']);
+  });
+
   it('without a database name takes a name the model holds for the local object, as before', () => {
     expect(links('SELECT * FROM [Any].dbo.T1')).toEqual(['[dbo].[t1]>[dbo].[p]']);
     expect(links('SELECT * FROM [Any].dbo.Gone')).toEqual(['[any].[dbo].[gone]>[dbo].[p]']);
@@ -185,7 +193,8 @@ describe('names of the own database', () => {
 
   it('links an object of a linked server without a database, whose label has no dot at its end', () => {
     expect(links('SELECT * FROM srv..dbo.T1', 'Warehouse')).toEqual(['[srv]..[dbo].[t1]>[dbo].[p]']);
-    expect(links('SELECT * FROM srv...T1', 'Warehouse')).toEqual([]);
+    expect(links('SELECT * FROM srv...T1', 'Warehouse')).toEqual(['[srv]...[t1]>[dbo].[p]']);
+    expect(links('INSERT INTO srv...[Data$] (a) VALUES (1)', 'Warehouse')).toEqual(['[dbo].[p]>[srv]...[data$]']);
     expect(build('SELECT * FROM srv..dbo.T1', 'Warehouse').nodes.flatMap(node => node.externalDatabase ?? [])).toEqual(['srv']);
   });
 
@@ -219,13 +228,19 @@ describe('what the database reports', () => {
     expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([['[dbo].[p]', '[tempdb].[s]']]);
   });
 
-  it('lists a missing name that reads like a method of a type', () => {
-    expect(build('SELECT x.value(1) FROM dbo.T1 x', ['[x].[value]']).nodes[0].notLoaded).toEqual(['[x].[value]']);
+  it.each(['value', 'STDistance', 'filepath', 'filename'])('lists no method %s as a missing object, also when the database does', method => {
+    expect(build(`SELECT x.${method}(1) FROM dbo.T1 x`, [`[x].[${method}]`]).nodes[0].notLoaded).toBeUndefined();
   });
 
   it.each(['procedure', 'view'] as const)('counts in the log only what the SQL of a %s names', type => {
     const { parseStats } = build('SELECT * FROM dbo.T1', ['[dbo].[T1]', '[dbo].[T2]', '[dbo].[Gone]'], type);
     expect(parseStats).toMatchObject({ parsedRefs: type === 'view' ? 0 : 1, resolvedEdges: type === 'view' ? 0 : 1 });
+  });
+
+  it('draws nothing for a sequence of another database', () => {
+    const model = build(`SELECT NEXT VALUE FOR Other.dbo.Seq OVER (ORDER BY a) FROM dbo.T1;
+      SET @a = NEXT VALUE FOR [Other].[dbo].[Seq]`, ['[dbo].[T1]', '[Other].[dbo].[Seq]']);
+    expect(model.edges.map(edge => [edge.source, edge.target])).toEqual([['[dbo].[t1]', '[dbo].[p]']]);
   });
 
   it('lists no log entry for a view the SQL adds nothing to', () => {
@@ -362,5 +377,19 @@ describe('qualified names matching a local object', () => {
         caseSensitive ? [remote, fullName] : [remote.toLowerCase(), fullName.toLowerCase()],
       ] : []);
     }
+  });
+});
+
+describe('spatial methods the database reports as a name', () => {
+  const methods = ('AsBinaryZM AsGml BufferWithCurves CurveToLineWithTolerance EnvelopeAngle EnvelopeCenter Filter '
+    + 'IsValidDetailed MinDbCompatibilityLevel NumRings ReorientObject RingN ShortestLineTo STCurveN '
+    + 'STCurveToLine STPointOnSurface').split(' ');
+
+  it.each(methods)('%s gives no external node', method => {
+    const built = buildModel(PARSE_RULES,
+      [procedure('[dbo].[p]', `CREATE PROCEDURE [dbo].[p] AS SELECT a.g.${method}() FROM dbo.A AS a`), table('[dbo].[A]')],
+      [`[a].[g].[${method}]`, '[dbo].[A]'].map(targetName => ({ sourceName: '[dbo].[p]', targetName })),
+    );
+    expect(built.nodes.map(node => node.id)).toEqual(['[dbo].[p]', '[dbo].[a]']);
   });
 });

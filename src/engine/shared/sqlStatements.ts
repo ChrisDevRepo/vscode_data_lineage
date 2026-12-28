@@ -1,8 +1,8 @@
 /**
  * Where each statement of a T-SQL body starts and ends. `;` is optional, so a statement is found by
- * its first word: a reserved word, or `COPY INTO`. Such a word can also go on with the running
- * statement, as in `INSERT .. SELECT`; those cases are a closed list. Only words outside every
- * parenthesis and `CASE .. END` count.
+ * its first word: a reserved word, `COPY INTO` or `RECEIVE`. Such a word can also go on with the
+ * running statement, as in `INSERT .. SELECT`; those cases are a closed list. Only words outside
+ * every parenthesis and `CASE .. END` count.
  *
  * @packageDocumentation
  */
@@ -25,7 +25,7 @@ export const words = (list: string): ReadonlySet<string> => new Set(list.split('
 const PERMISSION = /^(GRANT|DENY|REVOKE)$/;
 
 /** First words of a statement that defines, permits or keeps: no name in it is read or written. */
-export const NO_DATA = words('ADD ALTER BACKUP CREATE DBCC DENY DROP FETCH GRANT RESTORE REVOKE update_statistics');
+export const NO_DATA = words('ADD ALTER BACKUP CREATE DBCC DENY DROP FETCH GRANT RESTORE REVOKE set_identity_insert update_statistics');
 /**
  * Reserved words that start a statement: no alias or name can be one without quotes. A word that
  * no name follows, such as `BREAK`, is left out, as it can change no link.
@@ -33,8 +33,8 @@ export const NO_DATA = words('ADD ALTER BACKUP CREATE DBCC DENY DROP FETCH GRANT
 export const START = new Set([...NO_DATA, ...words('BEGIN bulk_insert CLOSE COMMIT DEALLOCATE '
   + 'DECLARE DELETE EXEC EXECUTE GOTO IF INSERT MERGE OPEN PRINT RAISERROR RECONFIGURE RETURN ROLLBACK '
   + 'SAVE SELECT SET SHUTDOWN TRUNCATE UPDATE USE WAITFOR WHILE WITH')]);
-/** `ALL` stands in `UNION ALL`. */
-export const SET_OPERATOR = /^(UNION|ALL|EXCEPT|INTERSECT)$/;
+/** `UNION ALL` is read as `UNION`; any other `ALL` can end a statement. */
+export const SET_OPERATOR = /^(UNION|EXCEPT|INTERSECT)$/;
 /** Start words that go on behind this word, some only inside a statement with this verb. */
 const GOES_ON: ReadonlyArray<readonly [word: RegExp, behind: RegExp, verb?: RegExp]> = [
   [/^SELECT$/, SET_OPERATOR],
@@ -95,15 +95,16 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
     if (word === 'TOP') topEnd = close.get(at + 1) ?? at + 1;
     if (word === '(') {
       const prev = key(at - 1);
-      // The query behind a CTE list may stand in more than one pair of parentheses.
       const main = current.verb === 'WITH' && prev === ')';
       let first = at + 1;
-      while (main && key(first) === '(') first++;
-      if (key(first) === 'SELECT' && topEnd !== at - 1) {
-        // A parenthesized query can consume a WITH or start the next statement.
+      // A query may stand in several pairs; looking only from the first one stays linear.
+      while (prev !== '(' && key(first) === '(') first++;
+      if (key(first) === 'SELECT' && topEnd < at - 1) {
+        // The query belongs to a WITH, is the rows of an INSERT or starts the next statement.
         if (main) Object.assign(current, { verb: 'SELECT', at });
-        else if (current.verb === 'SELECT' && !cases && (prev === ')' || prev === 'NULL'
-          || tokens[at - 1].text.startsWith('@') || key(at - 2) === 'AS'
+        else if (current.verb === 'INSERT' && !once) once = true;
+        else if (!cases && (prev === ')' || /^(NULL|ASC|DESC)$/.test(prev)
+          || tokens[at - 1]?.text.startsWith('@') || current.verb === 'SELECT' && key(at - 2) === 'AS'
           || tokens[at - 1]?.kind === 'number' || tokens[at - 1]?.kind === 'string')) end(at);
       }
       at = close.get(at) ?? at;
@@ -141,7 +142,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
     }
     // The rows of an INSERT stand here, so a SELECT behind them is a statement of its own.
     if (word === 'VALUES' && current.verb === 'INSERT') once = true;
-    if (!START.has(word) && !(word === 'COPY' && key(at + 1) === 'INTO')) continue;
+    if (!START.has(word) && !(word === 'COPY' && key(at + 1) === 'INTO') && !(due && word === 'RECEIVE')) continue;
     if (!due) {
       if (goesOn(at, word)) continue;
       if (!once && TAKES_ONCE[current.verb]?.test(word)) {

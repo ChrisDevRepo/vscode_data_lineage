@@ -1,6 +1,7 @@
 /** Returns a schema comparison key; exact casing requires checked source identifier metadata. */
 export function schemaKey(name: string, identifierCaseSensitive = false): string {
-  return identifierCaseSensitive ? name : name.toLowerCase();
+  // JavaScript lowers a final capital sigma to `ς`, SQL Server to `σ`.
+  return identifierCaseSensitive ? name : name.toLowerCase().replace(/ς/g, 'σ');
 }
 
 
@@ -13,13 +14,13 @@ const DELIMITED_PART = /\[(?:[^\]]|\]\])*\]|"(?:""|[^"])*"|[\[\]"]/g;
 /**
  * Removes `[]` or `""` delimiters, unescaping only the enclosing form (`]]`, `""`): `[dbo].[a]]b]`
  * becomes `dbo.a]b`. Escaped `]` stays one character, so a name containing `]` round-trips. SQL
- * Server compares names without their trailing blanks, so those go too; a tab or a line
- * break stays part of the name.
+ * Server ignores trailing blanks, so those go too; a name of blanks only keeps one.
  */
 export function stripBrackets(name: string): string {
   return name.replace(DELIMITED_PART, part => {
     if (part.length < 2) return '';
-    const inner = part.slice(1, -1).replace(/(?<! ) +$/, '');
+    const written = part.slice(1, -1);
+    const inner = written.replace(/(?<! ) +$/, '') || written.slice(0, 1);
     return part.startsWith('[') ? inner.replace(/\]\]/g, ']') : inner.replace(/""/g, '"');
   });
 }

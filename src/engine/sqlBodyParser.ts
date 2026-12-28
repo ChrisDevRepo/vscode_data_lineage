@@ -21,7 +21,7 @@ export type BodyName = SqlName & { rule?: ParseRule };
  */
 export const readsAsTypeMethod = ({ use, parts }: SqlName): boolean => {
   const method = parts.at(-1)!.toLowerCase();
-  return use === 'call' && (CLR_TYPE_METHODS.has(method) || (method === 'write' && parts.length === 2));
+  return use === 'call' && (CLR_TYPE_METHODS.has(method) || (parts.length === 2 && /^(write|filepath|filename)$/.test(method)));
 };
 
 /** What one SQL body uses. */
@@ -32,7 +32,7 @@ export interface ParsedBody {
   rules: CompiledParseRules;
   /** A rule of the user stands for the parser and for what the database reports. */
   replaced: boolean;
-  /** Names in statements that hold no data, such as `ALTER TABLE T`. */
+  /** Names that hold no data, such as `ALTER TABLE T` or a sequence of another database. */
   defined: (readonly string[])[];
   /** The files and URLs it reads or loads, one entry per path. */
   files: ExternalRef[];

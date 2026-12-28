@@ -60,10 +60,8 @@ export interface LineageNode {
   uniqueKeys?: string[][];
   /** Sub-classification for external objects. */
   externalType?: ExternalKind;
-  /** Sanitized URL for file-based virtual nodes, shown in UI tooltips. */
+  /** URL or path of a file node as the SQL writes it, shown in UI tooltips. */
   externalUrl?: string;
-  /** Older IDs of the file's original URL spellings, for saved views. */
-  externalFileIdAliases?: string[];
   /** Database name for cross-database virtual nodes, shown in UI tooltips. */
   externalDatabase?: string;
   /**
@@ -218,6 +216,8 @@ export interface XmlElement {
   /** The internal SQL object type (e.g., 'SqlTable'). */
   '@_Type': string;
   '@_Name'?: string;
+  /** Tells elements of the same name apart; references repeat it. */
+  '@_Disambiguator'?: string;
   /** Reference to an external source for cross-database or external table objects. */
   '@_ExternalSource'?: string;
   /** Optional metadata properties associated with the element. */
@@ -268,6 +268,7 @@ interface XmlEntry {
 /** A reference pointer to another element in the SQL model. */
 export interface XmlReference {
   '@_Name': string;
+  '@_Disambiguator'?: string;
   /** The external source of the reference, if applicable. */
   '@_ExternalSource'?: string;
 }
@@ -494,6 +495,7 @@ export const DMV_TYPE_MAP: Record<string, ObjectType> = {
   'U':  'table',
   'V':  'view',
   'P':  'procedure',
+  'RF': 'procedure',  // replication filter
   'FN': 'function',
   'IF': 'function',
   'TF': 'function',

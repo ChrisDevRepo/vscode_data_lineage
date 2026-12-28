@@ -52,4 +52,7 @@ export const CLR_TYPE_METHODS: Set<string> = new Set([
   'stgeomcollfromtext', 'stgeomcollfromwkb',
 
   'makevalid', 'reduce', 'bufferwithtolerance',
+  'asbinaryzm', 'asgml', 'bufferwithcurves', 'curvetolinewithtolerance', 'envelopeangle',
+  'envelopecenter', 'filter', 'isvaliddetailed', 'mindbcompatibilitylevel', 'numrings',
+  'reorientobject', 'ringn', 'shortestlineto', 'stcurven', 'stcurvetoline', 'stpointonsurface',
 ]);

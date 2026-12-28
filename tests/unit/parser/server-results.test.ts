@@ -51,6 +51,15 @@ describe.each(LOADS)('a name without schema that nothing lists (%s)', path => {
     ['two behind a period', 'SELECT a FROM .Orders', both, '', WARNED],
     ['two behind the own database', 'UPDATE Own..Orders SET a = 1', both, '', WARNED],
     ['two behind another database', 'SELECT a FROM Other..Orders', both, ''],
+    ['a compatibility view, which SQL Server reads as its own also beside a table in dbo', 'SELECT a FROM sysobjects',
+      { objects: tables('dbo.sysobjects') }, ''],
+    ['a compatibility view behind a period, beside a table of another schema', 'SELECT a FROM .SysColumns',
+      { unloaded: tables('hr.syscolumns') }, ''],
+    ['a compatibility view beside two tables of its name', 'SELECT a FROM sysusers', { objects: tables('dbo.sysusers hr.sysusers') }, ''],
+    ['a table that a case-sensitive database tells from a compatibility view', 'SELECT a FROM SysUsers',
+      { objects: tables('hr.SysUsers'), caseSensitive: true }, 'hr.SysUsers>stg.p'],
+    ['a procedure of the user with the prefix sp_', 'EXEC sp_load',
+      { objects: [{ name: 'dbo.sp_load', type: 'procedure', sql: 'SELECT 1' }] }, 'stg.p>sp_load:exec'],
     ['two, one in a schema that is not loaded', 'SELECT a FROM Orders',
       { objects: tables('dbo.Orders'), unloaded: tables('hr.Orders') }, '', WARNED],
     ['two, beside a name with schema', 'UPDATE Orders SET a = 1; SELECT a FROM dbo.Orders', both, 'orders>stg.p', WARNED],
@@ -272,6 +281,16 @@ describe.each(['view', 'function'] as const)('the SQL of a %s', type => {
       { fullName: '[dbo].[q]', type: 'procedure' as const, bodyScript: 'SELECT 1' }];
     expect(lineageOf(buildModel(PARSE_RULES, objects, [], objects))).toEqual(['s>f']);
   });
+});
+
+it.each([
+  'EXEC @r = f 41', 'EXEC f 41', 'EXECUTE @r = [f] 41', 'EXEC @r = .f 41', 'EXEC @r = Own..f 41', 'EXEC @r = dbo.f 41',
+])('reads the function that a function runs with %s', exec => {
+  const objects = [
+    { fullName: '[dbo].[g]', type: 'function' as const, bodyScript: `DECLARE @r int; ${exec}; RETURN @r` },
+    { fullName: '[dbo].[f]', type: 'function' as const },
+  ];
+  expect(lineageOf(buildModel(PARSE_RULES, objects, [], objects, 'Own'))).toEqual(['f>g']);
 });
 
 // In the own database SQL Server reads such a name like one without schema; of another one no

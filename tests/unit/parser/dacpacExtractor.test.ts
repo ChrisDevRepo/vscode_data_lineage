@@ -721,6 +721,23 @@ async function testObjectNamedLikeType() {
   expect(model.edges.map(edge => `${edge.source}>${edge.target}`)).toEqual(['[dbo].[item]>[dbo].[p]']);
 }
 
+async function testTypeNamedLikeTable() {
+  const element = (type: string, name: string, mark = '') => `<Element Type="${type}" Name="[dbo].[${name}]" ${mark} />`;
+  const procedure = (name: string, ...refs: string[]) => `<Element Type="SqlProcedure" Name="[dbo].[${name}]">
+    <Property Name="BodyScript"><Value><![CDATA[SELECT 1 AS x]]></Value></Property>
+    <Relationship Name="BodyDependencies">${refs.map(ref => `<Entry><References ${ref} /></Entry>`).join('')}</Relationship>
+  </Element>`;
+  const model = await extractDacpac(PARSE_RULES, await packModelXml(`<DataSchemaModel><Model>
+    ${element('SqlTable', 'Item', 'Disambiguator="4"')}${element('SqlTableType', 'Item')}
+    ${element('SqlTable', 'Xs', 'Disambiguator="2"')}${element('SqlXmlSchemaCollection', 'Xs')}
+    ${element('SqlTable', 'Code')}${element('SqlUserDefinedDataType', 'Code', 'Disambiguator="6"')}
+    ${procedure('declares', 'Name="[dbo].[Item]"', 'Name="[dbo].[Xs]"', 'Name="[dbo].[Code]" Disambiguator="6"')}
+    ${procedure('reads', 'Name="[dbo].[Item]" Disambiguator="4"', 'Name="[dbo].[Xs]" Disambiguator="2"', 'Name="[dbo].[Code]"')}
+  </Model></DataSchemaModel>`));
+  expect(model.edges.map(edge => `${edge.source}>${edge.target}`).sort())
+    .toEqual(['code', 'item', 'xs'].map(name => `[dbo].[${name}]>[dbo].[reads]`));
+}
+
 async function testTableComputedColumnWithoutFormula() {
   const t = '[dbo].[T]';
   const model = await extractDacpac(PARSE_RULES, await packModelXml(`<?xml version="1.0"?>
@@ -791,6 +808,7 @@ async function testComputedColumnTypeBorrowing() {
   it('states the nullability the package holds for a persisted computed column', testPersistedNullability);
   it('marks a computed table column whose formula the package does not hold', testTableComputedColumnWithoutFormula);
   it('keeps the listed table that shares its name with a table type', testObjectNamedLikeType);
+  it('reads no table for a type or XML schema collection of its name', testTypeNamedLikeTable);
   it('claims no nullability the package does not state, and no computed view column', testUndescribedColumns);
   it('derives the expected edges for named AdventureWorks procedures', testNamedProcedureEdges);
   it('preserves edge integrity', testEdgeIntegrity);

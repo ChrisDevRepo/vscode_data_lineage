@@ -68,6 +68,15 @@ const ROWS: Row[] = [
   ['VALUES completes an INSERT, so its target is no alias of the next query', 'INSERT INTO dbo.L (a) VALUES (1) SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
   ['DEFAULT VALUES completes an INSERT', 'INSERT INTO dbo.L DEFAULT VALUES SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
 
+  // A query in parentheses ends the CTE named like the table S.
+  ['behind a DELETE', 'WITH S AS (SELECT a FROM dbo.T) DELETE FROM S WHERE a = 1 (SELECT a FROM S)', 's>main, t>main, main>t:delete'],
+  ['behind ORDER BY ASC, in two pairs', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a ASC ((SELECT a FROM S))', 's>main, t>main'],
+  ['behind ORDER BY DESC', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a DESC (SELECT a FROM S)', 's>main, t>main'],
+  ['a query in parentheses gives an INSERT its rows', 'WITH S AS (SELECT a FROM dbo.T) INSERT INTO dbo.L (a) (SELECT a FROM S) SELECT a FROM S', 's>main, t>main, main>l'],
+  ['two pairs of parentheses give an INSERT its rows', 'WITH S AS (SELECT a FROM dbo.T) INSERT INTO dbo.L (a) ((SELECT a FROM S)) SELECT a FROM S', 's>main, t>main, main>l'],
+  ['a second query in parentheses is no more rows of the INSERT', 'WITH S AS (SELECT a FROM dbo.T) INSERT INTO dbo.L (a) (SELECT a FROM S) (SELECT a FROM S)', 's>main, t>main, main>l'],
+  ['a subquery of TOP is no row source of the INSERT', 'WITH c AS (SELECT a FROM dbo.S) INSERT TOP ((SELECT 1)) INTO dbo.L SELECT a FROM c', 's>main, main>l'],
+
   // Calls.
   ['a numbered procedure', 'EXEC dbo.P;1', 'main>p:exec'],
   ['a numbered procedure with blanks', 'EXEC dbo.P ; 2', 'main>p:exec'],

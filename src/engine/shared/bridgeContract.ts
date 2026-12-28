@@ -143,7 +143,6 @@ const ForeignKeyInfoSchema = z.object({
   onDelete: z.string(),
 });
 
-const ExternalFileIdSchema = z.string().regex(/^\[__ext__\]\.\[(?:[0-9a-f]{8}|[0-9a-f]{64})\]$/);
 const ExternalKindSchema = z.enum(Object.keys(EXTERNAL_KINDS) as ExternalKind[]);
 
 /**
@@ -165,16 +164,11 @@ const LineageNodeSchema = z.object({
   uniqueKeys: z.array(z.array(z.string())).optional(),
   externalType: ExternalKindSchema.optional(),
   externalUrl: z.string().optional(),
-  externalFileIdAliases: z.array(ExternalFileIdSchema).optional(),
   externalDatabase: z.string().optional(),
   definitionUnreadable: z.boolean().optional(),
   unsupported: z.array(z.string()).optional(),
   notLoaded: z.array(z.string()).optional(),
-}).refine(
-  node => node.externalFileIdAliases === undefined
-    || (node.type === 'external' && node.externalType === 'file'),
-  { path: ['externalFileIdAliases'], message: 'File ID aliases require an external file node' },
-);
+});
 
 /** Zod schema of a directed dependency or execution relationship between two lineage nodes. */
 export const LineageEdgeSchema = z.object({

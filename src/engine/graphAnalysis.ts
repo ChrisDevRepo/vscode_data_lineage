@@ -457,7 +457,6 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
 
     const name: string = graph.getNodeAttribute(id, 'name') ?? id;
     const externalDatabase: string = graph.getNodeAttribute(id, 'externalDatabase') ?? '';
-    const externalUrl: string = graph.getNodeAttribute(id, 'externalUrl') ?? '';
 
     const neighborIds: string[] = [];
     graph.forEachNeighbor(id, (neighbor) => neighborIds.push(neighbor));
@@ -465,11 +464,9 @@ export function analyzeExternalRefs(graph: Graph): AnalysisResult {
     const nodeIds = [id, ...neighborIds];
 
     if (externalType === 'file') {
-      const cleanedUrl = externalUrl.replace(/[?#].*$/, '');
-      const label = cleanedUrl ? cleanedUrl.split('/').filter(Boolean).pop() ?? name : name;
       fileGroups.push({
         id: `extref-${id}`,
-        label,
+        label: name,
         nodeIds,
         meta: { kind: 'file', database: '', neighborCount: neighborIds.length },
       });

@@ -20,10 +20,13 @@ export interface SqlToken {
 
 // A closing delimiter that is doubled is an escape, so it never ends the quoted text.
 const QUOTED = String.raw`\[[^\]]*(?:\]\][^\]]*)*\](?!\])|"[^"]*(?:""[^"]*)*"(?!")`;
-const PART = String.raw`(?:${QUOTED}|[\p{ID_Start}\p{Pc}@#][\p{ID_Continue}\u180e\u2060\ufeff@$#]*)`;
+/** What goes on with a name; some format characters do so inside it, but not at its end. */
+const TAIL = String.raw`(?:[\p{ID_Continue}\u180e\u2060\ufeff@$#]|[\u06dd\u070f\u200e\u200f\u202a-\u202e\u2061-\u2063\u206a-\u206f\ufff9-\ufffb]+(?=[\p{ID_Continue}\u2060@$#]))`;
+const PART = String.raw`(?:${QUOTED}|[\p{ID_Start}\p{Pc}@#]${TAIL}*)`;
 /** What SQL Server takes for a blank besides `\s`. */
 const BLANK = String.raw`[\s\x01-\x1f\x85\u200b]`;
-const NAME = String.raw`${PART}(?:${BLANK}*\.(?:${BLANK}|\.)*${PART})*`;
+// `a.$rowguid` and `a.$identity` name a column.
+const NAME = String.raw`${PART}(?:${BLANK}*\.(?:${BLANK}|\.)*(?:\$(?:rowguid|identity)(?![\p{ID_Continue}$#])|${PART}))*`;
 /** Fixed word groups, read as one mark. A group in capitals reads as that word. */
 const PHRASES: Readonly<Record<string, string>> = {
   JOIN: '(?:INNER|(?:LEFT|RIGHT|FULL)(?: OUTER)?)(?: (?:HASH|LOOP|MERGE|REMOTE|REDUCE|REPLICATE|REDISTRIBUTE))? JOIN|(?:CROSS|OUTER) APPLY',
@@ -31,32 +34,35 @@ const PHRASES: Readonly<Record<string, string>> = {
   INSERT: 'INSERT BULK',
   TRUNCATE: 'TRUNCATE TABLE',
   update_statistics: 'UPDATE STATISTICS',
+  set_identity_insert: 'SET IDENTITY_INSERT',
   group_by: 'GROUP BY',
-  no_clause: 'IS(?: NOT)? DISTINCT FROM|MERGE RANGE(?=\\s*\\()|(?:CONSTRAINT|TRIGGER) ALL|ROWS? FETCH (?:NEXT|FIRST)(?! FROM)'
+  UNION: 'UNION ALL',
+  FOR: 'FOR UPDATE',
+  no_clause: 'IS(?: NOT)? DISTINCT FROM|MERGE RANGE(?=\\s*\\()|ROWS? FETCH (?:NEXT|FIRST)(?! FROM)'
     + '|FOR (?:SYSTEM_TIME|PATH)|ON (?:UPDATE|DELETE) (?:CASCADE|NO ACTION|SET (?:NULL|DEFAULT))'
-    + `|FROM SERVICE(?= ${PART} TO SERVICE)`,
+    + `|START UPDATE POPULATION|FROM SERVICE(?= ${PART} TO SERVICE)`,
 };
 const PHRASE = Object.entries(PHRASES).map(([key, words]) => `(?<${key}>${words.replaceAll(' ', `${BLANK}+`)})`).join('|');
 const STRING_RE = /(?<string>N?'[^']*(?:''[^']*)*'(?!'))|(?<unclosed>N?'[\s\S]*)/iy;
-const PHRASE_RE = new RegExp(`(?:${PHRASE})(?![\\p{ID_Continue}@$#])`, 'iuy');
+const PHRASE_RE = new RegExp(`(?:${PHRASE})(?!${TAIL})`, 'iuy');
 const NAME_RE = new RegExp(`(?<name>${NAME})|(?<open>["\\[][\\s\\S]*)`, 'iuy');
 const NUMBER_RE = /(?<number>0x[\da-f]*|\d+(?:\.\d*)?(?:e[+-]?\d*)?)/iy;
 const MARK_RE = new RegExp(`(?<mark>\\$(?:${NAME})?|[\\s\\S])`, 'iuy');
 const BLANK_RE = new RegExp(`${BLANK}+`, 'uy');
 const IS_NAME = /[\p{ID_Start}\p{Pc}@#"\[]/uy;
 // A bare word that cannot begin a phrase skips the phrase alternatives.
-const PHRASE_FIRST = /^[BCFGILMORTUW]/iu;
-const BARE = /[A-Za-z_]+(?![\p{ID_Continue}\u180e\u2060\ufeff@$#])/uy;
+const PHRASE_FIRST = /^[BCFGILMORSTUW]/iu;
+const BARE = new RegExp(`[A-Za-z_]+(?!${TAIL})`, 'uy');
 const DOTTED = new RegExp(`${BLANK}*\\.`, 'uy');
 
 /** A part of a dotted name; a period that another period follows stands for an omitted part. */
-const PART_RE = new RegExp(String.raw`${PART}|\.(?=${BLANK}*\.)`, 'gu');
+const PART_RE = new RegExp(String.raw`\$?${PART}|\.(?=${BLANK}*\.)`, 'gu');
 
 // NUL cannot occur in a SQL identifier. A delimited [@] is an ordinary name.
 export const VARIABLE = '\0';
 
 const decode = (name: string): string[] =>
-  name.match(PART_RE)!.map(part => (part === '.' ? '' : part.startsWith('@') ? VARIABLE : stripBrackets(part) || (part.length > 2 ? ' ' : '')));
+  name.match(PART_RE)!.map(part => (part === '.' ? '' : part.startsWith('@') ? VARIABLE : stripBrackets(part)));
 
 /** A name in prose: a blank at a period ends it, as the period then ends a sentence. */
 const PROSE_NAME = String.raw`${PART}(?:\.+${PART})*`;
