@@ -10,11 +10,11 @@ import { PARSE_RULES } from '../helpers/testUtils';
 const columns = (...names: string[]) => names.map(name => ({ name, type: 'int', nullable: 'NULL', extra: '' }) as unknown as ColumnDef);
 const orders = '[dbo].[orders]', total = '[dbo].[fntotal]', consumer = '[dbo].[cons]';
 
-function trace(type: 'view' | 'function' | 'procedure', body: string) {
+function trace(type: 'view' | 'function' | 'procedure', body: string, factColumns = columns('Id', 'Total')) {
   const objects = [
     { fullName: '[dbo].[Orders]', type: 'table' as const, columns: columns('CustId', 'Amount') },
     { fullName: '[dbo].[Cust]', type: 'table' as const, columns: columns('Id') },
-    { fullName: '[dbo].[Fact]', type: 'table' as const, columns: columns('Id', 'Total') },
+    { fullName: '[dbo].[Fact]', type: 'table' as const, columns: factColumns },
     { fullName: '[dbo].[fnTotal]', type: 'function' as const, bodyScript: 'CREATE FUNCTION dbo.fnTotal(@id int) RETURNS int AS BEGIN RETURN (SELECT SUM(o.Amount) FROM dbo.Orders o WHERE o.CustId = @id) END' },
     { fullName: '[dbo].[Cons]', type, bodyScript: body, ...(type === 'procedure' ? {} : { columns: columns('Id', 'Total') }) },
   ];
@@ -57,5 +57,15 @@ describe('downstream column trace over a scalar function', () => {
     engine.getHopContext();
     expect(submit(engine, fromOrders(name))).toMatchObject({ code: expect.any(String), issuePaths: ['column_flow.0.out_col'] });
     expect(submit(engine, fromOrders('fnTotal'))).toMatchObject({ ok: true });
+  });
+
+  it('rejects a blank column of a written table whose columns are not known', () => {
+    const engine = trace('procedure', 'CREATE PROCEDURE dbo.Cons AS INSERT INTO dbo.Fact SELECT dbo.fnTotal(c.Id) FROM dbo.Cust c', []);
+    engine.getHopContext();
+    expect(submit(engine, fromOrders('fnTotal'))).toMatchObject({ ok: true });
+    engine.getHopContext();
+    const flow = (col: string) => [{ out_col: 'Total', upstream_columns: [{ node: total, col: 'fnTotal', transforms: ['pass_through'] }], writes_to: { node: '[dbo].[fact]', col } }];
+    expect(submit(engine, flow(' '), [{ id: '[dbo].[cust]' }])).toMatchObject({ code: expect.any(String), issuePaths: ['column_flow.0.writes_to.col'] });
+    expect(submit(engine, flow('Total'), [{ id: '[dbo].[cust]' }])).toMatchObject({ ok: true });
   });
 });
