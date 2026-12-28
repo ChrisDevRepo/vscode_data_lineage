@@ -1,5 +1,5 @@
-import { memo, useCallback, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
-import { Handle, Position } from '@xyflow/react';
+import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Handle, Position, useReactFlowStoreApi } from '@xyflow/react';
 import {
   columnHandleId,
   columnRowKey,
@@ -321,7 +321,23 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
     else rowElements.current.delete(name);
   }, []);
 
+  const card = useRef<HTMLDivElement>(null);
+  const { optionsStore } = useReactFlowStoreApi();
   const rowNames = view.rows.map(row => row.name);
+  const ports = JSON.stringify([data.identifierCaseSensitive, view.isTransformNode, rowNames]);
+  const measuredPorts = useRef(ports);
+  useLayoutEffect(() => {
+    if (measuredPorts.current === ports) return;
+    measuredPorts.current = ports;
+    // A replacement trace can change port IDs without resizing the node. Use the actual
+    // element because a quoted SQL identifier can contain CSS selector delimiters.
+    const nodeElement = card.current?.closest<HTMLDivElement>('.react-flow__node');
+    if (!nodeElement) return;
+    const frame = requestAnimationFrame(() => optionsStore.getState().updateNodeInternals(
+      new Map([[id, { id, nodeElement, force: true }]]), { triggerFitView: false },
+    ));
+    return () => cancelAnimationFrame(frame);
+  }, [id, optionsStore, ports]);
   const tabStopRow = activeRow && rowNames.includes(activeRow) ? activeRow : rowNames[0];
 
   const handleRowKeyDown = useCallback((event: KeyboardEvent<HTMLDivElement>, name: string) => {
@@ -365,6 +381,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
     {/* Trace buttons and AI annotations sit outside the card edge, so this box must not clip.
         The dim class sits here so the card, the transform hub and their text share it. */}
     <div
+      ref={card}
       className={data.dimmed || offThread ? 'ln-node-dimmed' : undefined}
       {...aiHighlightGroupProps(data.aiHighlight)}
       style={{
