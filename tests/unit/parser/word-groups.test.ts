@@ -63,6 +63,8 @@ describe.each(LOADS)('words that mean nothing on their own (%s)', path => {
     ['a hint before USING', 'MERGE stg.A WITH (HOLDLOCK) USING stg.B s ON s.id = stg.A.id WHEN MATCHED THEN UPDATE SET a = 7;', 'stg.b>p, p>stg.a'],
     ['an empty path', "BULK INSERT stg.A FROM ''", 'p>stg.a'],
     ['a path cut off', 'BULK INSERT stg.A FROM', 'p>stg.a'],
+    ['a queue cut off', 'SELECT a FROM stg.A; RECEIVE * FROM', 'stg.a>p'],
+    ['a nested change cut off before its alias', 'INSERT INTO stg.A SELECT a FROM (DELETE stg.B OUTPUT deleted.a)', 'stg.b>p, p>stg.a, p>stg.b:delete'],
     ['a period before a method', "SELECT CAST(a AS xml).value('.', 'int') FROM stg.A", 'stg.a>p'],
     ['a blank at the end of a quoted name', 'UPDATE stg.[A ] SET a = 1', 'p>stg.a'],
     ['a line break at the end of a quoted name', 'UPDATE stg.[A\n] SET a = 1', '?stg.a\n'],
