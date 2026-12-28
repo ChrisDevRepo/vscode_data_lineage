@@ -4,7 +4,7 @@ This guide takes you from a fresh clone to a running extension, a green test
 run and a first change. Concepts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 Files you can edit without touching TypeScript:
 [`PARSE_RULES.md`](PARSE_RULES.md), [`DMV_QUERIES.md`](DMV_QUERIES.md) and
-[`AI_PROMPTS.md`](AI_PROMPTS.md). Bug reports and forking:
+[`AI_PROMPTS.md`](AI_PROMPTS.md). Forking:
 [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ## Prerequisites

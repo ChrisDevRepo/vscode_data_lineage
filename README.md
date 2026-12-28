@@ -112,11 +112,11 @@ Unqualified names can depend on the caller’s default schema and context, so a 
 - [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md) — YAML reference for the SQL parser.
 - [`docs/AI_PROMPTS.md`](docs/AI_PROMPTS.md) — YAML reference for the AI output templates.
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — common issues.
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — bug reports and forking.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — forking and building.
 
 ## Contributing
 
-Bug reports welcome. For custom features, fork and extend under the MIT license. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+For custom features, fork and extend under the MIT license. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 

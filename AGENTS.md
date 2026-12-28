@@ -51,7 +51,7 @@ Deeper docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DEVELOPER_GU
 
 - `npm run package` runs `vsce package --no-dependencies` (production dependencies are bundled first). The VSIX holds only the `files` allowlist in `package.json`.
 - Install the result with **Extensions: Install from VSIX...**; run from source with `F5` (**Run Extension**) in VS Code.
-- Bug reports are welcome; the project does not take pull requests ([`CONTRIBUTING.md`](CONTRIBUTING.md)).
+- The project does not take pull requests ([`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 ## Design notes
 

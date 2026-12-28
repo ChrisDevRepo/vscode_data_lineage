@@ -15,7 +15,7 @@ export async function activate(context: vscode.ExtensionContext) {
     runtime = (await import('./extensionRuntime.js')).default;
   } catch (err) {
     void vscode.window.showErrorMessage(
-      'Data Lineage could not load its runtime bundle. Reinstall the extension; if the problem persists, report it.',
+      'Data Lineage could not load its runtime bundle. Reinstall the extension.',
     );
     throw err;
   }
