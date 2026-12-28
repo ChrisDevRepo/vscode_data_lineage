@@ -7,9 +7,8 @@
 - Your own AI models by API key: Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint.
 
 ### Changed
-- Improved SQL parsing and redesigned custom parse rules: rewrite rule files from 1.2.x (see `docs/PARSE_RULES.md`).
-- AI output templates version 4: re-create custom template files.
-- Custom DMV query files are checked before import: re-create files from 1.2.x.
+- Improved SQL parsing and redesigned custom parse rules (see `docs/PARSE_RULES.md`).
+- The templates for AI output, DMV queries and parse rules have been updated to a newer version. If you use customized templates, please update them.
 - GUI adjustments across the graph, Detail Search and Draw.io export.
 
 ### Fixed
