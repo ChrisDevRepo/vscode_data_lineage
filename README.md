@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![VS Code](https://img.shields.io/badge/vscode-1.101+-blue.svg)](https://marketplace.visualstudio.com/items?itemName=datahelper-chwagner.data-lineage-viz)
 
-Visualise SQL dependencies right inside VS Code. Browse your lineage graph with
+See the dependencies of your SQL objects right inside VS Code. Browse your lineage graph with
 search, trace, and Schema View. Optional AI chat can help investigate the SQL behind a calculation.
 
 Import from `.dacpac` files or connect directly to SQL Server, Azure SQL, Fabric Data Warehouse, or Synapse Dedicated SQL Pool.
@@ -28,30 +28,46 @@ Live projects read database metadata for lineage and can optionally profile tabl
 
 ## Explore your lineage
 
-Once your model loads, the visual graph is ready to use — no language model required:
+Once your model loads, the visual graph is ready to use:
 
 - **Data Lineage: Search Objects** searches the loaded model for tables, views, procedures and functions. Select a match to focus it in the graph.
 - **Trace dependencies** — follow sources upstream or consumers downstream from any node.
-- **See the blast radius** — spot hubs, islands, orphans, and circular dependencies before you change anything.
+- **Check dependencies** — find hubs, islands, orphans, and circular dependencies before you change an object.
 - **Read the SQL** — right-click an object to open its DDL or table details; full-text search across procedure, view, and function bodies and column names.
 
 ![Interactive dependency graph with schema-coloured nodes](images/viz-screenshot.png)
 
+## Features
+
+- **Interactive graph** — search objects, trace upstream or downstream, and find shortest paths between nodes.
+- **Graph analysis** — identify islands, hubs, orphans, circular dependencies, and long dependency chains.
+- **Schema View** — open large graphs at schema level, then double-click to drill into the objects.
+- **SQL preview** — inspect DDL with syntax highlighting and search across procedure, view, and function bodies and column names.
+- **Optional AI chat** — ask lineage questions, see the analysis in the graph and save it as a bookmark.
+- **Multiple sources** — SSDT and SDK-style `.dacpac` files, live database connections, external tables, and virtual external refs (OPENROWSET, COPY INTO, BULK INSERT, cross-DB).
+- **Projects & views** — save connections, schema selections, and named filter states for one-click reopen.
+- **Data quality statistics** — null %, distinct, min / max, average and standard deviation per column, for live databases.
+- **Export** — Draw.io diagram generation.
+
+For the full feature catalogue, settings, and customisation paths see [`docs/FEATURES.md`](docs/FEATURES.md).
+
 ## Optional AI lineage chat
 
+Ask about a table, column or calculation and get a detailed analysis from source to target, displayed in the graph.
+
 ![Chat explains fiscal-year sales beside the six-object lineage graph](images/viz-ai-screenshot.png)
-
-In version 1.3.0, open **Chat** on the right edge of the graph. It replaces the `@lineage` participant in Copilot Chat; `/search` and `/trace` work as before. With no setup, the chat uses the models VS Code offers, such as GitHub Copilot, and starts on your last pick, else the first model in the picker. Select a supported [VS Code language model](https://code.visualstudio.com/api/extension-guides/ai/language-model), including eligible Copilot models. VS Code manages Copilot sign-in and [model selection](https://code.visualstudio.com/docs/copilot/customization/language-models).
-
-To use your own API key, set `dataLineageViz.ai.provider` to `api-key` and use **Add AI Model** for Azure AI Foundry, OpenAI, Anthropic or another OpenAI-compatible endpoint. VS Code keeps API keys in secret storage.
-
-Chat requests can send your question, recent history, SQL definitions and metadata to the selected model, even when the source is a local DACPAC. See [data handling](SECURITY.md#read-run-and-sent).
 
 ```text
 trace from Sales.SalesOrderDetail upstream to the source tables
 How are sales calculated? Show the lineage in the graph.
 which objects are hubs with the most connections?
 ```
+
+In version 1.3.0, open **Chat** on the right edge of the graph. It replaces the `@lineage` participant in Copilot Chat; `/search` and `/trace` work as before. With no setup, the chat uses the models VS Code offers, such as GitHub Copilot, and starts on your last pick, else the first model in the picker. Select a supported [VS Code language model](https://code.visualstudio.com/api/extension-guides/ai/language-model), including eligible Copilot models. VS Code manages Copilot sign-in and [model selection](https://code.visualstudio.com/docs/copilot/customization/language-models).
+
+To use your own API key, set `dataLineageViz.ai.provider` to `api-key` and use **Add AI Model** for Azure AI Foundry, OpenAI, Anthropic or another OpenAI-compatible endpoint. VS Code keeps API keys in secret storage.
+
+Chat requests can send your question, recent history, SQL definitions and metadata to the selected model, even when the source is a local DACPAC. See [data handling](SECURITY.md#read-run-and-sent).
 
 Use it to ask dependency questions, preview graph scopes, save useful previews as
 bookmarks, ask about what is on screen (*"explain this trace"*),
@@ -60,43 +76,18 @@ metadata allows — follow column mappings or explain SQL logic.
 
 Check suggested column mappings against the available SQL. The assistant can miss or misinterpret a dependency.
 
-The chat has three paths:
-
-- **Discovery (chat)** — the default. Catalog lookups, DDL search, graph-pattern questions, bounded upstream/downstream scope questions, and explicit source-to-target path questions are answered in chat by the selected model from read tools over the loaded model. `/search` pins this path. An explicit graph/render request is answered here too and drawn as a graph preview.
-- **Graph preview** — a bounded transient preview in the graph view, opened when you ask for one. Save it explicitly if you want a bookmark.
-- **Structured walkthrough** — `/trace`, a discovery scope that exceeds the configured budget, or the **Start deeper hop-by-hop analysis** follow-up first shows the planned scope and asks for confirmation. Once approved, the assistant walks the graph hop-by-hop and colours source / transform / target nodes in the result.
-
-Only AI chat needs a language model. The visual graph, search, trace, SQL preview, demo data, profiling, and export features work without one. Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
-
-## Features
-
-- **Interactive graph** — search objects, trace upstream or downstream, and find shortest paths between nodes.
-- **Graph analysis** — identify islands, hubs, orphans, circular dependencies, and long dependency chains.
-- **Schema View** — large graphs auto-summarise at schema level; double-click to drill in.
-- **SQL preview** — inspect DDL with syntax highlighting and search across procedure, view, and function bodies and column names.
-- **Optional AI chat** — ask lineage questions in the chat pane, preview graph scopes, save previews as bookmarks, and follow column mappings where the metadata allows. The assistant can read what is currently on screen, and a bookmark saved from a completed AI exploration keeps that run's findings so a later question can recall them.
-- **Multiple sources** — SSDT and SDK-style `.dacpac` files, live database connections, external tables, and virtual external refs (OPENROWSET, COPY INTO, BULK INSERT, cross-DB).
-- **Projects & views** — save connections, schema selections, and named filter states for one-click reopen.
-- **Table profiling** — on-demand column statistics for live databases (null %, distinct, min / max, AVG, STDEV).
-- **Export** — Draw.io diagram generation.
-
-For the full feature catalogue, settings, and customisation paths see [`docs/FEATURES.md`](docs/FEATURES.md).
+Models and settings: [`docs/FEATURES.md`](docs/FEATURES.md#ai-chat-panel).
 
 ## Limitations
 
 The lineage graph is built from database DDL/catalog metadata only and covers relational objects: tables, views, functions and stored procedures. The following are out of scope:
 
-- **External ingestion pipelines** — ADF, SSIS, Spark, Fabric Dataflow, or any ETL/ELT process that writes *into* the database from an external source. Target tables appear as leaves; the upstream pipeline does not.
-- **Cross-database / cross-server flow** — fully qualified three- or four-part references can surface as virtual external nodes, but the remote database internals are not introspected.
-- **Dynamic SQL** — `EXEC(@sql)`, `EXEC @proc` and `sp_executesql` cannot be analysed statically; the object shows a warning.
-- **Cursors** — links may be incomplete; the object shows a warning.
-- **Temp tables** — `#temp` and `##global` tables are not objects and do not connect procedures.
-- **Other DDL** — apart from `CREATE TABLE AS SELECT` (also external), DDL such as `ALTER TABLE ... SWITCH` or `RENAME OBJECT` is not read as a data flow.
-- **End of a column trace** — it ends at the column that holds JSON or XML, at a file and at another database.
-- **Unqualified references** — a name without a schema is linked only when the whole database holds it once. With several of that name it is not linked and the object shows a warning, because the one meant depends on the user.
-- **Triggers, synonyms and other object kinds** — only tables, views, functions, stored procedures and external objects are loaded. Triggers, synonyms, CLR modules, extended stored procedures, sequences and user-defined types are not: they do not appear as nodes, and references made through them do not become edges.
-- **Features that are not database objects** — built-in and function-style features (JSON, XML, vector, `PREDICT`, SQL Graph syntax), types, column methods and variables get no objects or links of their own. The tables around them are read as usual.
-- **Unreadable definitions** — a stored procedure created `WITH ENCRYPTION`, or one whose definition the connected user may not view, is shown as a node without its own dependencies and marked with a warning; its body cannot be read.
+- **Dynamic SQL and cursors** — links can be missing; the object shows a warning.
+- **Temp tables, triggers and synonyms** — not shown; a temp table is followed only inside one procedure.
+- **Names without a schema** — linked only if the name is unique in the database.
+- **Encrypted or hidden procedures** — shown with a warning, without their dependencies.
+- **ETL pipelines** (ADF, SSIS, Spark) — not shown; only their target tables appear.
+- **Other databases** — tables named as `Db.schema.table` are shown as external nodes, without their content.
 
 Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Synapse serverless SQL pool is not supported. What is read for object links and column traces is listed in [`docs/PARSE_RULES.md`](docs/PARSE_RULES.md#what-the-extension-reads).
 

@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Data Lineage Viz - VS Code Extension</title>
+  <meta name="description" content="See the dependencies of your SQL objects right inside VS Code. Import from .dacpac files or connect directly to SQL Server, Azure SQL, Fabric Data Warehouse, or Synapse Dedicated SQL Pool.">
+  <meta name="keywords" content="dacpac, sql server, azure sql, fabric, synapse, lineage, dependencies, visualization, vscode extension, database, data lineage">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1f2937; line-height: 1.6; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .hero {
+      min-height: 50vh; display: flex; align-items: center; justify-content: center;
+      text-align: center; padding: 4rem 1.5rem 3rem;
+      background: linear-gradient(135deg, #eff6ff 0%, #f5f3ff 100%);
+    }
+    .hero h1 { font-size: 2.5rem; font-weight: 800; color: #0f172a; margin-bottom: .5rem; }
+    .hero .subtitle { font-size: 1.1rem; color: #475569; max-width: 600px; margin: 0 auto 1.25rem; }
+    .hero .icons { display: flex; gap: .5rem; justify-content: center; margin-bottom: 1.5rem; }
+    .hero .icons span {
+      width: 2.25rem; height: 2.25rem; display: flex; align-items: center; justify-content: center;
+      border-radius: .5rem; font-size: 1.1rem;
+    }
+    .btn-row { display: flex; gap: .75rem; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
+      padding: .65rem 1.4rem; border-radius: .5rem; font-weight: 600; font-size: .9rem;
+      transition: opacity .15s; min-width: 180px;
+    }
+    .btn:hover { text-decoration: none; opacity: .85; }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-dark { background: #0f172a; color: #fff; }
+
+    .screenshot { max-width: 900px; margin: 2.5rem auto 0; border-radius: .75rem; overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,.12); border: 1px solid #e2e8f0; }
+    .screenshot img { width: 100%; display: block; }
+
+    .showcase {
+      max-width: 960px; margin: 0 auto; padding: 4rem 1.5rem 2rem;
+    }
+    .showcase h2 { font-size: 1.5rem; font-weight: 800; color: #0f172a; text-align: center; margin-bottom: .5rem; }
+    .showcase .section-subtitle { font-size: .95rem; color: #64748b; text-align: center; margin-bottom: 2rem; }
+    .showcase-grid { display: grid; grid-template-columns: 1fr; gap: 2.5rem; }
+    .showcase-item { display: flex; flex-direction: column; gap: .75rem; }
+    .showcase-item .caption { font-size: .95rem; font-weight: 600; color: #334155; }
+    .showcase-item .caption-detail { font-size: .85rem; color: #64748b; }
+    .showcase-item img {
+      width: 100%; border-radius: .75rem; border: 1px solid #e2e8f0;
+      box-shadow: 0 8px 24px rgba(0,0,0,.08);
+    }
+
+    .features {
+      max-width: 960px; margin: 0 auto; padding: 3rem 1.5rem 4rem;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem;
+    }
+    .feature { padding: .25rem; }
+    .feature h3 { font-size: .95rem; font-weight: 700; margin-bottom: .35rem; color: #1e293b; }
+    .feature p { font-size: .85rem; color: #64748b; line-height: 1.5; }
+    .feature .icon { font-size: 1.4rem; margin-bottom: .5rem; display: block; }
+
+    .limits { max-width: 720px; margin: 0 auto; padding: 3rem 1.5rem 4rem; font-size: .9rem; color: #475569; }
+    .limits h2 { font-size: 1.5rem; font-weight: 800; color: #0f172a; text-align: center; margin-bottom: 1rem; }
+    .limits ul { padding-left: 1.2rem; margin: 1rem 0; }
+    .limits li { margin-bottom: .4rem; }
+
+    .divider { border: none; border-top: 1px solid #e5e7eb; max-width: 800px; margin: 0 auto; }
+
+    footer {
+      text-align: center; padding: 2rem 1.5rem; border-top: 1px solid #e5e7eb;
+      font-size: .8rem; color: #94a3b8;
+    }
+    footer a { color: #64748b; }
+  </style>
+</head>
+<body>
+
+  <section class="hero">
+    <div>
+      <div class="icons">
+        <img src="https://raw.githubusercontent.com/ChrisDevRepo/vscode_data_lineage/main/images/logo.png" alt="Data Lineage Viz Logo" style="height: 3rem; width: auto;">
+      </div>
+      <h1>Data Lineage Viz</h1>
+      <p class="subtitle">
+        See the dependencies of your SQL objects right inside VS Code. Browse your lineage graph with search, trace, and Schema View. Optional AI chat can help investigate the SQL behind a calculation.
+      </p>
+      <p class="subtitle">
+        Import from .dacpac files or connect directly to SQL Server, Azure SQL, Fabric Data Warehouse, or Synapse Dedicated SQL Pool.
+      </p>
+      <div class="btn-row">
+        <a href="https://marketplace.visualstudio.com/items?itemName=datahelper-chwagner.data-lineage-viz" class="btn btn-primary">
+          Install from Marketplace
+        </a>
+        <a href="https://github.com/ChrisDevRepo/vscode_data_lineage" class="btn btn-dark">
+          GitHub
+        </a>
+      </div>
+      <div class="screenshot">
+        <img src="https://raw.githubusercontent.com/ChrisDevRepo/vscode_data_lineage/main/images/viz-screenshot.png" alt="Interactive dependency graph with schema-coloured nodes">
+      </div>
+    </div>
+  </section>
+
+  <section class="showcase">
+    <h2>Explore your lineage</h2>
+    <p class="section-subtitle">Once your model loads, the visual graph is ready to use:</p>
+    <div class="showcase-grid">
+      <div class="showcase-item">
+        <ul class="caption-detail" style="padding-left:1.2rem;">
+          <li><strong>Data Lineage: Search Objects</strong> searches the loaded model for tables, views, procedures and functions. Select a match to focus it in the graph.</li>
+          <li><strong>Trace dependencies</strong> — follow sources upstream or consumers downstream from any node.</li>
+          <li><strong>Check dependencies</strong> — find hubs, islands, orphans, and circular dependencies before you change an object.</li>
+          <li><strong>Read the SQL</strong> — right-click an object to open its DDL or table details; full-text search across procedure, view, and function bodies and column names.</li>
+        </ul>
+        <img src="https://raw.githubusercontent.com/ChrisDevRepo/vscode_data_lineage/main/images/viz-search-screenshot.png" alt="Data Lineage Viz — search, trace, and preview DDL">
+      </div>
+    </div>
+  </section>
+
+  <section style="background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 60%,#312e81 100%);padding:4rem 1.5rem;text-align:center;">
+    <div style="max-width:720px;margin:0 auto;">
+      <div style="display:inline-flex;align-items:center;gap:.5rem;background:rgba(99,102,241,.25);border:1px solid rgba(165,180,252,.4);border-radius:9999px;padding:.3rem .9rem;margin-bottom:1.5rem;">
+        <span style="font-size:.75rem;font-weight:800;letter-spacing:.08em;color:#a5b4fc;text-transform:uppercase;">AI chat</span>
+        <span style="font-size:.9rem;">&#10024;</span>
+      </div>
+      <h2 style="font-size:2rem;font-weight:800;color:#fff;margin-bottom:.75rem;line-height:1.2;">
+        Optional AI lineage chat
+      </h2>
+      <p style="font-size:1rem;color:#94a3b8;max-width:560px;margin:0 auto 2rem;">
+        Ask about a table, column or calculation and get a detailed analysis from source to target, displayed in the graph.
+      </p>
+
+      <div style="background:#0f172a;border:1px solid #334155;border-radius:.75rem;overflow:hidden;text-align:left;max-width:580px;margin:0 auto 2rem;box-shadow:0 25px 60px rgba(0,0,0,.5);">
+        <div style="background:#1e293b;padding:.6rem 1rem;display:flex;align-items:center;gap:.5rem;border-bottom:1px solid #334155;">
+          <span style="width:.6rem;height:.6rem;border-radius:50%;background:#ef4444;display:inline-block;"></span>
+          <span style="width:.6rem;height:.6rem;border-radius:50%;background:#f59e0b;display:inline-block;"></span>
+          <span style="width:.6rem;height:.6rem;border-radius:50%;background:#22c55e;display:inline-block;"></span>
+          <span style="font-size:.75rem;color:#64748b;margin-left:.5rem;">Chat</span>
+        </div>
+        <div style="padding:1.25rem 1.5rem;font-family:'Consolas','Fira Code',monospace;font-size:.82rem;line-height:2.2;color:#e2e8f0;">
+          <div>trace from Sales.SalesOrderDetail upstream to the source tables</div>
+          <div>How are sales calculated? Show the lineage in the graph.</div>
+          <div>which objects are hubs with the most connections?</div>
+        </div>
+      </div>
+
+      <div style="max-width:580px;margin:0 auto 2rem;border-radius:.75rem;overflow:hidden;border:1px solid #334155;box-shadow:0 15px 40px rgba(0,0,0,.4);">
+        <img src="https://raw.githubusercontent.com/ChrisDevRepo/vscode_data_lineage/main/images/viz-ai-screenshot.png" alt="Chat explains fiscal-year sales beside the six-object lineage graph" style="width:100%;display:block;">
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:1rem;justify-content:center;">
+        <div style="display:flex;align-items:center;gap:.5rem;color:#94a3b8;font-size:.85rem;">
+          <span style="color:#22c55e;">&#10003;</span> The models VS Code offers, such as GitHub Copilot
+        </div>
+        <div style="display:flex;align-items:center;gap:.5rem;color:#94a3b8;font-size:.85rem;">
+          <span style="color:#22c55e;">&#10003;</span> Your own API key for Azure AI Foundry, OpenAI, Anthropic or another OpenAI-compatible endpoint
+        </div>
+      </div>
+      <p style="font-size:.8rem;color:#94a3b8;margin-top:1.25rem;">Chat requests can send your question, recent history, SQL definitions and metadata to the selected model, even when the source is a local DACPAC. Check suggested column mappings against the available SQL. The assistant can miss or misinterpret a dependency.</p>
+    </div>
+  </section>
+
+  <hr class="divider">
+
+  <section class="features">
+    <div class="feature">
+      <div class="icon">&#128279;</div>
+      <h3>Interactive graph</h3>
+      <p>Search objects, trace upstream or downstream, and find shortest paths between nodes.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128202;</div>
+      <h3>Graph analysis</h3>
+      <p>Identify islands, hubs, orphans, circular dependencies, and long dependency chains.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128200;</div>
+      <h3>Schema View</h3>
+      <p>Open large graphs at schema level, then double-click to drill into the objects.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128196;</div>
+      <h3>SQL preview</h3>
+      <p>Inspect DDL with syntax highlighting and search across procedure, view, and function bodies and column names.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#10024;</div>
+      <h3>Optional AI chat</h3>
+      <p>Ask lineage questions, see the analysis in the graph and save it as a bookmark.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128193;</div>
+      <h3>Multiple sources</h3>
+      <p>SSDT and SDK-style .dacpac files, live database connections, external tables, and virtual external refs (OPENROWSET, COPY INTO, BULK INSERT, cross-DB).</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128190;</div>
+      <h3>Projects &amp; views</h3>
+      <p>Save connections, schema selections, and named filter states for one-click reopen.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128269;</div>
+      <h3>Data quality statistics</h3>
+      <p>Null %, distinct, min / max, average and standard deviation per column, for live databases.</p>
+    </div>
+    <div class="feature">
+      <div class="icon">&#128230;</div>
+      <h3>Export</h3>
+      <p>Draw.io diagram generation.</p>
+    </div>
+  </section>
+
+  <hr class="divider">
+
+  <section class="limits">
+    <h2>Limitations</h2>
+    <p>The lineage graph is built from database DDL/catalog metadata only and covers relational objects: tables, views, functions and stored procedures. The following are out of scope:</p>
+    <ul>
+      <li><strong>Dynamic SQL and cursors</strong> — links can be missing; the object shows a warning.</li>
+      <li><strong>Temp tables, triggers and synonyms</strong> — not shown; a temp table is followed only inside one procedure.</li>
+      <li><strong>Names without a schema</strong> — linked only if the name is unique in the database.</li>
+      <li><strong>Encrypted or hidden procedures</strong> — shown with a warning, without their dependencies.</li>
+      <li><strong>ETL pipelines</strong> (ADF, SSIS, Spark) — not shown; only their target tables appear.</li>
+      <li><strong>Other databases</strong> — tables named as Db.schema.table are shown as external nodes, without their content.</li>
+    </ul>
+    <p>Supported platforms are SQL Server, Azure SQL, Fabric Data Warehouse and Synapse Dedicated SQL Pool. Synapse serverless SQL pool is not supported. What is read for object links and column traces is listed in <a href="https://github.com/ChrisDevRepo/vscode_data_lineage/blob/main/docs/PARSE_RULES.md#what-the-extension-reads">docs/PARSE_RULES.md</a>.</p>
+  </section>
+
+  <footer>
+    <p>MIT License &middot; &copy; 2025–2026 <a href="https://www.linkedin.com/in/christian-wagner-11aa8614b">Christian Wagner</a></p>
+  </footer>
+
+</body>
+</html>
