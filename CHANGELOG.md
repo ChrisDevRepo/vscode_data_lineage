@@ -3,8 +3,8 @@
 ## [1.3.0] - Unreleased
 
 ### Added
-- AI chat panel in the graph view. It replaces `@lineage`, which is removed because Microsoft deprecated chat participants.
-- Your own AI models by API key: Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint.
+- AI chat panel in the graph view: use your GitHub Copilot subscription there. It replaces `@lineage`, which is removed because Microsoft deprecated chat participants.
+- Your own AI models by API key: Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint. The setting `dataLineageViz.ai.provider` switches between Copilot and your own models.
 
 ### Changed
 - Improved SQL parsing and redesigned custom parse rules (see `docs/PARSE_RULES.md`).
