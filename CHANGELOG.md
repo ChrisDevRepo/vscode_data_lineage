@@ -17,9 +17,6 @@
 - Database: import checks, paused Azure SQL databases.
 - GUI: bookmarks, loading and cancelling, contrast, accessibility.
 
-### Security
-- Closed gaps in hiding passwords and keys in connection errors, crash reports and logs.
-
 ### Dependencies
 - Security updates: dompurify, tedious.
 - New for the chat panel and API-key models: @assistant-ui/react, @langchain/openai, @langchain/anthropic, openai, @anthropic-ai/sdk.
