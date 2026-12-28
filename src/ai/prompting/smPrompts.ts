@@ -5,6 +5,7 @@
 
 import { buildColumnAspectPrompt } from '../prompting/prompts';
 import { BUNDLED_OUTPUT_DEFINITIONS, type OutputDefinitions } from './outputDefinitions';
+import { carriesData } from '../support/aiPresenter';
 import { escapePromptText } from '../support/text';
 import { joinSqlLines } from '../../engine/shared/sqlSpans';
 import { assignEvidenceIds, requiredCtChainNodeIds, requiredDetailSlotIds } from '../tools/presentResult';
@@ -103,9 +104,10 @@ function buildSynthesisReminder(question: string, definitions: OutputDefinitions
  * Buckets every traced node by its directed relation to the origin. The Column Trace Chain renders
  * in hop order, so the buckets state direction explicitly. A side branch reads a traced node but
  * lies on no path to or from the origin; calling it upstream would invert a real edge. A `delete`
- * edge carries no data, so a node whose only traced edges are deletes is `deleteOnly`. `ends` are
- * the last objects reached downstream; a landing table stays one when only its writers read it.
- * `sources` have no input; a table counts too when its writers read nothing but the table itself.
+ * edge carries no data; a node that deletes and feeds nothing is `deleteOnly`. A call leads
+ * downstream, and upstream only to a caller that has data to pass. `ends` are the last objects data
+ * reaches downstream; a landing table stays one when only its writers read it. `sources` have no
+ * input; a table counts too when its writers read nothing but the table itself.
  */
 function computeDirectionGroups(
   originNodeId: string,
@@ -113,40 +115,41 @@ function computeDirectionGroups(
 ): { upstream: string[]; downstream: string[]; sideBranch: string[]; deleteOnly: string[]; sources: string[]; ends: string[] } {
   const forward = new Map<string, string[]>();
   const backward = new Map<string, string[]>();
-  const reached = new Set<string>([originNodeId]);
   const deleteWriters = new Set<string>();
-  const onFlow = new Set<string>();
   const writers = new Set<string>();
+  const data = edges.filter(e => carriesData(e.kind));
+  const feeding = new Set(data.map(e => e.from));
+  const fed = new Set(data.map(e => e.to));
   for (const e of edges) {
-    reached.add(e.from);
-    reached.add(e.to);
     if (e.kind === 'delete') { deleteWriters.add(e.from); continue; }
-    onFlow.add(e.from);
-    onFlow.add(e.to);
     if (e.kind === 'write') writers.add(e.from);
     (forward.get(e.from) ?? forward.set(e.from, []).get(e.from)!).push(e.to);
+    if (e.kind === 'exec' && !fed.has(e.from)) continue;
     (backward.get(e.to) ?? backward.set(e.to, []).get(e.to)!).push(e.from);
   }
-  const walk = (adjacency: Map<string, string[]>): Set<string> => {
+  const walk = (next: (id: string) => readonly string[], start = originNodeId): Set<string> => {
     const seen = new Set<string>();
-    const stack = [originNodeId];
+    const stack = [start];
     while (stack.length > 0) {
-      for (const next of adjacency.get(stack.pop()!) ?? []) {
-        if (!seen.has(next)) { seen.add(next); stack.push(next); }
+      for (const id of next(stack.pop()!)) {
+        if (!seen.has(id)) { seen.add(id); stack.push(id); }
       }
     }
     seen.delete(originNodeId);
     return seen;
   };
-  const downstream = walk(forward);
-  const upstream = walk(backward);
-  const deleteOnly = new Set([...deleteWriters].filter(n => n !== originNodeId && !onFlow.has(n)));
-  const sideBranch = [...reached]
-    .filter(n => n !== originNodeId && !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
-  const sources = [...forward.keys()].filter(id => id !== originNodeId && (!backward.has(id)
+  const downstream = walk(id => forward.get(id) ?? []);
+  const upstream = walk(id => backward.get(id) ?? []);
+  const deleteOnly = new Set([...deleteWriters].filter(n => n !== originNodeId && !feeding.has(n)));
+  // A delete-only writer passes nothing on, so what only filters its delete is not linked.
+  const linked = walk(id => (deleteOnly.has(id) ? [] : [...forward.get(id) ?? [], ...backward.get(id) ?? []]));
+  const sideBranch = [...linked].filter(n => !upstream.has(n) && !downstream.has(n) && !deleteOnly.has(n));
+  const sources = [...feeding].filter(id => linked.has(id) && ((!backward.has(id) && !downstream.has(id))
     || (!writers.has(id) && backward.get(id)!.every(writer => backward.get(writer)?.every(input => input === id)))));
+  const leadsToData = (id: string): boolean => [id, ...walk(next => forward.get(next) ?? [], id)].some(n => fed.has(n));
   const ends = [...downstream]
-    .filter(id => !writers.has(id) && (forward.get(id) ?? []).every(reader => backward.get(id)!.includes(reader)));
+    .filter(id => fed.has(id) && !writers.has(id)
+      && (forward.get(id) ?? []).every(next => backward.get(id)!.includes(next) || !leadsToData(next)));
   return { upstream: [...upstream].sort(), downstream: [...downstream].sort(), sideBranch: sideBranch.sort(), deleteOnly: [...deleteOnly].sort(), sources, ends: ends.sort() };
 }
 
@@ -298,8 +301,8 @@ export function buildCtSynthesisBlock(
 }
 
 /**
- * Per-node writer/reader facts: `writtenBy` = `from` ends of edges INTO the node, `readBy` = `to`
- * ends of edges FROM it. Both lists lowercased and id-sorted.
+ * Per-node writer/reader facts: `writtenBy` = `from` ends of data edges INTO the node, `readBy` =
+ * `to` ends of data edges FROM it. Both lists lowercased and id-sorted.
  */
 interface NodeFlowFacts {
   /** Node ids that write INTO this node (`from` ends of inbound edges), sorted, lowercased. */
@@ -321,7 +324,8 @@ function computeNodeFlowFacts(edges: ReadonlyArray<[string, string, string]>, id
   };
   const writers = new Map<string, Set<string>>();
   const readers = new Map<string, Set<string>>();
-  for (const [from, to] of edges) {
+  for (const [from, to, kind] of edges) {
+    if (!carriesData(kind)) continue;
     addNeighbor(writers, lc(to), lc(from));
     addNeighbor(readers, lc(from), lc(to));
   }
@@ -370,6 +374,7 @@ function buildPassthroughFlowFacts(
   const prunedIds = new Set(result.node_states.filter(s => s.action === 'prune').map(s => lc(s.nodeId)));
   const stateById = new Map(result.node_states.map(s => [lc(s.nodeId), s]));
   const flowFacts = computeNodeFlowFacts(result.edges, identifierCaseSensitive);
+  const inCalls = new Set(result.edges.filter(([, , kind]) => kind === 'exec').flatMap(([from, to]) => [lc(from), lc(to)]));
   const writersById = (byId: Record<string, string[]> = {}): Map<string, string[]> => new Map(Object.entries(byId).map(([id, ids]) => [lc(id), ids.map(lc)]));
   const outsideWriters = writersById(result.outsideWriters);
   const prunedWriters = writersById(result.prunedWriters);
@@ -388,6 +393,9 @@ function buildPassthroughFlowFacts(
     const keys = Object.entries(n.keys ?? {}).map(([name, columns]) => `; ${name} ${JSON.stringify(columns)}`).join('');
     // An object trace has no column chain, so a kept table's line states its formulas.
     const formulas = [...n.computed ?? []].map(([name, formula]) => (formula ? `; computed ${name} AS ${joinSqlLines(formula)}` : '')).join('');
+    const lists = [flowFacts, outsideWriters, prunedWriters, outsideReaders];
+    // Only calls touch it: `(none)` would deny its link.
+    if (inCalls.has(n.id) && !lists.some(byId => byId.has(n.id))) return `- ${n.id}${prefix}${keys}${formulas}`;
     return `- ${n.id}${prefix}: ${renderFlowFactsFragment(flowFacts.get(n.id), outsideWriters.get(n.id), prunedWriters.get(n.id), outsideReaders.get(n.id))}${keys}${formulas}`;
   };
   const dispositioned = qualifying.filter(n => stateById.has(n.id));

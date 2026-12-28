@@ -15,7 +15,7 @@ import { buildHopFocusNode, buildUnrelatedMap } from '../tools/tools';
 import { buildNodeMap, columnTraceGraph, foreignQualifiedColumns, getNodeColumns, getNodeDdl, matchDeclaredColumns } from '../support/graphUtils';
 import { buildDeleteOnlyRelevanceCheck, buildEffectQuestion, buildPassthroughReAnchor } from '../prompting/smPrompts';
 import type { OutputDefinitions } from '../prompting/outputDefinitions';
-import { edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
+import { carriesData, edgeApiType, presentColumnCompact, presentKeys } from '../support/aiPresenter';
 import { computedColumns } from '../../engine/shared/columnFacts';
 import { ANY_IDENT, PASS1_CLEANSE_RE } from '../../engine/shared/sqlRegex';
 import { joinSqlLines } from '../../engine/shared/sqlSpans';
@@ -3495,8 +3495,11 @@ export class NavigationEngine {
     const prunedWriters: Record<string, string[]> = {};
     for (const e of this.model.edges) {
       if (!this.graph.hasEdge(e.source, e.target)) continue;
+      const kind = edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '');
       if (finalNodeIds.has(e.source) && finalNodeIds.has(e.target)) {
-        finalEdges.push([e.source, e.target, edgeApiType(e, this.nodeMap.get(e.source)?.type ?? '')]);
+        finalEdges.push([e.source, e.target, kind]);
+      } else if (!carriesData(kind)) {
+        continue;
       } else if (finalNodeIds.has(e.target)) {
         const writers = this.scopeNodeIds.has(e.source) ? prunedWriters : outsideWriters;
         (writers[e.target] ??= []).push(e.source);

@@ -29,6 +29,11 @@ export function edgeApiType(edge: Pick<LineageEdge, 'type' | 'deleteOnly'>, sour
 }
 
 
+/** A delete removes rows and an EXEC is a call: neither passes data between its two ends. */
+export function carriesData(kind: string | undefined): boolean {
+  return kind !== 'delete' && kind !== 'exec';
+}
+
 /** A minimal database node for cross-layer presentation. */
 type PresentableNode = Pick<LineageNode, 'id' | 'schema' | 'name' | 'type'> & {
   /** Optional metadata for external/linked resources. */
@@ -186,7 +191,8 @@ export function presentNeighbor(
     s:  n?.schema || undefined,
     n:  n?.name   ?? nid,
     t:  n?.type   || undefined,
-    e:  edgeMap.get(edgeKey) ?? 'read',
+    // No model edge: the object is not loaded and the kind of its link is not known.
+    e:  edgeMap.get(edgeKey),
   });
 }
 
