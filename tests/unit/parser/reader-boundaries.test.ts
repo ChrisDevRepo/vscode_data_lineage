@@ -6,7 +6,7 @@ import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
 
 // Recovery cases assert only the reader output affected by the damaged syntax.
 const catalog: SqlCatalog = {
-  resolveFile: (_source, path) => path, localFunction: () => false, targetSchema: () => 'dbo',
+  resolveFile: (_source, path) => path, localFunction: () => false, targetSchema: () => 'dbo', columns: () => undefined, hasXmlColumn: () => false,
 };
 
 it.each([
@@ -15,25 +15,24 @@ it.each([
   ['INSERT dbo.H SELECT old TIME FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS fresh) d', ['dbo.A']],
   ['INSERT dbo.H SELECT 1 + CASE WHEN d.old=3 THEN 1 ELSE 7 END FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS fresh) d', ['dbo.A']],
   ['INSERT dbo.H SELECT d.old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v old, inserted.v fresh) d', ['dbo.A']],
-  ['INSERT dbo.H SELECT fresh old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS fresh) d', []],
-  ['INSERT dbo.H SELECT at old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS at) d', []],
+  ['INSERT dbo.H SELECT fresh old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS fresh) d', ['dbo.A']],
+  ['INSERT dbo.H SELECT at old FROM (UPDATE dbo.A SET v=99 OUTPUT deleted.v AS old, inserted.v AS at) d', ['dbo.A']],
   ["UPDATE dbo.A SET v=v AT TIME ZONE 'UTC' OUTPUT inserted.v INTO dbo.H", ['dbo.A']],
-  ['UPDATE dbo.A SET v+7 OUTPUT inserted.v INTO dbo.H', []],
-  ['UPDATE dbo.A SET v.WRITE(NULL,0,1) OUTPUT inserted.other INTO dbo.H', []],
-  ['UPDATE dbo.A SET v=99 OUTPUT deleted INTO dbo.H', []],
-  // The archive rule traces a single UPDATE assignment. Source wildcards have unknown width.
-  ['MERGE dbo.A t USING dbo.B b ON b.id=t.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT inserted.w INTO dbo.H;', ['dbo.B']],
-  ['INSERT dbo.H SELECT d.old FROM (MERGE dbo.A t USING dbo.B data_deleted ON t.id=data_deleted.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT deleted.v AS old, data_deleted.*) d;', ['dbo.B']],
+  ['UPDATE dbo.A SET v+7 OUTPUT inserted.v INTO dbo.H', ['dbo.A']],
+  ['UPDATE dbo.A SET v.WRITE(NULL,0,1) OUTPUT inserted.other INTO dbo.H', ['dbo.A']],
+  ['UPDATE dbo.A SET v=99 OUTPUT deleted INTO dbo.H', ['dbo.A']],
+  ['MERGE dbo.A t USING dbo.B b ON b.id=t.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT inserted.w INTO dbo.H;', ['dbo.A', 'dbo.B']],
+  ['INSERT dbo.H SELECT d.old FROM (MERGE dbo.A t USING dbo.B data_deleted ON t.id=data_deleted.id WHEN MATCHED THEN UPDATE SET v=99 OUTPUT deleted.v AS old, data_deleted.*) d;', ['dbo.A', 'dbo.B']],
   ['UPDATE dbo.A SET v=dateadd + v OUTPUT inserted.v INTO dbo.H', ['dbo.A']],
   ['UPDATE dbo.A SET v=XCONVERT(v) OUTPUT inserted.v INTO dbo.H', ['dbo.A']],
   ['UPDATE dbo.A SET v=CONVERTX(v) OUTPUT inserted.v INTO dbo.H', ['dbo.A']],
   ['INSERT dbo.H SELECT d.old FROM (UPDATE dbo.A SET v=99 OUTPUT archiveFROM AS fresh, deleted.v AS old) d', ['dbo.A']],
   ['INSERT dbo.H SELECT d.old FROM (UPDATE dbo.A SET v=99 OUTPUT FROM_OLD AS fresh, deleted.v AS old) d', ['dbo.A']],
-  ['INSERT dbo.H SELECT * FROM (UPDATE dbo.A SET v=99 OUTPUT inserted.v AS fresh FROM deleted.Archive s) d', ['deleted.Archive']],
+  ['INSERT dbo.H SELECT * FROM (UPDATE dbo.A SET v=99 OUTPUT inserted.v AS fresh FROM deleted.Archive s) d', ['dbo.A', 'deleted.Archive']],
   ['SELECT * FROM PREDICT(MODEL=(SELECT weights FROM (SELECT weights, DATA=dbo.Bump(id) FROM dbo.Models) M), DATA=dbo.A) p',
     ['dbo.A', 'dbo.Models']],
   ['INSERT dbo.A] SELECT v FROM dbo.A', ['dbo.A']],
-  ['UPDATE dbo.A SET point.MoveX(7) OUTPUT inserted.other INTO dbo.H', []],
+  ['UPDATE dbo.A SET point.MoveX(7) OUTPUT inserted.other INTO dbo.H', ['dbo.A']],
   ['SELECT EXTRACT(year FROM dbo.A)', ['dbo.A']],
   ['SELECT TRIM(leading FROM name FROM dbo.B)', ['dbo.B']],
   ['SELECT * FROM (((XFROM))) o', ['XFROM']],
@@ -109,12 +108,6 @@ it.each([
   const tokens = tokenizeSql(sql);
   const statements = splitStatements(tokens, matchParens(tokens)).filter(s => s.to > s.from);
   expect(statements.map(s => [tokens[s.from].text, s.verb, Boolean(s.plan)])).toEqual(expected);
-});
-
-it('counts the tokens examined before locating an old-value reference', () => {
-  const terms = Array.from({ length: 16 }, () => '1').join(' + ');
-  const cost = (expression: string) => readSql(`UPDATE dbo.A SET v=5 OUTPUT ${expression} INTO dbo.H`, false).steps;
-  expect(cost(terms + ' + deleted.v')).toBeGreaterThan(cost('deleted.v + ' + terms));
 });
 
 it('counts the extra catalog member visits when resolving the writable side of a join', () => {

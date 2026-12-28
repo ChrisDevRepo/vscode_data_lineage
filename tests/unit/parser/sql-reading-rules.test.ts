@@ -42,8 +42,8 @@ const ROWS: Row[] = [
   ['the source of a MERGE is found behind a very long text',
     `MERGE dbo.T WITH (HOLDLOCK /*${'x'.repeat(10)}*/) AS t /*c*/ USING dbo.S s ON '${'y'.repeat(5100)}'='' WHEN MATCHED THEN DELETE;`, 'main>t, s>main'],
   ['a semicolon in a string does not cut a MERGE', "MERGE dbo.T t USING dbo.S s ON s.a=';' WHEN MATCHED THEN DELETE;", 'main>t, s>main'],
-  ['OUTPUT INTO writes its table', 'UPDATE dbo.T SET a=1 OUTPUT inserted.a INTO dbo.L', 'main>t, main>l'],
-  ['OUTPUT INTO behind a long column list', `UPDATE dbo.T SET a=1 OUTPUT ${manyColumns} INTO dbo.L`, 'main>t, main>l'],
+  ['OUTPUT INTO writes its table', 'UPDATE dbo.T SET a=1 OUTPUT inserted.a INTO dbo.L', 't>main, main>t, main>l'],
+  ['OUTPUT INTO behind a long column list', `UPDATE dbo.T SET a=1 OUTPUT ${manyColumns} INTO dbo.L`, 't>main, main>t, main>l'],
 
   // Names with a database or a server, and system names.
   ['a statement sent to another server names nothing here', "EXEC ('select 1') AT Srv", ''],

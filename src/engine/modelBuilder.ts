@@ -257,7 +257,7 @@ function lookUp(
   const system = SYSTEM_SCHEMAS.has(schema)
     || (parts.length === 2 && !byDatabase && SYSTEM_DATABASE_SCHEMAS.has(schema))
     // `dbo.sysobjects` is a view SQL Server owns, unless the database lists an own object so named.
-    || (parts.length === 2 && type === undefined && schema === 'dbo' && COMPATIBILITY_VIEWS.has(parts[1].toLowerCase()));
+    || (type === undefined && schema === 'dbo' && COMPATIBILITY_VIEWS.has(parts.at(-1)!.toLowerCase()));
   // A case-sensitive catalog may list a user schema such as `Sys`.
   const listed = ctx.identifierCaseSensitive && type !== undefined;
   if (SYSTEM_DATABASES.has(database) || (system && !listed)) return undefined;
@@ -272,6 +272,14 @@ function lookUp(
   if (own && !rule && !type) return undefined;
   const place = type ? (ctx.nodes.has(id) ? 'loaded' : 'known') : rule?.verify === false ? 'unverified' : 'unknown';
   return { id, parts, type, place };
+}
+
+/** The id of an own object; a bare name stands in the schema of the module, then in dbo. */
+function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext): string | undefined {
+  const bare = withoutSchema(parts, ctx);
+  const names = bare ? [[module.schema, bare], ['dbo', bare]] : [parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts];
+  return names.map(name => nodeId(name, ctx.identifierCaseSensitive)).find(name => ctx.types.has(name))
+    ?? (bare && onlyObject(bare, 'read', ctx)?.id);
 }
 
 /**
@@ -336,14 +344,17 @@ function usesOf(
   let ambiguous = false;
   const named = new Set(names.flatMap(name => (name.parts.at(-2) ? lookUp(name, node, reported, ctx)?.id ?? [] : [])));
   for (const name of names) {
-    const object = lookUp(name, node, reported, ctx, named);
+    const bare = withoutSchema(name.parts, ctx);
+    let object = lookUp(name, node, reported, ctx, named);
+    // The body creates this table in its default schema, so one in another schema is not meant.
+    if (object && bare && body!.created.includes(schemaKey(bare, ctx.identifierCaseSensitive)) && !reported.has(object.id)
+      && ![node.schema, 'dbo'].some(schema => nodeId([schema, bare], ctx.identifierCaseSensitive) === object!.id)) object = undefined;
     // A function can only `EXEC` another function.
     const inFunction = name.use === 'exec' && node.type !== 'procedure';
     if (!inFunction || object?.type !== 'procedure') {
       record(object, inFunction ? 'call' : name.use, Boolean(name.parts.at(-2)), reported.has(object?.id ?? ''));
     }
     if (object && name.changesRows) useOf(object).changesRows = true;
-    const bare = withoutSchema(name.parts, ctx);
     if (!object && !name.rule && bare) ambiguous ||= sameNamed(bare, ctx).length > 1;
     if (object?.place === 'unknown' || object?.place === 'unverified') missing.add(name);
   }
@@ -427,10 +438,12 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
     ? parseSqlBody(ctx.parseRules, node.bodyScript, `${node.schema}.${node.name}`, ctx.identifierCaseSensitive, {
       resolveFile: ctx.resolveFile,
       localFunction: parts => !parts.at(-2)
-        ? onlyObject(parts.at(-1)!, 'read', ctx)?.type === 'function'
+        ? ctx.types.get(ownObject(parts, node, ctx)!) === 'function'
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
+      columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns?.map(({ name }) => name),
+      hasXmlColumn: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns?.some(({ type }) => /^xml\b/i.test(type)) ?? false,
     })
     : undefined;
   if (ctx.externalRefsEnabled) for (const file of body?.files ?? []) linkFile(node, file, ctx);

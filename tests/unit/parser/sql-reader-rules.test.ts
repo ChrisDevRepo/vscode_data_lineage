@@ -189,14 +189,14 @@ describe('a write through a CTE or derived table that joins goes to the table of
     // SQL Server runs it and deletes from that table
     ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `p>t1 s2>p ${read}`],
     ['INSERT from a FROM-first query (Fabric)', `${cte('t.a')}INSERT INTO c FROM dbo.S2 SELECT a`, `p>t1 s2>p ${read}`],
+    ['UPDATE of a column only t.* can hold', `${cte('t.*, s.z')}UPDATE c SET a = 1`, `p>t1 ${read}`],
+    ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, `p>s1 ${read}`],
+    ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, `p>s1 ${read}`],
   ])('%s', expectLinks);
 
   // SQL Server writes one of the two, but the SQL alone does not say which
   it.each<Row>([
-    ['t.* names no column', `${cte('t.*, s.z')}UPDATE c SET a = 1`, read],
     ['a column without table prefix', `${cte('t.a, z')}UPDATE c SET z = 1`, read],
-    ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, read],
-    ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, read],
   ])('no write link: %s', expectLinks);
 });
 

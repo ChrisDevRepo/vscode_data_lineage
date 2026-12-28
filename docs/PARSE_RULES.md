@@ -75,10 +75,10 @@ Set the output channel **Data Lineage Viz** to the log level **Debug** and load 
 
 The extension looks up the names it finds in the SQL and adds the dependencies that the database or the `.dacpac` lists.
 
-- **Queries and data changes**, such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `CREATE TABLE AS SELECT`: read, write and delete links.
+- **Queries and data changes**, such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `CREATE TABLE AS SELECT`: read, write and delete links. A table whose rows or values `OUTPUT ... INTO` or `SET @v = column` hands on is read too.
 - **Procedure calls** with `EXEC`: a call link.
 - **Files** in `BULK INSERT`, `COPY INTO` and `OPENROWSET(BULK ...)`: a file node.
-- **Names of other databases and servers**, such as `OtherDb.dbo.T`: an external node.
+- **Names of other databases and servers**, such as `OtherDb.dbo.T`, also behind `OPENDATASOURCE(...)` or in `OPENROWSET('provider', 'connection', name)`: an external node.
 - **Names without a schema**: a link when the whole database holds that name once; several objects of that name give a warning instead, unless the listed dependencies name the right one.
 
 A column trace follows single columns through the read and write links; it ends at calls, files and external nodes, and at a column that holds JSON or XML.
@@ -86,13 +86,12 @@ A column trace follows single columns through the read and write links; it ends 
 ### What is not read
 
 - **Dynamic SQL**, such as `EXEC(@sql)`: nothing inside a string gives a link; the object shows a warning. Add the tables with a [rule](#write-a-rule).
-- **`OPENQUERY`, `OPENDATASOURCE`, `OPENROWSET` without `BULK`, and `OtherDb..T`**: no link to the remote table and no warning.
+- **`OPENQUERY`, `OPENROWSET` with a query text, and `OtherDb..T`**: no link to the remote table and no warning.
 - **Cursors**: links may be incomplete; the object shows a warning.
 - **Temp tables, triggers, synonyms and other object kinds**, such as sequences, user-defined types and CLR modules: no node. Inside one procedure, links and calculations are followed through a temp table.
 - **System databases and schemas**: no node.
 - **Definitions and maintenance**, such as `ALTER TABLE` (also `SWITCH`, which moves rows), `DROP`, `RENAME OBJECT` and `CREATE INDEX`: no link.
 - **Encrypted procedures**, or ones you may not view: a node with a warning.
-- **Some changes through a common table expression or subquery that joins tables**: the write link can be missing.
 
 ### Database name of a DACPAC
 

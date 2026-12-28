@@ -42,6 +42,7 @@ const STATEMENTS: Record<string, [sql: string, links?: string[]]> = {
   DELETE: ['DELETE dbo.X', ['delete dbo.X']],
   EXEC: ['EXEC dbo.q', ['exec dbo.q']],
   EXECUTE: ['EXECUTE dbo.q', ['exec dbo.q']],
+  FROM: ['FROM dbo.X SELECT a', ['read dbo.X']],
   IF: ['IF dbo.f(1) = 1 PRINT 1', ['call dbo.f']],
   INSERT: ['INSERT dbo.X VALUES (1)', ['write dbo.X']],
   MERGE: ['MERGE dbo.X t USING dbo.Y s ON 1 = 1 WHEN MATCHED THEN DELETE;', ['read dbo.Y', 'write dbo.X']],
@@ -55,6 +56,9 @@ const STATEMENTS: Record<string, [sql: string, links?: string[]]> = {
   UPDATE: ['UPDATE dbo.X SET a = 1', ['write dbo.X']],
   WAITFOR: ["WAITFOR DELAY '00:00:01'"],
   WHILE: ['WHILE dbo.f(1) = 1 PRINT 1', ['call dbo.f']],
+  READTEXT: ['READTEXT dbo.X.a @p 0 10', ['read dbo.X']],
+  UPDATETEXT: ["UPDATETEXT dbo.X.a @p 0 NULL 'x'", ['write dbo.X']],
+  WRITETEXT: ["WRITETEXT dbo.X.a @p 'x'", ['write dbo.X']],
   WITH: ['WITH z AS (SELECT a FROM dbo.X) SELECT a FROM z', ['read dbo.X']],
 };
 
@@ -79,6 +83,12 @@ const FORMS: [sql: string, links?: string[]][] = [
   ["DBCC SHOW_STATISTICS ('N', ix) WITH STAT_HEADER JOIN DENSITY_VECTOR, HISTOGRAM"],
   ["BEGIN DIALOG @h FROM SERVICE N TO SERVICE 'x' ON CONTRACT C WITH ENCRYPTION = OFF"],
   ['GRANT ADMINISTER BULK OPERATIONS TO u WITH GRANT OPTION'],
+  ['CREATE USER u FROM LOGIN N'],
+  ["CREATE ASSEMBLY N FROM 'x' WITH PERMISSION_SET = SAFE"],
+  ['CREATE TYPE N FROM int'],
+  ["ALTER ASSEMBLY N FROM 'x'"],
+  ["CREATE EXTERNAL LIBRARY N FROM (CONTENT = 'x') WITH (LANGUAGE = 'R')"],
+  ['CREATE FULLTEXT STOPLIST N FROM SYSTEM STOPLIST'],
   ['ALTER FULLTEXT INDEX ON N START UPDATE POPULATION'],
   ['IF UPDATE (a) PRINT 1'],
   ['SELECT a FROM dbo.X WITH (NOLOCK) UNION ALL SELECT a FROM dbo.Y ORDER BY a OPTION (RECOMPILE)', ['read dbo.X', 'read dbo.Y']],
@@ -99,8 +109,7 @@ it.each(['BEGIN', 'BEGIN TRY', 'BEGIN TRANSACTION', 'COMMIT', 'ROLLBACK', 'OPEN 
   expect(read(`${sql}\nFROM dbo.X SELECT a`)).toEqual(['read dbo.X']);
 });
 
-it.each(['BREAK', 'CHECKPOINT 5', 'CONTINUE', 'KILL 53', 'REVERT', "SETUSER 'u'", 'READTEXT dbo.X.a @p 0 10',
-  "UPDATETEXT dbo.X.a @p 0 NULL 'x'", "WRITETEXT dbo.X.a @p 'x'"])('%s needs no word of the list', sql => {
+it.each(['BREAK', 'CHECKPOINT 5', 'CONTINUE', 'KILL 53', 'REVERT', "SETUSER 'u'"])('%s needs no word of the list', sql => {
   expect(read(BEHIND_A_TABLE(sql))).toEqual(TABLE);
   expect(read(`${BEHIND_A_DEFINITION(sql)} UPDATE T SET a = 1 FROM dbo.T`)).toEqual(TABLE);
 });

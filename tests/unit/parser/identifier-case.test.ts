@@ -131,7 +131,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     { name: 'MERGE USING', sql: 'mErGe iNtO Sales.Target AS t uSiNg Sales.Source AS s ON t.Value=s.Value WHEN MATCHED THEN UPDATE SET t.Value=s.Value;', reads: ['Sales.Source'], writes: ['Sales.Target'], calls: [] },
     { name: 'SELECT INTO', sql: 'sElEcT Value iNtO Sales.Target fRoM Sales.Source', reads: ['Sales.Source'], writes: ['Sales.Target'], calls: [] },
     { name: 'CTAS', sql: 'cReAtE tAbLe Sales.Target WITH (DISTRIBUTION=ROUND_ROBIN) aS sElEcT Value fRoM Sales.Source', reads: ['Sales.Source'], writes: ['Sales.Target'], calls: [] },
-    { name: 'OUTPUT INTO', sql: 'uPdAtE Sales.Target SET Value=1 oUtPuT inserted.Value iNtO Sales.Audit', reads: [], writes: ['Sales.Target', 'Sales.Audit'], calls: [] },
+    { name: 'OUTPUT INTO', sql: 'uPdAtE Sales.Target SET Value=1 oUtPuT inserted.Value iNtO Sales.Audit', reads: ['Sales.Target'], writes: ['Sales.Target', 'Sales.Audit'], calls: [] },
     { name: 'EXECUTE with a return variable', sql: 'eXeCuTe @result = Sales.Callee @Value=1', reads: [], writes: [], calls: ['Sales.Callee'] },
     { name: 'APPLY and scalar function calls', sql: 'sElEcT Sales.Scalar(s.Value) fRoM Sales.Source s oUtEr aPpLy Sales.Rows(s.Value) r', reads: ['Sales.Source', 'Sales.Rows', 'Sales.Scalar'], writes: [], calls: [] },
     { name: 'DELETE retains read dependency without a column write', sql: 'dElEtE fRoM Sales.Target WHERE Value=1', reads: ['Sales.Target'], writes: [], calls: [] },
