@@ -1,6 +1,73 @@
 # Changelog
 
-## [1.2.6] - Unreleased
+## [1.3.0] - Unreleased
+
+### Added
+- AI chat panel in the graph view with `/search`, `/trace`, a model picker and approval before exploration. It replaces the deprecated `@lineage` chat participant. By default it uses the models VS Code offers, such as GitHub Copilot, with no setup.
+- Your own AI models by API key (`dataLineageViz.ai.provider` set to `api-key`): Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint. Each entry's `requestBody` is the provider's request as written, with no token limit from the extension.
+
+### Changed
+- Improved SQL parsing and redesigned custom parse rules (YAML); see `docs/PARSE_RULES.md`. Rules of a 1.2.x file (`category`, `pattern`, `priority`) are left out with a warning: rewrite them with `objects` and `source` or `target`.
+- Names without a schema are linked when the whole database holds the name once; several objects of that name give a warning.
+- AI output templates are version 4 and can customize `definitions` for chat replies, discovery summaries, capture recipes and final reports. The `structural_summary` key is gone.
+- A custom template file from 1.2.x is ignored with a warning and the built-in templates apply. Generate a new file with "Data Lineage: Create AI Output Templates" and adjust it.
+- "Data Lineage: Create Parse Rules", "Data Lineage: Create DMV Queries" and "Data Lineage: Create AI Output Templates" create a new file when the existing one differs from the built-in file and keep the old one as `<name>.<YYYYMMDD-HHmmss>.bak`. Before, they only opened the existing file.
+- Custom DMV query files are checked before import; only the known catalog queries with read-only `sys.*` SQL are used, otherwise the built-in queries. A file with the `platform-info` query of 1.2.6 or earlier is refused: remove that entry, or create a new file with "Data Lineage: Create DMV Queries" and move your changes over.
+- `dataLineageViz.ai.discoveryTokenBudget` is no longer capped at one eighth of the model's input window.
+- GUI adjustments across the graph, Detail Search, schema legend, export dialog and Draw.io export (one card per object or collapsed schema, with a schema legend).
+
+### Removed
+- The `@lineage` chat participant and its `#` tools; use the chat panel.
+
+### Fixed
+- Draw.io exports omit hidden objects, hidden connections and connections to hidden objects.
+- Switching views cancels pending recovery timers so a previous error cannot reload the new view.
+- Database connection errors and webview crash reports redact sensitive details before logging.
+- Column traces no longer treat delete-only operations as sources of column values.
+- Lineage keeps same-named objects in different schemas or on different linked servers distinct.
+- Object names in string literals and file paths for `COPY` and `BULK INSERT` no longer create false dependencies.
+- Column traces now account for column defaults from DACPAC and database imports.
+- Table details, column traces and AI answers show the formula of a computed table column.
+- Connections wait for a paused Azure SQL database to resume.
+- Previews and imports check that the required metadata is available.
+- Table statistics use the displayed database’s connection and handle row counts for views.
+- Closing the graph cancels pending loads.
+- AI column traces show columns that do not supply the value but affect the rows or the value as indirect.
+- AI column traces continue through tables and views whose metadata lists no columns.
+- Procedures that insert, delete or merge through a common table expression show the write to its table.
+- A call of a procedure in another database is shown as a call, not as a read.
+- Procedures with dynamic SQL or a cursor show a warning, and the tooltip lists names that are not in the loaded model.
+- AI column traces no longer include objects linked only by an EXEC call, because a call moves no column.
+- Follow-up questions use the earlier follow-ups of the same analysis.
+- Follow-up questions about a table at the edge of a trace include the next level of dependencies.
+- AI analysis uses the declared primary, unique and foreign keys of the tables around an object.
+- AI correction messages explain what needs to change.
+- Saved AI runs from older versions open again.
+- Opening another project ends the AI analysis of the previous one; follow-up questions and late results no longer mix the two.
+- A mistake in a custom parse rule file gives a warning that names the rule and the reason.
+- Logs redact secrets before shortening long values.
+- Text on dimmed graph nodes, column rows and AI labels stays readable in light, dark and high-contrast themes.
+- AI report and Markdown rendering load lazily when opened instead of during initial graph load.
+- Missing database connection errors stay visible instead of being cleared by a follow-up cancellation message.
+- In a panel opened with "Data Lineage: Open Demo", a reload of the view no longer replaces a project you opened there with the demo.
+- A trace typed after an earlier chat answer follows its own question, not the question of that answer.
+- A model whose objects have no dependencies opens the graph instead of timing out.
+- Cancelling a load in the progress notification or a password prompt leaves the loading screen instead of ending in a timeout.
+- Leaving a trace, analysis or AI bookmark no longer offers an "Update" that removes its objects.
+- An AI preview can no longer overwrite the saved view behind it through "Update".
+- An unchanged bookmark is no longer shown as modified.
+- Saving an AI preview as a bookmark keeps the report open at the same place.
+- Jumping to the already selected object keeps it selected.
+- Screen readers get the highlighted suggestion in Quick Jump and Path Finder.
+- A database load no longer says "Reading file", and an empty graph names the filters that can hide its objects.
+
+### Dependencies
+- Security updates: dompurify, minimatch, tedious.
+- New for the chat panel and API-key models: @assistant-ui/react, @langchain/openai, @langchain/anthropic, openai, @anthropic-ai/sdk.
+- Build and test tooling: Vite 8, TypeScript 6, Vitest 5.
+- Graph and tree components: @xyflow/react 13, react-arborist 4. Other dependency updates.
+
+## [1.2.6] - 2026-11-21
 
 ### Removed
 - SQL Server (mssql) extension connection and the `dataLineageViz.database.connectionProvider` setting; a saved mssql project asks to reconnect.
@@ -14,7 +81,7 @@
 - AI analysis: clearer rejection feedback and retries, analysis kept inside the approved scope, column traces, shorter prompts; output templates gain a shared section for business and technical capture.
 
 ### Dependencies
-- Security updates: dompurify, zod, fast-xml-parser, @azure/msal-node.
+- Security updates: dompurify, zod, fast-xml-parser, @azure/msal-node, undici, vite, fast-uri, markdown-it, @vitest/mocker.
 - Dependency updates (patch and minor releases).
 
 ## [1.2.5] - 2026-10-07
@@ -35,7 +102,7 @@
 - The schema legend's expanded list scrolls inside the canvas so every schema is reachable; **Show less** stays visible below the list, and scrolling the list no longer zooms the graph.
 - Column traces follow only the columns whose value produces the traced column; join, filter, group and order columns are explained, not traced.
 
-## [1.2.3] - 2026-10-01
+## [1.2.3] - 2026-10-04
 
 ### Fixed
 - Parameterized functions imported from DACPACs now retain their parameters and return types when the signature is stored inside the function implementation.
@@ -77,7 +144,7 @@
 ### Known issues
 - Microsoft is retiring the mssql connection-sharing API, so the SQL Server extension shows a retirement notice when Data Lineage connects. A built-in SQL driver will replace it in a coming release.
 
-## [1.2.0] - 2026-09-21
+## [1.2.0] - 2026-09-23
 
 ### Added
 - **Detail view** (Objects / Detail switch on AI previews and AI bookmarks): column-level findings of an AI analysis, rendered on the same objects; procedures and scalar functions render as compact hubs. The column-flow tooltip on objects is removed.

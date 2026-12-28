@@ -8,12 +8,12 @@
  */
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { postToDetail } from '../../../src/bridge/host';
-import { ExtensionToDetailMsgSchema, type ExtensionToDetailMsg } from '../../../src/engine/shared/bridgeContract';
+import { postToDetail } from '../../../src/host-vscode/bridgeHost';
+import { HostToDetailMsgSchema, type HostToDetailMsg } from '../../../src/engine/shared/bridgeContract';
 import type { LineageNode } from '../../../src/engine/types';
 import { Logger } from '../../../src/utils/log';
 
-type BridgeNode = Extract<ExtensionToDetailMsg, { type: 'detail-update' }>['node'];
+type BridgeNode = Extract<HostToDetailMsg, { type: 'detail-update' }>['node'];
 
 const silentLogger = Logger.create(
   { info: () => {}, warn: () => {}, error: () => {}, debug: () => {}, trace: () => {} } as never,
@@ -40,9 +40,12 @@ describe('bridge node fields', () => {
       hasColumns: true,
       columns: [{ name: 'CustomerId', type: 'int', nullable: 'NO', extra: '' }],
       fks: [{ name: 'FK_Orders_Customers', columns: ['CustomerId'], refSchema: 'dbo', refTable: 'Customers', refColumns: ['Id'], onDelete: 'NO ACTION' }],
+      uniqueKeys: [['CustomerId', 'OrderNo']],
       externalType: 'db',
       externalUrl: 'https://example.invalid/orders.parquet',
       externalDatabase: 'Sales',
+      unsupported: ['Dynamic SQL'],
+      notLoaded: ['[dbo].[synorders]'],
     };
 
     await postToDetail(panel as never, { type: 'detail-update', node, config: detailConfig }, silentLogger);
@@ -50,10 +53,10 @@ describe('bridge node fields', () => {
     expect(sent).toHaveLength(1);
     expect((sent[0] as { node: unknown }).node).toEqual(node);
   });
-  it('accepts a node without definitionUnreadable and rejects a non-boolean one', () => {
-    const node = { id: 'a', schema: 'dbo', name: 'a', fullName: '[dbo].[a]', type: 'procedure' };
-    const parse = (n: object) => ExtensionToDetailMsgSchema.safeParse({ type: 'detail-update', node: n, config: detailConfig }).success;
-    expect(parse(node)).toBe(true);
-    expect(parse({ ...node, definitionUnreadable: 'yes' })).toBe(false);
+
+  it('rejects a definitionUnreadable that is no boolean', () => {
+    const parse = (extra: object) => HostToDetailMsgSchema.safeParse({ type: 'detail-update', config: detailConfig,
+      node: { id: 'a', schema: 'dbo', name: 'a', fullName: '[dbo].[a]', type: 'procedure', ...extra } }).success;
+    expect([parse({}), parse({ definitionUnreadable: 'yes' })]).toEqual([true, false]);
   });
 });

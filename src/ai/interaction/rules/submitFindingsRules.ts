@@ -1,93 +1,37 @@
 import type { ClassificationValue } from '../../session/classification';
-import { CLASSIFICATION_KEPT_ANGLES } from '../../session/classification';
+import { CLASSIFICATION_KEPT_ANGLES, sectionField } from '../../session/classification';
 import type { CapturedSection } from '../../session/memoryManager';
+import { REJECTION_CODES } from '../../support/rejectionCodes';
+import { makeRejection, type ToolRejection } from '../../support/toolErrorEnvelope';
 
 /**
- * Required section angles by locked classification, read from the same
- * {@link CLASSIFICATION_KEPT_ANGLES} the per-dispatch `submit_findings` schema
- * (`tools/toolSchemas.ts`) narrows the `sections` keys to. An off-lock angle fails that schema
- * before this validator runs, so this rule only catches a locked angle that is missing, not a
- * surplus one.
- */
-const SECTION_RULES: Record<ClassificationValue, {
-  required: readonly ('business' | 'technical')[];
-  missingMsg: string;
-}> = {
-  business: {
-    required: CLASSIFICATION_KEPT_ANGLES.business,
-    missingMsg: 'classification=business requires sections.business.',
-  },
-  technical: {
-    required: CLASSIFICATION_KEPT_ANGLES.technical,
-    missingMsg: 'classification=technical requires sections.technical.',
-  },
-  both: {
-    required: CLASSIFICATION_KEPT_ANGLES.both,
-    missingMsg: 'classification=both requires both sections.business and sections.technical.',
-  },
-};
-
-/**
- * Validates findings carry the `sections.business`/`sections.technical` keys the locked
- * classification requires.
+ * Checks the section fields the locked classification requires. The `submit_findings` schema
+ * already rejects off-lock fields, so only a missing locked angle reaches here. Unlocked, one
+ * section of either angle suffices.
  *
- * @param archivedAngles - Angles already archived for this focus node from an earlier visit
- *   (`AiMemoryManager.getArchivedAngles`). A `supplementAgenda` follow-up revisits a node whose
- *   earlier sections `storeDetail` appended (never replaced), so an angle present there satisfies
- *   the lock though this submission does not re-carry it.
+ * @returns The rejection at the missing fields, or `null` when the lock is met.
  */
 export function validateSectionsAgainstClassification(
   sections: CapturedSection[] | undefined,
   classification: ClassificationValue | undefined,
-  archivedAngles?: ReadonlySet<'business' | 'technical'>,
-): string | null {
-  const list = sections ?? [];
-  if (!classification) {
-    return list.length === 0 ? 'sections must contain at least one of sections.business or sections.technical when verdict is analyze or passthrough.' : null;
-  }
-  const rule = SECTION_RULES[classification];
-  const angles = new Set(list.map(s => s.angle));
-  const missing = rule.required.filter(req => !angles.has(req) && !archivedAngles?.has(req));
-  if (missing.length === 0) return null;
-  const kept = rule.required.filter(req => angles.has(req));
-  const missingText = missing.map(a => `missing sections.${a}`).join(', ');
-  const keepText = kept.length > 0
-    ? ` Add the missing key and keep ${kept.map(a => `sections.${a}`).join(', ')} already sent, both in the same sections object.`
-    : '';
-  return `${rule.missingMsg} This submission is ${missingText}.${keepText}`;
+): ToolRejection | null {
+  const angles = new Set((sections ?? []).map(s => s.angle));
+  const required = CLASSIFICATION_KEPT_ANGLES[classification ?? 'both'];
+  const fields = (classification || angles.size === 0 ? required.filter(angle => !angles.has(angle)) : []).map(sectionField);
+  if (fields.length === 0) return null;
+  const facts = { classification, required: required.map(sectionField).join(' and '), missing: fields.join(classification ? ' and ' : ' or ') };
+  const variant = classification ? 'locked' : 'unlocked';
+  return makeRejection({ fault: { code: REJECTION_CODES.invalidInput, variant, facts, typed: false }, issuePaths: fields });
 }
 
 /**
- * Converts a `sections` object keyed by angle into angle-bearing entries, for a validated payload
- * (`toHopFinding` in `toolSchemas.ts`). Tolerant on purpose: only `business`/`technical` keys are
- * read, and a blank or non-string body is absent, so it never counts toward coverage and never
- * overwrites a held body. Anything not shaped like `{ business?: string, technical?: string }` is
- * dropped.
- *
- * @param rawSections - The unparsed `sections` value from the raw or normalized tool input.
+ * Reads section fields of a `submit_findings` payload (validated or held-rejected). Tolerant by
+ * design: a blank or non-string body counts as absent, so it never covers a section or overwrites
+ * a held body.
  */
-export function extractRawSectionAngles(rawSections: unknown): CapturedSection[] {
-  if (typeof rawSections !== 'object' || rawSections === null || Array.isArray(rawSections)) return [];
-  const record = rawSections as Record<string, unknown>;
-  const out: CapturedSection[] = [];
-  for (const angle of ['business', 'technical'] as const) {
-    if (!(angle in record)) continue;
-    const text = record[angle];
-    if (typeof text === 'string' && text.trim() !== '') out.push({ angle, text });
-  }
-  return out;
-}
-
-/**
- * Returns phase-valid recovery guidance for an active-hop `submit_findings` focus rejection. Active
- * SM exposes only `lineage_submit_findings` and `lineage_get_neighbor_columns`, so the hint never
- * points at discovery tools; an unresolved focus must be corrected from the current-hop focus ID
- * already in the worker context.
- *
- * @param expectedFocusNodeId - Expected focus id for focus mismatch errors.
- */
-export function activeSubmitFindingsRecoveryHint(expectedFocusNodeId?: string): string {
-  return expectedFocusNodeId
-    ? `Retry lineage_submit_findings with the exact current-hop focus_node.id: \`${expectedFocusNodeId}\`.`
-    : 'Retry lineage_submit_findings with the exact focus_node_id from the current hop focus_node.id.';
+export function extractRawSectionAngles(input: Readonly<Record<string, unknown>>): CapturedSection[] {
+  return CLASSIFICATION_KEPT_ANGLES.both.flatMap(angle => {
+    const text = input[sectionField(angle)];
+    return typeof text === 'string' && text.trim() !== '' ? [{ angle, text }] : [];
+  });
 }

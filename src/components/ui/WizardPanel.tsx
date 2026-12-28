@@ -1,27 +1,39 @@
 import { type ReactNode } from 'react';
 
-interface WizardPanelProps {
+/** Host content in display and keyboard order, with an optional logo above the title. */
+export interface WizardPanelProps {
+  title?: ReactNode;
+  navigation?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  logoUri?: string;
+  logoAlt?: string;
+  /** Fill a bounded pane and let the schema list scroll in the space left by other controls. */
+  fillHeight?: boolean;
 }
 
-/**
- * Shared shell for wizard screens: dark, centered panel with a logo header, wrapping `children`
- * with an optional pinned footer.
- */
-export function WizardPanel({ children, footer }: WizardPanelProps) {
+/** Centers the host's wizard content and keeps its footer below the scrollable body. */
+export function WizardPanel({
+  title, navigation, children, footer, logoUri, logoAlt = 'Data Lineage Viz', fillHeight = false,
+}: WizardPanelProps) {
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 ln-start-screen">
-      <div className="w-full max-w-md ln-panel flex flex-col" style={{ borderRadius: 6, minHeight: 360 }}>
-        <div className="flex items-center justify-center px-4 py-4 ln-border-bottom shrink-0">
+    <div className="h-full overflow-y-auto flex items-center justify-center p-4 ln-start-screen">
+      <div className={'w-full max-h-full my-auto ln-panel flex flex-col' +
+          (fillHeight ? ' ln-wizard-fill' : '')}
+        style={{ maxWidth: 'var(--ln-wizard-max-width, 28rem)', borderRadius: 6, minHeight: 'min(360px, 100%)' }}>
+        {logoUri && <div style={{ display: 'var(--ln-wizard-logo-display, flex)' }}
+          className="items-center justify-center px-4 py-4 ln-border-bottom shrink-0">
           <img
-            src={window.LOGO_URI}
-            alt="Data Lineage Viz"
-            className="h-10 w-auto"
+            src={logoUri}
+            alt={logoAlt}
+            className="max-w-full h-auto object-contain"
+            style={{ width: 'var(--ln-wizard-logo-width, auto)', maxHeight: 'var(--ln-wizard-logo-max-height, 2.5rem)' }}
             onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
           />
-        </div>
-        <div className="px-4 py-4 space-y-4 flex-1 overflow-y-auto">
+        </div>}
+        <div className="ln-wizard-body px-4 py-4 space-y-4 flex-1 overflow-y-auto">
+          {title}
+          {navigation}
           {children}
         </div>
         {footer && (

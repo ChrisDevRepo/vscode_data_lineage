@@ -1,9 +1,9 @@
-import { memo, useState, useEffect, useCallback } from 'react';
+import { memo, useState, useEffect, useCallback, useId, useMemo } from 'react';
 import { FloatingPortal, useFloating, offset, flip, shift, size, autoUpdate } from '@floating-ui/react';
 import type { ObjectType } from '../engine/types';
 import { filterSuggestions } from '../utils/autocomplete';
 import { useAutocomplete } from '../hooks/useAutocomplete';
-import { SuggestionList } from './ui/SuggestionList';
+import { SuggestionList, suggestionOptionId } from './ui/SuggestionList';
 import { CloseIcon } from './ui/CloseIcon';
 import { Tooltip } from './ui/Tooltip';
 
@@ -29,7 +29,7 @@ export const PathFinderBar = memo(function PathFinderBar({
   const [input, setInput] = useState('');
   const [noConnection, setNoConnection] = useState(false);
 
-  const suggestions = filterSuggestions(allNodes, input);
+  const suggestions = useMemo(() => filterSuggestions(allNodes, input), [allNodes, input]);
 
   const {
     selectedIndex,
@@ -40,6 +40,7 @@ export const PathFinderBar = memo(function PathFinderBar({
     dropdownRef,
     handleArrowKeys,
   } = useAutocomplete(suggestions, input);
+  const listId = useId();
 
   const { refs, floatingStyles } = useFloating({
     open: isOpen,
@@ -87,6 +88,12 @@ export const PathFinderBar = memo(function PathFinderBar({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-label="Target node"
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? listId : undefined}
+            aria-activedescendant={isOpen ? suggestionOptionId(listId, selectedIndex) : undefined}
+            aria-autocomplete="list"
             value={input}
             onChange={(e) => { setInput(e.target.value); setNoConnection(false); }}
             onKeyDown={(e) => {
@@ -94,7 +101,7 @@ export const PathFinderBar = memo(function PathFinderBar({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 if (suggestions.length > 0) {
-                  handleSelect(suggestions[selectedIndex].id);
+                  handleSelect(suggestions[Math.max(0, Math.min(selectedIndex, suggestions.length - 1))].id);
                 }
               } else if (e.key === 'Escape') {
                 if (input) {
@@ -114,6 +121,7 @@ export const PathFinderBar = memo(function PathFinderBar({
           {isOpen && (
             <FloatingPortal>
               <SuggestionList
+                id={listId}
                 suggestions={suggestions}
                 selectedIndex={selectedIndex}
                 onSelect={(node) => handleSelect(node.id)}

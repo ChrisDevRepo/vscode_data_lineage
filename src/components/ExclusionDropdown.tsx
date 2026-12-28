@@ -18,9 +18,8 @@ interface ExclusionDropdownProps {
 }
 
 /**
- * Dropdown for node exclusion rules: SQL-like wildcards (e.g. `%tmp%`) or regular expressions hide
- * matching nodes from the graph. Patterns are validated with {@link compileExclusionPattern} before
- * being added.
+ * Node exclusion rules: SQL-like wildcards (e.g. `%tmp%`) or regular expressions hide matching
+ * nodes. Patterns are validated with {@link compileExclusionPattern} before they are added.
  */
 export const ExclusionDropdown = memo(function ExclusionDropdown({
   exclusionPatterns,
@@ -118,7 +117,7 @@ export const ExclusionDropdown = memo(function ExclusionDropdown({
                 onKeyDown={handleKeyDown}
                 placeholder="Pattern, e.g. %tmp% or ^dbo\.stg_"
                 className="flex-1 text-xs rounded-sm px-2 py-1.5 min-w-0 ln-input"
-                style={inputError ? { outline: '1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground))' } : undefined}
+                style={inputError ? { outline: '1px solid var(--ln-validation-error-outline)' } : undefined}
                 aria-label="Enter exclusion pattern"
                 aria-invalid={inputError}
                 spellCheck={false}
@@ -133,7 +132,7 @@ export const ExclusionDropdown = memo(function ExclusionDropdown({
               </Tooltip>
             </div>
             {inputError && (
-              <p className="px-3 pb-1.5 text-[11px]" style={{ color: 'var(--vscode-inputValidation-errorForeground, var(--vscode-errorForeground))' }}>
+              <p className="px-3 pb-1.5 text-[11px]" style={{ color: 'var(--ln-validation-error-fg)' }}>
                 Invalid pattern — check regex syntax
               </p>
             )}
@@ -141,6 +140,7 @@ export const ExclusionDropdown = memo(function ExclusionDropdown({
             <div className="px-2 pb-1">
               <button
                 onClick={() => setTipsOpen(prev => !prev)}
+                aria-expanded={tipsOpen}
                 className="w-full flex items-center gap-1 px-1 py-1 text-xs rounded-sm ln-list-item ln-text-muted"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor"

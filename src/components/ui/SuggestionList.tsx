@@ -3,7 +3,12 @@ import type { AutocompleteNode } from '../../utils/autocomplete';
 import { TYPE_LABELS } from '../../utils/schemaColors';
 import { Tooltip } from './Tooltip';
 
+/** Id of the option at `index`, which the owning input names in `aria-activedescendant`. */
+export const suggestionOptionId = (listId: string, index: number): string => `${listId}-${index}`;
+
 interface SuggestionListProps {
+  /** The listbox id, which the owning input names in `aria-controls`. */
+  id: string;
   suggestions: AutocompleteNode[];
   selectedIndex: number;
   onSelect: (node: AutocompleteNode) => void;
@@ -23,6 +28,7 @@ interface SuggestionListProps {
 }
 
 function SuggestionRow({
+  listId,
   node,
   index,
   selectedIndex,
@@ -31,6 +37,7 @@ function SuggestionRow({
   renderAction,
   dimmed = false,
 }: {
+  listId: string;
   node: AutocompleteNode;
   index: number;
   selectedIndex: number;
@@ -42,6 +49,7 @@ function SuggestionRow({
   return (
     <div
       key={node.id}
+      id={suggestionOptionId(listId, index)}
       role="option"
       aria-selected={index === selectedIndex}
       className={`px-2 py-1.5 cursor-pointer transition-colors ln-list-item flex items-center justify-between gap-2 ${
@@ -51,11 +59,11 @@ function SuggestionRow({
       onClick={() => onSelect(node)}
       onMouseEnter={() => onHover(index)}
     >
-      <Tooltip content={`${node.schema}.${node.name}`} asChild>
+      <Tooltip content={node.id} asChild>
         <div className="flex-1 min-w-0">
           <div className="text-xs font-medium truncate">{node.name}</div>
-          <div className="text-[10px] leading-tight ln-text-muted">
-            {node.schema} &middot; {TYPE_LABELS[node.type]}
+          <div className="text-[10px] leading-tight ln-text-muted truncate">
+            {node.id} &middot; {TYPE_LABELS[node.type]}
           </div>
         </div>
       </Tooltip>
@@ -71,6 +79,7 @@ function SuggestionRow({
 
 /** Keyboard-navigable autocomplete suggestion list; `null` when all partitions are empty. */
 export function SuggestionList({
+  id,
   suggestions,
   selectedIndex,
   onSelect,
@@ -89,7 +98,9 @@ export function SuggestionList({
   return (
     <div
       ref={dropdownRef}
+      id={id}
       role="listbox"
+      aria-label="Suggestions"
       className={`z-50 rounded-md shadow-lg overflow-y-auto ln-dropdown ${className}`}
       style={{ ...style, maxHeight: 320 }}
     >
@@ -101,6 +112,7 @@ export function SuggestionList({
       {suggestions.map((node, index) => (
         <SuggestionRow
           key={node.id}
+          listId={id}
           node={node}
           index={index}
           selectedIndex={selectedIndex}
@@ -117,6 +129,7 @@ export function SuggestionList({
           {collapsedSuggestions.map((node, i) => (
             <SuggestionRow
               key={node.id}
+              listId={id}
               node={node}
               index={suggestions.length + i}
               selectedIndex={selectedIndex}
@@ -139,6 +152,7 @@ export function SuggestionList({
           {otherSuggestions.map((node, i) => (
             <SuggestionRow
               key={node.id}
+              listId={id}
               node={node}
               index={suggestions.length + collapsedSuggestions.length + i}
               selectedIndex={selectedIndex}

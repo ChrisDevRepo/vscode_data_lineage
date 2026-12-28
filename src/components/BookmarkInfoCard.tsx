@@ -4,18 +4,18 @@ import { BOOKMARK_SOURCE_DESCRIPTIONS } from '../engine/shared/bridgeContract';
 
 interface BookmarkInfoCardProps {
   profile: FilterProfile;
-  /** Total number of nodes currently present in the model that match this view. */
+  /** Nodes in the current model that match this view. */
   nodeCount: number;
-  /** Total number of distinct schemas represented in this view. */
+  /** Distinct schemas in this view. */
   schemaCount: number;
-  /** Object names in the bookmark that the current model no longer contains. */
+  /** Bookmarked object names the current model no longer contains. */
   staleNodeNames: string[];
 }
 
 /** Local alias; the contract owns the values. */
 const SOURCE_DESCRIPTIONS = BOOKMARK_SOURCE_DESCRIPTIONS;
 
-/** Formats an ISO date string as a localized short date and time, e.g. "Mar 29, 2026, 12:15". */
+/** Formats an ISO date as a localized short date and time. */
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
     month: 'short', day: 'numeric', year: 'numeric',
@@ -29,7 +29,7 @@ export const BookmarkInfoCard = memo(function BookmarkInfoCard({
   schemaCount,
   staleNodeNames,
 }: BookmarkInfoCardProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
 
   const source = profile.source ?? 'user';
   const ai = profile.aiMetadata;
@@ -84,7 +84,7 @@ export const BookmarkInfoCard = memo(function BookmarkInfoCard({
             </div>
           )}
 
-          {/* Created + Model — AI views show model name, others show date only */}
+          {/* Only AI views carry a model name. */}
           <div className="flex flex-col">
             <span className="text-[9px] ln-text-muted uppercase tracking-wide">Created</span>
             <span className="text-[10px] ln-text">

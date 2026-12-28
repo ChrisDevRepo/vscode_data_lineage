@@ -1,11 +1,9 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
 /**
- * Hands focus back to the control that opened an inline confirmation once Cancel closes it. The
- * confirmation replaces its trigger, which remounts on Cancel, so focus would fall to the body.
- * Attach `triggerRef(key)` to each trigger and call `returnFocus(key)` in the Cancel handler; the
- * trigger takes focus in the commit that closes the confirmation, and one not mounted then is not
- * focused later.
+ * Returns focus to the trigger of an inline confirmation after Cancel. The confirmation replaces
+ * the trigger, so focus would otherwise fall to the body. The trigger is focused in the commit that
+ * closes the confirmation; a trigger not mounted by then is not focused later.
  */
 export function useReturnFocus<K>(): {
   triggerRef: (key: K) => (element: HTMLElement | null) => void;

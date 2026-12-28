@@ -5,20 +5,19 @@ import { getSchemaColor, type SchemaColorMap } from '../utils/schemaColors';
 /**
  * Minimal structural shape of a rendered node the legend derivations read. Overview schema clusters
  * ({@link SchemaNodeData}) and object nodes ({@link CustomNodeData}) both satisfy it, so callers
- * pass `localNodes` directly.
+ * pass the rendered `flowNodes` directly.
  */
 export interface LegendNode {
   /** React Flow node type — `'schemaNode'` for overview clusters, object type otherwise. */
   type?: string;
-  /** Node payload, narrowed by {@link LegendNode.type}. */
+  /** Node payload; its shape follows `type`. */
   data: unknown;
 }
 
 /**
- * Derives the schema names shown in the schema legend. External objects are excluded in lockstep
- * with {@link deriveLegendColorMap} (they use the fixed external color), keeping
- * `deriveLegendSchemas ⊆ keys(deriveLegendColorMap)`, which the {@link Legend} relies on to resolve
- * each listed schema's color.
+ * Derives the schema names shown in the schema legend. External objects are excluded as in
+ * {@link deriveLegendColorMap}; the result stays a subset of its keys, which the {@link Legend}
+ * needs to resolve each listed schema's color.
  *
  * @param graphMode - Overview reads schema clusters + object nodes.
  * @param traceMode - Widens the set during active traces.
@@ -71,7 +70,7 @@ export function deriveLegendSchemas(
  * color; object nodes contribute their schema's, except external ones (not palette schemas). The
  * key set is a superset of {@link deriveLegendSchemas}'s output.
  *
- * @param identifierCaseSensitive - Checked source policy for schema map identity.
+ * @param identifierCaseSensitive - Source identifier case rule, used for schema map identity.
  * @returns Map keyed by normalized schema name.
  */
 export function deriveLegendColorMap(nodes: readonly LegendNode[], identifierCaseSensitive = false): SchemaColorMap {

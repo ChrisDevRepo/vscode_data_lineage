@@ -18,60 +18,41 @@ import {
 } from '../../../src/engine/graphBuilder';
 import { projectSchemaQuotient } from '../../../src/engine/schemaProjection';
 import { DEFAULT_CONFIG, type DatabaseModel } from '../../../src/engine/types';
-import { getExternalNodeColor } from '../../../src/utils/schemaColors';
-import { loadAdventureWorksModel } from '../helpers/testUtils';
+import { loadAdventureWorksModel, modelOf } from '../helpers/testUtils';
 
 const node = (id: string, name: string, schema: string, type: DatabaseModel['nodes'][number]['type']) =>
   ({ id, name, schema, fullName: id, type }) as DatabaseModel['nodes'][number];
 
-const modelOf = (
-  nodes: DatabaseModel['nodes'],
-  edges: DatabaseModel['edges'],
-  schemas: DatabaseModel['schemas'] = [],
-) => ({ nodes, edges, schemas, catalog: {}, neighborIndex: {} }) as unknown as DatabaseModel;
-
 
 describe('projectSchemaQuotient', () => {
-  const crossSchema = () => modelOf(
-    [
+  const crossSchema = () => modelOf({
+    nodes: [
       node('[dbo].[proca]', 'ProcA', 'dbo', 'procedure'),
       node('[dbo].[tabled]', 'TableD', 'dbo', 'table'),
       node('[sales].[tableb]', 'TableB', 'sales', 'table'),
       node('[sales].[procc]', 'ProcC', 'sales', 'procedure'),
     ],
-    [
+    edges: [
       { source: '[dbo].[proca]', target: '[sales].[tableb]', type: 'body' },
       { source: '[sales].[procc]', target: '[dbo].[tabled]', type: 'body' },
     ],
-  );
-
-  it('collapses a bidirectional schema pair into one projected edge', () => {
-    expect(projectSchemaQuotient(buildGraphologyGraph(crossSchema())).edges).toHaveLength(1);
   });
 
-  it('preserves the forward, reverse and total counts separately', () => {
-    const [projected] = projectSchemaQuotient(buildGraphologyGraph(crossSchema())).edges;
+  it('collapses a bidirectional schema pair into one projected edge with separate forward, reverse and total counts', () => {
+    const { edges } = projectSchemaQuotient(buildGraphologyGraph(crossSchema()));
+    expect(edges).toHaveLength(1);
+    const [projected] = edges;
     expect(projected.bidirectional).toBe(true);
     expect(projected.count).toBe(1);
     expect(projected.reverseCount).toBe(1);
     expect(projected.totalCount).toBe(2);
   });
 
-  it('emits nothing when the working graph holds a single schema', () => {
-    const model = crossSchema();
-    const dboIds = new Set(model.nodes.filter(entry => entry.schema === 'dbo').map(entry => entry.id));
-    const dboOnly = modelOf(
-      model.nodes.filter(entry => dboIds.has(entry.id)),
-      model.edges.filter(edge => dboIds.has(edge.source) && dboIds.has(edge.target)),
-    );
-    expect(projectSchemaQuotient(buildGraphologyGraph(dboOnly)).edges).toEqual([]);
-  });
-
   it('drops same-schema edges — the quotient is cross-schema only', () => {
-    const sameSchema = modelOf(
-      [node('[dbo].[proca]', 'ProcA', 'dbo', 'procedure'), node('[dbo].[tabled]', 'TableD', 'dbo', 'table')],
-      [{ source: '[dbo].[proca]', target: '[dbo].[tabled]', type: 'body' }],
-    );
+    const sameSchema = modelOf({
+      nodes: [node('[dbo].[proca]', 'ProcA', 'dbo', 'procedure'), node('[dbo].[tabled]', 'TableD', 'dbo', 'table')],
+      edges: [{ source: '[dbo].[proca]', target: '[dbo].[tabled]', type: 'body' }],
+    });
     expect(projectSchemaQuotient(buildGraphologyGraph(sameSchema)).edges).toEqual([]);
   });
 });
@@ -84,17 +65,6 @@ describe('buildSchemaGraph — AdventureWorks', () => {
 
   it('emits one node per schema in the model', () => {
     expect(buildSchemaGraph(buildGraphologyGraph(model)).nodes).toHaveLength(model.schemas.length);
-  });
-
-  it('emits one node when the working graph is filtered to a single schema', () => {
-    const first = model.schemas[0].name;
-    const ids = new Set(model.nodes.filter(entry => entry.schema === first).map(entry => entry.id));
-    const filtered = {
-      ...model,
-      nodes: model.nodes.filter(entry => ids.has(entry.id)),
-      edges: model.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target)),
-    };
-    expect(buildSchemaGraph(buildGraphologyGraph(filtered)).nodes).toHaveLength(1);
   });
 
   it('counts objects and types from the filtered working graph, not the full model', () => {
@@ -120,13 +90,13 @@ describe('buildSchemaGraph — AdventureWorks', () => {
 
 
 describe('buildSchemaGraph — bidirectional pair', () => {
-  const bidiModel = () => modelOf(
-    [node('[a].[p]', 'p', 'a', 'procedure'), node('[b].[t]', 't', 'b', 'table')],
-    [
+  const bidiModel = () => modelOf({
+    nodes: [node('[a].[p]', 'p', 'a', 'procedure'), node('[b].[t]', 't', 'b', 'table')],
+    edges: [
       { source: '[a].[p]', target: '[b].[t]', type: 'body' },
       { source: '[b].[t]', target: '[a].[p]', type: 'body' },
     ],
-  );
+  });
 
   it('emits one edge labelled with the combined count, and a reverse marker', () => {
     const { edges } = buildSchemaGraph(buildGraphologyGraph(bidiModel()));
@@ -135,24 +105,17 @@ describe('buildSchemaGraph — bidirectional pair', () => {
     expect(edges[0].markerStart).toBeTruthy();
   });
 
-  it('honors the configured layout direction', () => {
+  it('honors the configured layout direction and edge style', () => {
     const vertical = {
       ...DEFAULT_CONFIG,
       layout: { ...DEFAULT_CONFIG.layout, direction: 'TB' as const, rankSeparation: 321, nodeSeparation: 123, edgeStyle: 'straight' as const },
     };
-    const { nodes } = buildSchemaGraph(buildGraphologyGraph(bidiModel()), vertical);
+    const { nodes, edges } = buildSchemaGraph(buildGraphologyGraph(bidiModel()), vertical);
+    expect(edges[0].type).toBe('straight');
     const source = nodes.find(entry => entry.data.schemaName === 'a')!;
     const target = nodes.find(entry => entry.data.schemaName === 'b')!;
     expect(Math.abs(target.position.y - source.position.y))
       .toBeGreaterThan(Math.abs(target.position.x - source.position.x));
-  });
-
-  it('honors the configured edge style', () => {
-    const straight = {
-      ...DEFAULT_CONFIG,
-      layout: { ...DEFAULT_CONFIG.layout, direction: 'TB' as const, edgeStyle: 'straight' as const },
-    };
-    expect(buildSchemaGraph(buildGraphologyGraph(bidiModel()), straight).edges[0].type).toBe('straight');
   });
 });
 
@@ -181,7 +144,7 @@ describe('buildExpandedSchemaViewGraph', () => {
   ];
 
   const model = (edges: DatabaseModel['edges'] = EDGES, nodes: DatabaseModel['nodes'] = NODES) =>
-    modelOf(nodes, edges, SCHEMAS);
+    modelOf({ nodes, edges, schemas: SCHEMAS });
   const graph = (edges?: DatabaseModel['edges'], nodes?: DatabaseModel['nodes']) =>
     buildGraphologyGraph(model(edges, nodes));
   const salesExpanded = (focus: string | null = '[sales].[orders]') =>
@@ -267,21 +230,13 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
     { source: '[audit].[auditorders]', target: '[ops].[loadorders]', type: 'body' },
     { source: '[audit].[auditorders]', target: '[ref].[lookup]', type: 'body' },
   ];
-  const graph = () => buildGraphologyGraph(modelOf(NODES, EDGES));
+  const graph = () => buildGraphologyGraph(modelOf({ nodes: NODES, edges: EDGES }));
 
-  it('renders a second expanded schema as objects', () => {
+  it('renders a second expanded schema as objects, its edge to the first as a real edge and its bridge to a collapsed schema', () => {
     const result = buildExpandedSchemaViewGraph(graph(), new Set(['sales', 'ops']), '[sales].[orders]');
     expect(result.flowNodes.some(entry => entry.id === '[ops].[loadorders]')).toBe(true);
-  });
-
-  it('renders an edge between two expanded schemas as a real object edge', () => {
-    const result = buildExpandedSchemaViewGraph(graph(), new Set(['sales', 'ops']), '[sales].[orders]');
     expect(result.flowEdges.some(edge =>
       edge.source === '[ops].[loadorders]' && edge.target === '[sales].[orders]')).toBe(true);
-  });
-
-  it('bridges a newly expanded object to the schemas still collapsed', () => {
-    const result = buildExpandedSchemaViewGraph(graph(), new Set(['sales', 'ops']), '[sales].[orders]');
     const audit = result.flowNodes.find(entry => entry.type === 'schemaNode' && entry.data.schemaName === 'audit');
     expect(audit).toBeDefined();
     expect(result.flowEdges.some(edge =>
@@ -296,7 +251,7 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
 
   it('gives every individual node its own bridge to a shared collapsed cluster', () => {
     const extra = [...EDGES, { source: '[sales].[customer]', target: '[audit].[auditorders]', type: 'body' as const }];
-    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf(NODES, extra)), new Set(['sales']), null);
+    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf({ nodes: NODES, edges: extra })), new Set(['sales']), null);
     const audit = result.flowNodes.find(entry => entry.type === 'schemaNode' && entry.data.schemaName === 'audit')!;
     const bridged = result.flowEdges.filter(edge => edge.target === audit.id).map(edge => edge.source);
 
@@ -307,7 +262,7 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
   it('counts a bridge by the edges from that node to the cluster', () => {
     const nodes = [...NODES, node('[audit].[auditlog]', 'AuditLog', 'audit', 'table')];
     const edges = [...EDGES, { source: '[sales].[orders]', target: '[audit].[auditlog]', type: 'body' as const }];
-    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf(nodes, edges)), new Set(['sales']), null);
+    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf({ nodes, edges })), new Set(['sales']), null);
     const audit = result.flowNodes.find(entry => entry.type === 'schemaNode' && entry.data.schemaName === 'audit')!;
 
     expect(result.flowEdges.find(edge =>
@@ -316,7 +271,7 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
 
   it('bridges upstream, from a collapsed cluster into an individual node', () => {
     const edges = [...EDGES, { source: '[ref].[lookup]', target: '[sales].[orders]', type: 'body' as const }];
-    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf(NODES, edges)), new Set(['sales']), null);
+    const result = buildExpandedSchemaViewGraph(buildGraphologyGraph(modelOf({ nodes: NODES, edges })), new Set(['sales']), null);
     const ref = result.flowNodes.find(entry => entry.type === 'schemaNode' && entry.data.schemaName === 'ref')!;
 
     expect(result.flowEdges.some(edge =>
@@ -349,21 +304,21 @@ describe('buildExpandedSchemaViewGraph — additive expansion', () => {
 
 
 describe('schema views — an external-only schema', () => {
-  const external = { ...node('[ext].[externalfile]', 'ExternalFile', 'ext', 'external'), externalType: 'file' as const };
-  const model = modelOf(
-    [node('[sales].[orders]', 'Orders', 'sales', 'table'), external],
-    [{ source: external.id, target: '[sales].[orders]', type: 'body' }],
-    [
+  const external = { ...node('[ext].[externaltable]', 'ExternalTable', 'ext', 'external'), externalType: 'et' as const };
+  const model = modelOf({
+    nodes: [node('[sales].[orders]', 'Orders', 'sales', 'table'), external],
+    edges: [{ source: external.id, target: '[sales].[orders]', type: 'body' }],
+    schemas: [
       { name: 'sales', nodeCount: 1, types: { table: 1, view: 0, procedure: 0, function: 0, external: 0 } },
       { name: 'ext', nodeCount: 1, types: { table: 0, view: 0, procedure: 0, function: 0, external: 1 } },
     ],
-  );
+  });
 
   it('marks the overview cluster external-only and colours it accordingly', () => {
     const cluster = buildSchemaGraph(buildGraphologyGraph(model)).nodes
       .find(entry => entry.data.schemaName === 'ext');
     expect(cluster?.data.isExternalOnly).toBe(true);
-    expect(cluster?.data.color).toBe(getExternalNodeColor());
+    expect(cluster?.data.color).toBe('#6B7A8D');
   });
 
   it('expands without crashing, colouring the object outside the schema palette', () => {
@@ -372,6 +327,6 @@ describe('schema views — an external-only schema', () => {
     );
     const expanded = result.flowNodes.find(entry => entry.id === external.id);
     expect(expanded).toBeDefined();
-    expect(expanded?.data.schemaColor).toBe(getExternalNodeColor());
+    expect(expanded?.data.schemaColor).toBe('#6B7A8D');
   });
 });

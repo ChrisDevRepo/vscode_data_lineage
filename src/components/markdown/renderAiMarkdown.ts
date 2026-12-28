@@ -1,10 +1,11 @@
 import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify';
 import katex from 'katex';
 import { Marked, type Token, type Tokens } from 'marked';
+import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { markedKatexExtension } from './markedKatexExtension';
 
-/** Leading text of the engine-assembled `### Objects <links>` footnote line. */
-const OBJECTS_HEADING_PREFIX = 'Objects ';
+/** Opener of the engine-assembled object line; `<small>` keeps it below `##` titles. */
+const OBJECT_LINE_PREFIX = '<small>Objects:';
 
 /** Unnumbered heading of the engine-assembled CT column chain, collapsed as supporting evidence. */
 const COLUMN_CHAIN_HEADING = 'Column Chain';
@@ -22,9 +23,8 @@ const SQL_COMMENT_LINE = /^\s*--/;
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 
 /**
- * Aligns a quoted SQL excerpt for display: the indentation its code lines share with the source
- * body is removed, and each comment-only line takes the indentation of the next code line (or the
- * previous one at the end). Text and line order stay as captured. @internal
+ * Removes the indentation shared by the code lines of a quoted SQL excerpt. Comment-only lines take
+ * the indentation of the nearest code line. Text and line order are kept. @internal
  */
 export function alignSqlExcerpt(sql: string): string {
   const lines = sql.split('\n');
@@ -63,23 +63,29 @@ const marked = new Marked({ gfm: true, breaks: false })
         const rows = (token.tokens ?? []).flatMap(t => (t.type === 'table' ? t.rows : []));
         const outputs = rows.filter(row => row[0]?.text).length;
         const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-        return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(rows.length, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
+        const links = rows.filter(row => row[1]?.text).length; // a row without a source links nothing
+        return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(links, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
       },
     }],
     renderer: {
       html(token: Tokens.HTML | Tokens.Tag): string {
+        // Only bare small tags pass through (object line size); other tags, including small with
+        // attributes, stay literal text.
+        if (token.text === '<small>' || token.text === '</small>') return token.text;
         return escapeHtml(token.text);
       },
-      // A SQL block is aligned and marked for the overlay's Monaco colorizer (`colorizeSql.ts`); other blocks keep the default.
+      // A SQL block is aligned and marked for the overlay's Monaco colorizer (`colorizeSql.ts`);
+      // other blocks keep the default.
       code(token: Tokens.Code): string | false {
         if (token.lang?.trim().toLowerCase() !== 'sql') return false;
         return `<pre><code class="language-sql" data-lang="sql">${escapeHtml(alignSqlExcerpt(token.text))}</code></pre>\n`;
       },
+      paragraph(token: Tokens.Paragraph): string | false {
+        if (!token.raw.startsWith(OBJECT_LINE_PREFIX)) return false;
+        return `<p class="ln-ai-objects">${this.parser.parseInline(token.tokens)}</p>\n`;
+      },
       heading(token: Tokens.Heading): string {
         const body = this.parser.parseInline(token.tokens);
-        if (token.depth === 3 && body.startsWith(OBJECTS_HEADING_PREFIX)) {
-          return `<p class="ln-ai-objects"><span class="ln-ai-objects-label">Objects</span>${body.slice(OBJECTS_HEADING_PREFIX.length)}</p>\n`;
-        }
         if (token.depth === 2) {
           const sectionNumber = /^\s*(\d+)\s/.exec(token.text ?? '');
           if (sectionNumber) return `<h2 id="${AI_SECTION_ID_PREFIX}${sectionNumber[1]}">${body}</h2>\n`;
@@ -89,32 +95,54 @@ const marked = new Marked({ gfm: true, breaks: false })
     },
   });
 
-const SANITIZE_CONFIG = { FORBID_ATTR: ['name'] };
+/** Link targets the sanitizer keeps: object focus links only, or also web links. */
+const FOCUS_ONLY_URI = new RegExp(`^${FOCUS_NODE_HREF_PREFIX}`, 'i');
+const WEB_OR_FOCUS_URI = new RegExp(`^(?:https?://|${FOCUS_NODE_HREF_PREFIX})`, 'i');
 
-let purifier: DOMPurifyInstance | null = null;
+const SANITIZE_CONFIG = {
+  FORBID_TAGS: ['img'],
+  FORBID_ATTR: ['name', 'target', 'poster', 'background', 'srcset', 'cite'],
+};
 
 /**
- * The renderer's own sanitizer instance, created on first use. Its id hook keeps only numbered
- * section ids; a private instance keeps that hook off the shared `DOMPurify` other code uses.
+ * Attributes that hold a link target. The option `ALLOWED_URI_REGEXP` tests other attributes too
+ * and drops `d`, `viewBox`, `start` or `align`.
  */
-function aiPurifier(): DOMPurifyInstance {
-  if (purifier) return purifier;
-  purifier = DOMPurify(window);
+const LINK_ATTRIBUTES = ['href', 'xlink:href', 'src', 'action'];
+
+/**
+ * Private sanitizer, so its hook does not touch the shared `DOMPurify`. Keeps numbered section
+ * ids when `keepSectionIds`, otherwise strips every id. Drops link targets that `links` rejects.
+ */
+function createPurifier(keepSectionIds: boolean, links: RegExp): DOMPurifyInstance {
+  const purifier = DOMPurify(window);
   purifier.addHook('afterSanitizeAttributes', (node) => {
     if (!(node instanceof Element)) return;
+    for (const name of LINK_ATTRIBUTES) {
+      const target = node.getAttribute(name);
+      if (target !== null && !links.test(target)) node.removeAttribute(name);
+    }
+    if (node.tagName === 'A') {
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
     const id = node.getAttribute('id');
     if (!id) return;
-    if (node.tagName === 'H2' && id.startsWith(AI_SECTION_ID_PREFIX)) return;
+    if (keepSectionIds && node.tagName === 'H2' && id.startsWith(AI_SECTION_ID_PREFIX)) return;
     node.removeAttribute('id');
   });
   return purifier;
 }
 
+/** The sanitizers, created on first use: with or without section ids, with or without web links. */
+const purifiers: Record<string, DOMPurifyInstance> = {};
+
 /**
- * Renders an engine-assembled AI description to sanitized HTML. Math follows VS Code's chat rules:
- * `$…$` and `$$…$$`, with prose amounts excluded by surrounding-character guards; a KaTeX
- * expression that fails to parse degrades to its source text rather than throwing.
+ * Renders an engine-assembled AI description to sanitized HTML. Math uses `$…$` and `$$…$$`,
+ * with surrounding-character guards that exclude prose amounts. Unparseable expressions display
+ * as source text.
  */
-export function renderAiMarkdown(description: string): string {
-  return aiPurifier().sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
+export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean; openExternal?: boolean }): string {
+  const keepSectionIds = options?.sectionIds !== false, openExternal = options?.openExternal !== false;
+  const purifier = purifiers[`${keepSectionIds} ${openExternal}`] ??= createPurifier(keepSectionIds, openExternal ? WEB_OR_FOCUS_URI : FOCUS_ONLY_URI);
+  return purifier.sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
 }

@@ -1,10 +1,8 @@
-/** Pure prune helper for `present_result`; no `vscode` imports, so unit tests run in plain Node. */
+/** Pure prune helper for `present_result`. */
 
 /**
- * Removes nodes listed in `pruneIds` and every edge touching one. Deliberately does NOT reconnect
- * edges across pruned nodes: that would fabricate phantom edges between unrelated siblings of a
- * shared hub (pruning a staging table would yield `upstream_source → downstream_sink` edges absent
- * from the source model).
+ * Removes listed nodes and every edge touching one. Edges are deliberately not reconnected across
+ * pruned nodes: that would invent edges between unrelated siblings of a shared hub.
  */
 export function prunePreserveOnly(
   nodeIds: ReadonlyArray<string>,

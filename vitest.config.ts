@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
@@ -8,9 +9,14 @@ const vscodeStub = fileURLToPath(new URL('./tests/stubs/vscode.ts', import.meta.
 // Its CommonJS build requires `vscode` directly, past the alias above.
 const vscodeAzureAuthStub = fileURLToPath(new URL('./tests/stubs/vscodeAzureAuth.ts', import.meta.url));
 
+/** Every branch of the SQL reading and of the links has a test. */
+const WHOLE = { statements: 100, branches: 100, functions: 100, lines: 100 };
+
 export default defineConfig({
   plugins: [react()],
-  resolve: { alias: { vscode: vscodeStub, '@microsoft/vscode-azext-azureauth': vscodeAzureAuthStub } },
+  // `tsconfigPaths` resolves the vendored chat sources' `@ln-chat-vendor/` imports as the Vite
+  // build does.
+  resolve: { alias: { vscode: vscodeStub, '@microsoft/vscode-azext-azureauth': vscodeAzureAuthStub }, tsconfigPaths: true },
   define: {
     __APP_VERSION__: JSON.stringify('test'),
   },
@@ -18,12 +24,12 @@ export default defineConfig({
     globals: true,
     setupFiles: [fileURLToPath(new URL('./tests/stubs/regexWorker.ts', import.meta.url))],
     environment: 'node',
+    // A missing stored file fails like a different one, also outside CI; `-u` writes it.
+    update: 'none',
     testTimeout: 10_000,
-    // The default is availableParallelism - 1 (17 workers on the development host). Parallel
-    // jsdom/React imports at that width starve their own fake-timer `act` transactions when a local
-    // model uses the same machine. Four workers keep the deterministic gate bounded under that
-    // supported concurrent workload without weakening assertions or extending timeouts.
-    maxWorkers: 4,
+    // Coverage and UI workers also perform CPU-intensive transforms. Reserve capacity for those
+    // transforms on small runners and retain the four-worker cap on development machines.
+    maxWorkers: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
     // `.tsx` alongside `.ts` for the component tests that mount a webview leaf; the unit tsconfig
     // already includes `**/*.tsx` and inherits `jsx: react-jsx`. Same lane, not a new one.
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
@@ -36,6 +42,16 @@ export default defineConfig({
         'src/engine/sqlBodyParser.ts',
         'src/engine/graphAnalysis.ts',
         'src/engine/graphBuilder.ts',
+        'src/engine/graphGuards.ts',
+        'src/engine/modelBuilder.ts',
+        'src/engine/shared/lineageTrace.ts',
+        'src/engine/shared/sqlIdentifier.ts',
+        'src/engine/shared/sqlMetadata.ts',
+        'src/engine/shared/sqlReader.ts',
+        'src/engine/shared/sqlSpans.ts',
+        'src/engine/shared/sqlStatements.ts',
+        'src/engine/shared/sqlTokens.ts',
+        'src/engine/traceScope.ts',
         'src/engine/shared/sqlRegex.ts',
         'src/engine/shared/nodeIdResolution.ts',
       ],
@@ -48,9 +64,19 @@ export default defineConfig({
       // rather than excusing it, and exists to stop it widening.
       thresholds: {
         '**/src/engine/graphAnalysis.ts': { statements: 98, branches: 88, functions: 100, lines: 100 },
-        '**/src/engine/sqlBodyParser.ts': { statements: 88, branches: 81, functions: 100, lines: 94 },
+        '**/src/engine/sqlBodyParser.ts': WHOLE,
         '**/src/engine/graphBuilder.ts': { statements: 84, branches: 70, functions: 85, lines: 87 },
-        '**/src/engine/shared/sqlRegex.ts': { statements: 100, branches: 100, functions: 100, lines: 100 },
+        '**/src/engine/graphGuards.ts': { statements: 54, branches: 52, functions: 69, lines: 56 },
+        '**/src/engine/modelBuilder.ts': WHOLE,
+        '**/src/engine/traceScope.ts': { statements: 78, branches: 77, functions: 84, lines: 78 },
+        '**/src/engine/shared/lineageTrace.ts': { statements: 62, branches: 58, functions: 77, lines: 65 },
+        '**/src/engine/shared/sqlIdentifier.ts': WHOLE,
+        '**/src/engine/shared/sqlMetadata.ts': WHOLE,
+        '**/src/engine/shared/sqlReader.ts': WHOLE,
+        '**/src/engine/shared/sqlSpans.ts': WHOLE,
+        '**/src/engine/shared/sqlStatements.ts': WHOLE,
+        '**/src/engine/shared/sqlTokens.ts': WHOLE,
+        '**/src/engine/shared/sqlRegex.ts': WHOLE,
         '**/src/engine/shared/nodeIdResolution.ts': { statements: 92, branches: 75, functions: 100, lines: 100 },
       },
     },

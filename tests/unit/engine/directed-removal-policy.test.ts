@@ -4,6 +4,8 @@ import { makeGraph } from '../helpers/testUtils';
 import { analyzeRemoval, type RemovalContext } from '../../../src/engine/graphGuards';
 import { canPruneTraceNode, traceRemovalSides } from '../../../src/engine/traceScope';
 import { TRACE_ALL_LEVELS } from '../../../src/engine/shared/bridgeContract';
+import { NavigationEngine } from '../../../src/ai/sm/smBase';
+import { buildModel } from '../ai-core/helpers/engineFixture';
 
 const graph = (pairs: Array<[string, string]>) => makeGraph(
   [...new Set(pairs.flat())].map(id => ({ id })), pairs,
@@ -24,11 +26,22 @@ describe('shared directed removal policy', () => {
     const result = removal(chain, { visited: new Set(['A', 'B', 'C']) });
     expect(result.rejection).toBeUndefined();
     expect(result.cutIds).toEqual(['D']);
-    expect(result.disconnectedVisited).toEqual([]);
   });
 
   it('stops before a real shared join reached through a surviving arm', () => {
     expect(removal([...chain, ['B', 'X'], ['X', 'D']]).cutIds).toEqual([]);
+    // Votes alike: B's own route to C through table T replaces its prune, so X's is outvoted.
+    const { model, graph } = buildModel({ origin: 'dbo.a', nodes: [...'abtxc'].map(n => ({ id: `dbo.${n}`, type: n === 't' ? 'table' : 'view', columns: [] })),
+      edges: ['ab', 'ax', 'bc', 'bt', 'tc', 'xc'].map(([s, t]) => ({ source: `dbo.${s}`, target: `dbo.${t}`, type: 'body' })) });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    engine.init({ origin: 'dbo.a', question: 'q', analysisMode: 'bb', direction: 'downstream',
+      depthIntent: { upstream: { levels: 0, exactness: 'exact' }, downstream: { levels: 'all', exactness: 'exact' } } });
+    for (let focus = engine.getHopContext().focus_node; focus; focus = engine.getHopContext().focus_node) {
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }],
+        ...(['dbo.b', 'dbo.x'].includes(String(focus.id)) && { prune_neighbors: [{ id: 'dbo.c' }] }) })).toMatchObject({ ok: true });
+      if (focus.id === 'dbo.x') expect(engine.toJSON().engineInternals.pruneBallots).toContainEqual({ nodeId: 'dbo.c', votes: [{ senderId: 'dbo.b', vote: 'keep' }] });
+    }
+    expect(engine.toJSON().removedSet).toEqual([]);
   });
 
   it('cuts D/E after the last diamond arm leaves, even with the earlier arm already removed', () => {
@@ -51,43 +64,25 @@ describe('shared directed removal policy', () => {
     expect(result.cutIds).toEqual(['D']);
   });
 
-  it('stops before visited B and reports its disconnected committed analysis for rejection', () => {
+  it('never cuts visited B although it loses its path: the removal is not refused', () => {
     const result = removal([['A', 'C'], ['C', 'B'], ['B', 'D']]);
-    expect(result.disconnectedVisited).toEqual(['B']);
+    expect(result.rejection).toBeUndefined();
+    expect(result.cutIds).toEqual(['D']);
+  });
+
+  it.each<[string, Partial<RemovalContext>, string]>([
+    ['a visited node other than the current node', { removedAfter: new Set(['B']) }, 'visited'],
+    ['a visited node when currentNodeId is absent', { currentNodeId: undefined, visited: new Set(['A', 'B', 'C']) }, 'visited'],
+    ['the origin, even when it is the current node', { removedAfter: new Set(['A']), currentNodeId: 'A' }, 'origin'],
+    ['an origin missing from the graph', { originId: 'missing' }, 'unknown-node'],
+    ['a removed node missing from the graph', { removedAfter: new Set(['missing']) }, 'unknown-node'],
+    ['a scope without the origin', { scope: new Set(['B', 'C']) }, 'invalid-scope'],
+    ['a removed node outside the scope', { scope: new Set(['A', 'B']) }, 'invalid-scope'],
+    ['a proposal without an earlier removal', { removedBefore: new Set(['X']) }, 'invalid-scope'],
+  ])('refuses %s', (_case, overrides, reason) => {
+    const result = removal(chain, overrides);
+    expect(result.rejection).toBe(reason);
     expect(result.cutIds).toEqual([]);
-  });
-
-  it('refuses removal of a visited node other than the current node', () => {
-    const result = removal(chain, { removedAfter: new Set(['B']), currentNodeId: 'C' });
-    expect(result.rejection).toBe('visited');
-    expect(result.cutIds).toEqual([]);
-  });
-
-  it('permits the visited current node’s self-prune exception', () => {
-    expect(removal(chain, { visited: new Set(['A', 'B', 'C']) }).rejection).toBeUndefined();
-  });
-
-  it('has no visited-node exception when currentNodeId is absent', () => {
-    expect(removal(chain, { currentNodeId: undefined, visited: new Set(['A', 'B', 'C']) }).rejection).toBe('visited');
-  });
-
-  it('protects the origin even if it is the current node', () => {
-    expect(removal(chain, { removedAfter: new Set(['A']), currentNodeId: 'A' }).rejection).toBe('origin');
-  });
-
-  it.each([
-    { originId: 'missing' },
-    { removedAfter: new Set(['missing']) },
-  ])('fails safely for missing graph nodes (%j)', overrides => {
-    expect(removal(chain, overrides).rejection).toBe('unknown-node');
-  });
-
-  it.each([
-    { scope: new Set(['B', 'C']) },
-    { scope: new Set(['A', 'B']) },
-    { removedBefore: new Set(['X']) },
-  ])('refuses an invalid scope/removal proposal (%j)', overrides => {
-    expect(removal(chain, overrides).rejection).toBe('invalid-scope');
   });
 
   it('does not walk outside scope or across an already removed node', () => {
@@ -111,5 +106,25 @@ describe('shared directed removal policy', () => {
     const g = graph(chain);
     expect(canPruneTraceNode(g, 'A', new Set([...g.nodes(), 'missing']), 'missing', ['downstream'])).toEqual({ safe: false, reason: 'not-visible' });
     expect(canPruneTraceNode(g, 'missing', new Set([...g.nodes(), 'missing']), 'C', ['downstream'])).toEqual({ safe: false, reason: 'origin' });
+  });
+
+});
+
+describe('neighbor prune votes', () => {
+  it('resolves at the end of the walk when the other sender lies behind the voted object', () => {
+    // `c` and `d` feed each other: `d` sends to `c`, yet is never dispatched while `c` waits.
+    const { model, graph } = buildModel({ origin: 'dbo.a', nodes: [...'abcd'].map(n => ({ id: `dbo.${n}`, type: 'view', columns: [] })),
+      edges: ['ab', 'bc', 'cd', 'dc'].map(([s, t]) => ({ source: `dbo.${s}`, target: `dbo.${t}`, type: 'body' })) });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    engine.init({ origin: 'dbo.a', question: 'q', analysisMode: 'bb', direction: 'downstream',
+      depthIntent: { upstream: { levels: 0, exactness: 'exact' }, downstream: { levels: 'all', exactness: 'exact' } } });
+    const hops: string[] = [];
+    for (let focus = engine.getHopContext().focus_node; focus; focus = engine.getHopContext().focus_node) {
+      hops.push(String(focus.id));
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }],
+        ...(focus.id === 'dbo.b' && { prune_neighbors: [{ id: 'dbo.c' }] }) })).toMatchObject({ ok: true });
+    }
+    expect(hops).toEqual(['dbo.a', 'dbo.b']);
+    expect([...engine.toJSON().removedSet].sort()).toEqual(['dbo.c', 'dbo.d']);
   });
 });

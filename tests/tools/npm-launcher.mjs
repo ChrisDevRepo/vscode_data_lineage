@@ -5,9 +5,8 @@ import path from 'node:path';
 export const nodeBin = process.env.npm_node_execpath || process.execPath;
 
 /**
- * Resolves a tool's CLI entry point (`npm` -> `npm-cli.js`) to an absolute path.
+ * Resolves npm's CLI entry point (`npm-cli.js`) to an absolute path.
  *
- * @param {'npm' | 'npx'} tool - Which npm-family launcher to locate.
  * @returns {string | null} Absolute path, or `null` when no known layout matches.
  *
  * @remarks
@@ -16,8 +15,8 @@ export const nodeBin = process.env.npm_node_execpath || process.execPath;
  * fallbacks cover a direct `node tests/tools/<script>.mjs` invocation, where install layouts differ:
  * Windows keeps npm beside `node.exe`, POSIX puts it under `<prefix>/lib/node_modules`.
  */
-function resolveNpmCli(tool) {
-  const cliFile = `${tool}-cli.js`;
+function resolveNpmCli() {
+  const cliFile = 'npm-cli.js';
   const fromEnv = process.env.npm_execpath;
   if (fromEnv) {
     const beside = path.join(path.dirname(fromEnv), cliFile);
@@ -32,17 +31,16 @@ function resolveNpmCli(tool) {
 }
 
 /**
- * Builds a `{ cmd, args }` spawn descriptor for npm or npx, preferring the portable form.
+ * Builds a `{ cmd, args }` spawn descriptor for npm, preferring the portable form.
  *
- * @param {'npm' | 'npx'} tool - Which npm-family launcher to invoke.
- * @param {readonly string[]} args - Arguments to pass to it.
+ * @param {readonly string[]} args - Arguments to pass to npm.
  * @returns {{ cmd: string, args: string[], viaShim: boolean }} Spawn descriptor; `viaShim` marks
  *   the degraded fallback so callers can report *how* a failure happened.
  *
  * @remarks Falls back to the PATH launcher only when no supported CLI layout can be resolved.
  */
-export function npmCommand(tool, args) {
-  const cli = resolveNpmCli(tool);
+export function npmCommand(args) {
+  const cli = resolveNpmCli();
   if (cli) return { cmd: nodeBin, args: [cli, ...args], viaShim: false };
-  return { cmd: tool, args: [...args], viaShim: true };
+  return { cmd: 'npm', args: [...args], viaShim: true };
 }

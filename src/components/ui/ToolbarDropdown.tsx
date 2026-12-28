@@ -10,7 +10,7 @@ interface ToolbarDropdownProps {
   /** When true, shows the blue filter-active dot on the trigger. */
   isNarrowed?: boolean;
   icon: ReactNode;
-  /** Tailwind width class of the floating panel; narrowed to classes Tailwind emitted. */
+  /** Tailwind width class of the panel; limited to classes Tailwind emits. */
   panelWidth: 'w-56' | 'w-96';
   ariaLabel: string;
   /** When true, the trigger renders disabled and never opens the panel. */
@@ -18,7 +18,7 @@ interface ToolbarDropdownProps {
   /** Trigger tooltip in place of {@link tooltipContent} while {@link disabled}. */
   disabledReason?: string;
   panelClassName?: string;
-  /** Rows and controls for the panel body; positioning and dismissal are not their concern. */
+  /** Panel body; positioning and dismissal are handled by the frame. */
   children: ReactNode;
 }
 

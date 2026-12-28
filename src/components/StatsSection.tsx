@@ -72,10 +72,7 @@ function hasDetail(col: ColumnStats): boolean {
   return col.min !== undefined || col.minLength !== undefined;
 }
 
-/**
- * Labeled key-value grid for expanded column detail; every metric has a plain English label, no
- * abbreviations.
- */
+/** Labeled key-value grid for expanded column detail. */
 function DetailGrid({ col, rowCount }: { col: ColumnStats; rowCount: number }) {
   const pairs: Array<{ label: string; value: string }> = [];
 
@@ -132,7 +129,7 @@ function DetailGrid({ col, rowCount }: { col: ColumnStats; rowCount: number }) {
 
 type SortKey = 'ordinal' | 'name' | 'null' | 'distinct';
 
-/** Attach original index so we can restore ordinal sort. */
+/** Keeps the original position so the ordinal sort can be restored. */
 type IndexedCol = ColumnStats & { _idx: number };
 
 function sortColumns(cols: IndexedCol[], key: SortKey, dir: 'asc' | 'desc'): IndexedCol[] {
@@ -193,11 +190,10 @@ function StatsResults({ stats, mode }: {
   }, []);
 
   const toggleAll = useCallback(() => {
-    setExpandedAll(prev => {
-      if (!prev) setExpandedCols(new Set());
-      return !prev;
-    });
-  }, []);
+    const next = !expandedAll;
+    setExpandedAll(next);
+    if (next) setExpandedCols(new Set());
+  }, [expandedAll]);
 
   const { profiled, skipped } = useMemo(() => {
     const p: IndexedCol[] = [];
@@ -223,19 +219,21 @@ function StatsResults({ stats, mode }: {
     <div className="text-xs" style={{ color: 'var(--ln-fg)' }}>
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-2" style={{ color: 'var(--ln-fg-muted)' }}>
         <span className="font-mono" style={{ color: 'var(--ln-fg)', fontWeight: 600, fontSize: '0.8rem' }}>
-          {stats.rowCount.toLocaleString()} rows
+          {stats.rowCount.toLocaleString()} rows read
         </span>
         <span>·</span>
         <span>{profiled.length} of {stats.columns.length} profiled</span>
         <span>·</span>
-        {stats.sampled && stats.samplePercent !== undefined ? (
+        {stats.sampled ? (
           <span style={{ color: 'var(--ln-warning-fg)', fontWeight: 500 }}>
-            Sampled {stats.samplePercent}%
+            {stats.sampleLimit !== undefined
+              ? `Sample limit ${stats.sampleLimit.toLocaleString()} rows · Total unknown`
+              : `Sample target ${stats.samplePercent}% · Estimated total: ${stats.estimatedRowCount.toLocaleString()} rows`}
           </span>
         ) : (
           <span>Full scan</span>
         )}
-        {isStandard && (
+        {isStandard && stats.rowCount > 0 && (
           <>
             <span>·</span>
             <span
@@ -251,7 +249,7 @@ function StatsResults({ stats, mode }: {
         )}
       </div>
 
-      <table role="table" className="font-medium" style={{ display: 'block' }}>
+      {stats.rowCount > 0 && <table role="table" className="font-medium" style={{ display: 'block' }}>
         <thead style={{ display: 'block', borderBottom: '1px solid var(--ln-border)', paddingBottom: 4 }}>
           <tr role="row" style={{ display: 'grid', gridTemplateColumns: GRID_COLS, gap: '0 6px' }}>
             <th
@@ -341,18 +339,18 @@ function StatsResults({ stats, mode }: {
                 </td>
                 <td role="cell" className="font-mono" style={{ ...cellClip, textAlign: 'right' }}>
                   {col.distinctCount.toLocaleString()}
-                  <UniquenessIndicator value={col.uniqueness} distinctCount={col.distinctCount} />
+                  <UniquenessIndicator value={col.uniqueness} distinctCount={col.distinctCount} allNull={col.nullCount === stats.rowCount} />
                 </td>
               </tr>
 
-              {/* Detail — labeled key-value grid (standard mode, collapsible) */}
+              {/* Collapsible detail grid, standard mode only */}
               {showDetail && (
                 <tr role="row" style={{ display: 'block' }}>
                   <td role="cell" colSpan={4} style={{ display: 'block' }}><DetailGrid col={col} rowCount={stats.rowCount} /></td>
                 </tr>
               )}
 
-              {/* Completeness bar — only shown when column has actual nulls */}
+              {/* Shown only when the column has nulls */}
               {col.completeness < 1.0 && (
                 <tr role="row" style={{ display: 'block' }}>
                   <td role="cell" colSpan={4} className="flex items-center" style={{ paddingBottom: 3 }}>
@@ -370,9 +368,9 @@ function StatsResults({ stats, mode }: {
             </tbody>
           );
         })}
-      </table>
+      </table>}
 
-      {skipped.length > 0 && (
+      {stats.rowCount > 0 && skipped.length > 0 && (
         <div style={{ marginTop: 8 }}>
           <div className="text-xs" style={{
             color: 'var(--ln-fg-dim)',

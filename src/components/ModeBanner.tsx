@@ -25,9 +25,8 @@ const VARIANT_CLASS: Record<BannerVariant, string> = {
 };
 
 /**
- * Banner at the top of the canvas showing the active graph mode (Trace, Analysis, AI): a summary of
- * the operation, mode-specific actions via `extraControls`, and the standard flow for saving the
- * view as a named bookmark.
+ * Canvas banner for the active mode (Trace, Analysis, AI): a summary, mode actions via
+ * `extraControls`, and the save-as-bookmark flow.
  */
 export const ModeBanner = memo(function ModeBanner({
   variant,
@@ -55,22 +54,24 @@ export const ModeBanner = memo(function ModeBanner({
   }
 
   return (
-    <div className={`ln-mode-banner ${VARIANT_CLASS[variant]} px-3 py-1.5 flex items-center gap-3`}>
-      <svg
-        className="ln-mode-banner__icon w-5 h-5 shrink-0"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={1.5}
-      >
-        <path strokeLinecap="round" strokeLinejoin="round" d={icon} />
-      </svg>
+    <div className={`ln-mode-banner ${VARIANT_CLASS[variant]} px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1`}>
+      <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
+        <svg
+          className="ln-mode-banner__icon w-5 h-5 shrink-0"
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth={1.5}
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d={icon} />
+        </svg>
 
-      <span className="text-xs font-semibold ln-text whitespace-nowrap">{title}</span>
-      <span className="text-xs ln-text-muted">·</span>
-      <span className="text-xs ln-text-muted truncate">{subtitle}</span>
+        <span className="text-xs font-semibold ln-text whitespace-nowrap">{title}</span>
+        <span className="text-xs ln-text-muted">·</span>
+        <span className="text-xs ln-text-muted truncate">{subtitle}</span>
+      </div>
 
-      <div className="flex items-center gap-2 ml-auto shrink-0">
+      <div className="flex flex-wrap items-center justify-end gap-2 ml-auto max-w-full">
         {extraControls}
         {extraControls && onSaveAsBookmark && !saving && (
           <div className="w-px h-4 ln-divider" />

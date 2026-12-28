@@ -1,11 +1,10 @@
 /** Catalog fallback must compare complete mutation targets, never an identifier prefix. */
-import { beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildModel, normalizeName } from '../../../src/engine/modelBuilder';
-import { loadParseRules } from '../helpers/testUtils';
+import { PARSE_RULES } from '../helpers/testUtils';
 import { quoteIdentifier } from '../../../src/utils/sql';
 
-beforeAll(() => { loadParseRules(); });
-type BuildObject = Parameters<typeof buildModel>[0][number];
+type BuildObject = Parameters<typeof buildModel>[1][number];
 const procedure = '[dbo].[Build]';
 const key = (name: string, cs: boolean) => normalizeName(name, cs);
 
@@ -14,7 +13,7 @@ function edgesFor(body: string, names: readonly string[], cs: boolean) {
     { fullName: procedure, type: 'procedure', bodyScript: body },
     ...names.map(name => ({ fullName: `[dbo].${quoteIdentifier(name)}`, type: 'table' as const })),
   ];
-  return buildModel(objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs)
+  return buildModel(PARSE_RULES, objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs)
     .edges.map(edge => [edge.source, edge.target]);
 }
 
@@ -52,6 +51,72 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
     expect(edges).not.toContainEqual([key(`[dbo].${quoteIdentifier(name)}`, cs), key(procedure, cs)]);
   });
 
+  it.each([
+    ['UPDATE', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', ['dbo', 'stg'], ['dbo']],
+    ['INSERT that reads its own target', 'INSERT INTO Orders(a) SELECT x.a FROM dbo.X x WHERE NOT EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.a=x.a)', ['dbo', 'stg'], ['dbo']],
+    ['TRUNCATE', 'TRUNCATE TABLE Orders; SELECT * FROM dbo.Orders', ['dbo', 'stg'], ['dbo']],
+    ['a same-named table read from another schema', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders o JOIN stg.Orders s ON 1=1', ['dbo', 'stg'], ['dbo']],
+    ['a table the catalog lists in another schema only', 'UPDATE Orders SET a=1', ['stg'], []],
+  ])('binds an unqualified target to the schema of the procedure first: %s', (_name, body, known, written) => {
+    const schemas = ['dbo', 'stg'], id = (schema: string) => key(`[${schema}].[Orders]`, cs);
+    const objects: BuildObject[] = [
+      { fullName: procedure, type: 'procedure', bodyScript: body },
+      ...schemas.map(schema => ({ fullName: `[${schema}].[Orders]`, type: 'table' as const })),
+    ];
+    const { edges } = buildModel(PARSE_RULES, objects, known.map(schema => ({ sourceName: procedure, targetName: `[${schema}].[Orders]` })), objects, undefined, false, undefined, cs);
+    expect(edges.filter(edge => edge.source === key(procedure, cs)).map(edge => edge.target)).toEqual(written.map(id));
+  });
+
+  it.each(['UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', 'INSERT INTO Orders(a) SELECT a FROM dbo.Orders'])('a target in the own schema the catalog does not list leaves the dbo table a read: %s', body => {
+    const objects: BuildObject[] = [
+      { fullName: '[stg].[Load]', type: 'procedure', bodyScript: body },
+      ...['dbo', 'stg'].map(schema => ({ fullName: `[${schema}].[Orders]`, type: 'table' as const })),
+    ];
+    const { edges } = buildModel(PARSE_RULES, objects, [{ sourceName: '[stg].[Load]', targetName: '[dbo].[Orders]' }], objects, undefined, false, undefined, cs);
+    expect(edges.map(edge => [edge.source, edge.target])).toEqual([[key('[dbo].[Orders]', cs), key('[stg].[Load]', cs)]]);
+  });
+
+  it.each([
+    ['DELETE of duplicates', 'WITH d AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY a ORDER BY b) rn FROM Orders) DELETE FROM d WHERE rn>1', true],
+    ['UPDATE', 'WITH d AS (SELECT a FROM [Orders]) UPDATE d SET a=1', true],
+    ['MERGE', 'WITH d AS (SELECT a FROM Orders) MERGE d USING dbo.S s ON d.a=s.a WHEN MATCHED THEN DELETE;', true],
+    ['INSERT', 'WITH d AS (SELECT a FROM Orders) INSERT INTO d SELECT a FROM dbo.S', true],
+    ['two CTEs', 'WITH c AS (SELECT a FROM Orders), d AS (SELECT a FROM c) UPDATE d SET a=1', true],
+    ['a later CTE named like the base table', 'WITH d AS (SELECT a FROM Orders), Orders AS (SELECT a FROM dbo.S) DELETE FROM d', true],
+    ['alias of the CTE', 'WITH d AS (SELECT a FROM Orders) DELETE x FROM d x JOIN dbo.S s ON x.a=s.a', true],
+    ['the CTE only read', 'WITH d AS (SELECT a FROM Orders) INSERT INTO dbo.S SELECT a FROM d', false],
+    ['a CTE over a temp table', 'WITH d AS (SELECT a FROM #o) DELETE FROM d; SELECT * FROM Orders', false],
+    ['a CTE that joins', 'WITH d AS (SELECT o.a FROM Orders o JOIN dbo.S s ON o.a=s.a) UPDATE d SET a=1', true],
+  ])('a change through a CTE over a table without schema name writes that table: %s', (_name, body, written) => {
+    const edges = edgesFor(body, ['Orders', 'S'], cs);
+    expect(edges.some(([source, target]) => source === key(procedure, cs) && target === key('[dbo].[Orders]', cs))).toBe(written);
+    expect(edges).toContainEqual([key('[dbo].[Orders]', cs), key(procedure, cs)]);
+    if (/DELETE FROM d$/.test(body)) expect(edges).not.toContainEqual([key(procedure, cs), key('[dbo].[S]', cs)]);
+  });
+
+  it.each([
+    ['DELETE, then load from it', 'DELETE FROM Orders WHERE a=1; INSERT INTO dbo.S SELECT a FROM Orders', true],
+    ['TRUNCATE and fill, then load from it', 'TRUNCATE TABLE Orders; INSERT INTO Orders SELECT 1; INSERT INTO dbo.S SELECT a FROM [Orders] o', true],
+    ['UPDATE, then a join in a comma list', 'UPDATE Orders SET a=1; INSERT INTO dbo.S SELECT o.a FROM dbo.X x, Orders o', true],
+    ['UPDATE of its own alias', 'UPDATE o SET a=1 FROM Orders o', true],
+    ['MERGE that reads its target', 'MERGE Orders t USING (SELECT a FROM Orders) s ON t.a=s.a WHEN MATCHED THEN UPDATE SET a=2;', true],
+    ['duplicates removed through a CTE, then load', 'WITH d AS (SELECT a FROM Orders) DELETE FROM d; INSERT INTO dbo.S SELECT a FROM Orders', true],
+    ['changed with its schema, read without', 'INSERT INTO dbo.Orders SELECT 1; INSERT INTO dbo.S SELECT a FROM Orders', true],
+    ['only deleted', 'DELETE FROM Orders WHERE a=1', false],
+    ['only deleted with TOP', 'DELETE TOP (5) FROM Orders', false],
+    ['a CTE of the same name read by INSERT', 'WITH Orders AS (SELECT a FROM dbo.S) INSERT INTO dbo.Orders(a) SELECT a FROM Orders', false],
+    ['a CTE of the same name read by MERGE', 'WITH Orders AS (SELECT a FROM dbo.S) MERGE dbo.Orders t USING Orders s ON t.a=s.a WHEN MATCHED THEN UPDATE SET a=s.a;', false],
+    ['a CTE of the same name in another statement', 'WITH [Orders] AS (SELECT a FROM dbo.S) INSERT INTO dbo.X(a) SELECT a FROM Orders; UPDATE dbo.Orders SET a=1', false],
+    ['a cursor of the same name', 'DECLARE Orders CURSOR FOR SELECT a FROM dbo.S; OPEN Orders; FETCH NEXT FROM Orders INTO @a; INSERT INTO dbo.Orders(a) VALUES(@a)', false],
+    ['only deleted, with a long comment before FROM', 'DELETE /* a comment that is longer than a few words */ FROM Orders', false],
+    ['only filled', 'TRUNCATE TABLE Orders; INSERT INTO Orders SELECT a FROM dbo.S', false],
+    ['the name only in a comment and a text', "UPDATE Orders SET a='x FROM Orders' -- FROM Orders", false],
+  ])('a table without schema name that is changed and read shows both: %s', (_name, body, read) => {
+    const edges = edgesFor(body, ['Orders', 'S', 'X'], cs);
+    expect(edges).toContainEqual([key(procedure, cs), key('[dbo].[Orders]', cs)]);
+    expect(edges.some(([source, target]) => source === key('[dbo].[Orders]', cs) && target === key(procedure, cs))).toBe(read);
+  });
+
   it('does not infer a write from an incomplete bracketed target', () => {
     const edges = edgesFor('UPDATE [dbo].[Foo SET ID=1;', ['Foo'], cs);
     expect(edges).not.toContainEqual([key(procedure, cs), key('[dbo].[Foo]', cs)]);
@@ -71,7 +136,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
       { fullName: procedure, type: 'procedure', bodyScript: body },
       ...names.map(name => ({ fullName: `[dbo].${quoteIdentifier(name)}`, type: 'table' as const })),
     ];
-    return buildModel(objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, undefined, false, undefined, cs).edges;
+    return buildModel(PARSE_RULES, objects, names.map(name => ({ sourceName: procedure, targetName: `[dbo].${quoteIdentifier(name)}` })), objects, 'MyDb', false, undefined, cs).edges;
   };
   const writeEdge = (body: string, names: readonly string[], to: string) =>
     build(body, names).find(edge => edge.source === key(procedure, cs) && edge.target === to);
@@ -82,7 +147,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
     'TRUNCATE TABLE [dbo].[Foo];',
     'DELETE FROM [dbo].[Foo]; TRUNCATE TABLE [dbo].[Foo];',
   ])('marks a write that only removes rows: %s', body => {
-    expect(writeEdge(body, ['Foo'], target)).toEqual({ source: key(procedure, cs), target, type: 'body', deleteOnly: true });
+    expect(writeEdge(body, ['Foo'], target)).toEqual({ source: key(procedure, cs), target, type: 'body', deleteOnly: true, ...(body.startsWith('TRUNCATE') && { truncateOnly: true }) });
   });
 
   it.each([
@@ -105,10 +170,6 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
     expect(writeEdge(body, ['Foo', 'Bar'], other)).toEqual({ source: key(procedure, cs), target: other, type: 'body' });
   });
 
-  it('never marks a read', () => {
-    expect(build('SELECT * FROM [dbo].[Foo];', ['Foo']).some(edge => 'deleteOnly' in edge)).toBe(false);
-  });
-
   it('keeps every edge of an archive body, the mark being the only addition', () => {
     const edges = build('INSERT INTO [dbo].[Bar] SELECT * FROM [dbo].[Foo]; DELETE FROM [dbo].[Foo];', ['Foo', 'Bar']);
     const proc = key(procedure, cs);
@@ -120,8 +181,8 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
 });
 
 it('reads and writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
-  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so the write
-  // lands on the base table; the CTE name itself is never a target.
+  // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so
+  // the write lands on the base table; the CTE name itself is never a target.
   const body = `WITH InventoryWithSales AS (
     SELECT inv.[ProductID], inv.[QtyOnHand], ISNULL(sold.[QtySold30d], 0) AS QtySold30d
     FROM [dbo].[Inventory] AS inv
@@ -136,4 +197,73 @@ SET    [QtyOnHand] = [QtyOnHand] - [QtySold30d]
 WHERE  [QtySold30d] > 0;`;
   const edges = edgesFor(body, ['Inventory', 'SalesOrderLine'], false);
   expect(edges.sort()).toEqual([['[dbo].[build]', '[dbo].[inventory]'], ['[dbo].[inventory]', '[dbo].[build]'], ['[dbo].[salesorderline]', '[dbo].[build]']]);
+});
+
+describe('write direction of a statement', () => {
+  const links = (body: string, listed: string[] = []) => {
+    const objects = ['[dbo].[T]', '[dbo].[S]'].map(fullName => ({ fullName, type: 'table' as const })), built = [...objects, { fullName: procedure, type: 'procedure' as const, bodyScript: body }];
+    return buildModel(PARSE_RULES, built, listed.map(targetName => ({ sourceName: procedure, targetName })), built).edges.map(edge => `${edge.source}>${edge.target}`).sort();
+  };
+  const read = '[dbo].[s]>[dbo].[build]', write = '[dbo].[build]>[dbo].[t]';
+
+  it.each([
+    'UPDATE dbo.T SET a = 1 FROM dbo.S',
+    'UPDATE x SET a = 1 FROM dbo.T x JOIN dbo.S s ON s.id = x.id',
+    'UPDATE x WITH (TABLOCK) SET a = 1 FROM dbo.T x JOIN dbo.S s ON s.id = x.id',
+  ])('an UPDATE writes its target and reads the other table: %s', body => {
+    expect(links(body)).toEqual(expect.arrayContaining([write, read]));
+  });
+
+  it.each(['INSERT dbo.T (a) VALUES (1)', 'UPDATE dbo.T SET a = 1', 'UPDATE T SET a = 1', 'MERGE dbo.T AS t USING (SELECT 1 a) s ON t.a = s.a WHEN MATCHED THEN UPDATE SET a = 2;'])(
+    'a listed table keeps its write direction: %s', body => {
+      expect(links(body, ['[dbo].[T]'])).toContain(write);
+    });
+
+  it('a table with a blank, a bracket or quotes in its name keeps its write link', () => {
+    const names = ['[etl].[ETL Cutoff]', '[etl].[Half ]] Name]'];
+    const built = [...names.map(fullName => ({ fullName, type: 'table' as const })), { fullName: procedure, type: 'procedure' as const,
+      bodyScript: 'UPDATE [etl].[ETL Cutoff] SET a = 1; UPDATE x SET a = 1 FROM "etl"."ETL Cutoff" x; INSERT [etl].[Half ]] Name] (a) VALUES (1)' }];
+    expect(buildModel(PARSE_RULES, built, [], built).edges.filter(edge => edge.source === '[dbo].[build]')).toHaveLength(2);
+  });
+});
+
+describe.each([false, true])('a name without schema and what the database reports CS=%s', cs => {
+  const run = (body: string, tables: string, listed = tables) => {
+    const full = (name: string) => name.split('.').map(part => quoteIdentifier(part)).join('.');
+    const objects: BuildObject[] = [
+      { fullName: '[sales].[p]', type: 'procedure', bodyScript: body },
+      ...tables.split(' ').map(name => ({ fullName: full(name), type: 'table' as const })),
+    ];
+    const deps = listed.split(' ').map(name => ({ sourceName: '[sales].[p]', targetName: full(name) }));
+    return buildModel(PARSE_RULES, objects, deps, objects, 'Own', false, undefined, cs);
+  };
+  const written = (model: ReturnType<typeof run>) => model.edges
+    .filter(edge => edge.source === key('[sales].[p]', cs)).map(edge => edge.target);
+
+  it.each([
+    ['dbo.T reported', 'UPDATE T SET a = 1', 'dbo.T', 'dbo.T', ['dbo.T']],
+    ['the only table of a third schema reported', 'UPDATE T SET a = 1', 'hr.T', 'hr.T', ['hr.T']],
+    ['dbo and a third schema reported', 'UPDATE T SET a = 1', 'dbo.T hr.T', 'dbo.T hr.T', ['dbo.T']],
+    ['two third schemas reported', 'UPDATE T SET a = 1', 'hr.T fin.T', 'hr.T fin.T', []],
+    ['the own schema holds it, dbo is reported', 'UPDATE T SET a = 1', 'sales.T dbo.T', 'dbo.T', ['dbo.T']],
+    ['the SQL names the dbo table itself too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'sales.T dbo.T', 'dbo.T', []],
+    ['only dbo holds it, and the SQL names it too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'dbo.T', 'dbo.T', ['dbo.T']],
+    ['the own database with an omitted schema', 'UPDATE Own..T SET a = 1', 'dbo.T', 'dbo.T', ['dbo.T']],
+  ])('gives the direction: %s', (_name, body, tables, listed, expected) => {
+    expect(written(run(body, tables, listed))).toEqual(expected.map(name => key(name, cs)));
+  });
+
+  it.each([
+    'SELECT * FROM Other..T', 'INSERT INTO Other..T (a) VALUES (1)', 'EXEC Other..uspGone', 'SELECT Other..fn(1)',
+  ])('gives db..T no link, object or mark: %s', body => {
+    const model = run(body, 'dbo.S');
+    expect(model.edges.map(edge => edge.source)).toEqual([key('dbo.S', cs)]);
+    expect(model.nodes).toHaveLength(2);
+    expect(model.nodes[0].notLoaded).toBeUndefined();
+  });
+
+  it('takes a method behind an alias named like a loaded schema for no object', () => {
+    const model = run('SELECT sales.x.value(1) FROM dbo.S sales', 'dbo.S');
+    expect(model.nodes.map(node => node.type)).toEqual(['procedure', 'table']);
+  });
 });

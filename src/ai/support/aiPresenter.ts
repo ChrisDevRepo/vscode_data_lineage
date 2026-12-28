@@ -1,10 +1,8 @@
-/**
- * Projects internal lineage models into compact model-facing payloads. No VS Code dependencies or
- * domain decisions; tool handlers share these projections so field naming and compaction stay
- * consistent.
- */
-import type { LineageEdge, LineageNode, ColumnDef, SchemaInfo, NeighborIndex, ForeignKeyInfo } from '../../engine/types';
+/** Projects lineage models into compact model-facing payloads with consistent field names. */
+import { columnFacts } from '../../engine/shared/columnFacts';
+import { keyEnforcement, type LineageEdge, type LineageNode, type ColumnDef, type SchemaInfo, type NeighborIndex, type ForeignKeyInfo } from '../../engine/types';
 import type { SerializedFilterState } from '../../engine/projectStore';
+import type { HopKeys, KeySuffix } from '../sm/smTypes';
 
 
 /** Prunes null, undefined, false, empty strings and empty arrays from a record (shallow copy). */
@@ -21,11 +19,9 @@ const EDGE_TYPE_MAP: Record<string, string> = { body: 'read', exec: 'exec' };
 const NULLABLE_VALUES = new Set(['true', 'True', 'NULL']);
 
 /**
- * Standardizes internal edge types into the AI-facing nomenclature ('read', 'write', 'delete',
- * 'exec'). `LineageEdge.type` records provenance (`body` vs `exec`), never direction: the engine
- * orders a `body` edge's endpoints by write-vs-read but discards the verb. Only a procedure emits
- * an outbound `body` edge for a mutation; every other `body` source is a read. A write marked
- * `deleteOnly` is a `delete`: it removes rows and supplies no data.
+ * Maps internal edge types to the AI-facing 'read', 'write', 'delete' or 'exec'. `LineageEdge.type`
+ * is provenance, not direction: only a procedure's outbound `body` edge is a mutation, and a
+ * `deleteOnly` write supplies no data.
  */
 export function edgeApiType(edge: Pick<LineageEdge, 'type' | 'deleteOnly'>, sourceNodeType: string): string {
   if (edge.type === 'body' && sourceNodeType === 'procedure') return edge.deleteOnly ? 'delete' : 'write';
@@ -40,8 +36,8 @@ type PresentableNode = Pick<LineageNode, 'id' | 'schema' | 'name' | 'type'> & {
 };
 
 /**
- * Optional context that lets {@link presentNode} serve a node's `in`/`out` neighbor split in the
- * shape `buildHopFocusNode` uses for the hop_context route, instead of only the scalar `deg`.
+ * Optional context that lets {@link presentNode} serve a node's `in`/`out` neighbor split instead
+ * of only the scalar `deg`.
  */
 export type NodeNeighborSplitContext = {
   /** Full node lookup, needed to resolve each neighbor id to its schema/name/type. */
@@ -51,12 +47,8 @@ export type NodeNeighborSplitContext = {
 };
 
 /**
- * Transforms a database node into a compact, token-optimized record. Keys are abbreviated
- * (`s`=schema, `n`=name, `t`=type, `deg`=degree). `deg` alone cannot answer "which side", so
- * `splitContext` (with a `neighborIndex` entry) adds `in`/`out` neighbor arrays in the shape
- * `buildHopFocusNode` emits; omitted elsewhere so the payload only grows where requested.
- *
- * @param neighborIndex - Optional index to calculate connection density (degree).
+ * Compact node record with abbreviated keys (`s`, `n`, `t`, `deg`). `in`/`out` arrays appear only
+ * when `splitContext` and a `neighborIndex` entry are given, since `deg` cannot say which side.
  */
 export function presentNode(
   node: PresentableNode,
@@ -86,23 +78,21 @@ export function presentNode(
 }
 
 /**
- * Transforms a column definition into a compact record for `getObjectDetail`, abbreviating
- * constraints (`nl`=nullable, `pk`=primary key, `uq`=unique, `ck`=check).
+ * Abbreviated {@link columnFacts} for `getObjectDetail`. A fact the model does not declare is
+ * omitted, never invented.
  */
 export function presentColumn(col: ColumnDef): Record<string, unknown> {
-  return strip({
-    n:  col.name,
-    t:  col.type,
-    nl: col.nullable  || undefined,
-    pk: col.pkOrdinal ?? undefined,
-    uq: col.unique    || undefined,
-    ck: col.check     || undefined,
-  });
+  const f = columnFacts(col);
+  return {
+    ...strip({ n: f.name, t: f.type }),
+    ...(f.nullable !== undefined && { nl: f.nullable }),
+    ...strip({ pk: f.pk, uq: f.unique, ck: f.check, ex: f.extra, computed_as: f.computedExpression, default: f.defaultExpression }),
+  };
 }
 
 /**
- * Generates a single-line column summary, `[Name] [Type], [Nullable], [Constraints]`, for "Hop
- * Context", where the AI reads natural language lists more effectively than dense JSON arrays.
+ * One-line column summary for "Hop Context"; models read prose lists better than dense JSON. Keys
+ * are absent: a mark per column cannot express a composite key ({@link presentKeys}).
  */
 export function presentColumnCompact(col: ColumnDef): string {
   const parts = [col.name];
@@ -110,17 +100,45 @@ export function presentColumnCompact(col: ColumnDef): string {
     parts.push('COMPUTED');
     return parts.join(' ');
   }
-  if (col.type) parts.push(col.type);
-  parts.push(NULLABLE_VALUES.has(col.nullable ?? '') ? 'nullable' : 'not null');
-  if (col.pkOrdinal) parts.push('PK');
-  if (col.unique) parts.push('UQ');
+  if (columnFacts(col).type) parts.push(col.type);
+  const nullable = NULLABLE_VALUES.has(col.nullable ?? '');
+  if (col.nullable) parts.push(nullable ? 'nullable' : 'not null');
   if (col.check) parts.push('CK');
+  if (col.extra === 'IDENTITY') parts.push(col.extra);
+  if (col.defaultExpression) parts.push(`DEFAULT ${col.defaultExpression}`);
+  else if (nullable && col.defaultExpression === undefined) parts.push('no DEFAULT');
   return parts.join(', ');
 }
 
 /** Summarizes a Foreign Key in a compact "pointer" format, `ColumnA, ColumnB → Schema.Table`. */
 export function presentFkCompact(fk: { columns: string[]; refSchema: string; refTable: string }): string {
   return `${fk.columns.join(', ')} → ${fk.refSchema}.${fk.refTable}`;
+}
+
+const KEY_SUFFIX = {
+  enforced: '', not_enforced: '_not_enforced', unknown: '_enforcement_unknown',
+} as const satisfies Record<ReturnType<typeof keyEnforcement>, KeySuffix>;
+
+/**
+ * A table's declared keys as complete column lists: `primary_key` in key order, one `unique` list
+ * per constraint or index (a filtered index ends with its `WHERE …`), `foreign_keys` compact. An
+ * absent key has no field; a key not known to be enforced says so in its name.
+ *
+ * @param fks - The foreign keys to serve; the caller keeps those whose tables the hop shows.
+ * @param dbPlatform - The model's platform label.
+ */
+export function presentKeys(
+  columns: readonly ColumnDef[] | undefined, uniqueKeys: string[][] | undefined, fks: readonly ForeignKeyInfo[],
+  dbPlatform: string | undefined,
+): HopKeys {
+  const suffix = KEY_SUFFIX[keyEnforcement(dbPlatform)];
+  const primaryKey = columns?.filter(col => col.pkOrdinal)
+    .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!).map(col => col.name);
+  return {
+    ...(primaryKey?.length && { [`primary_key${suffix}`]: primaryKey }),
+    ...(uniqueKeys?.length && { [`unique${suffix}`]: uniqueKeys }),
+    ...(fks.length > 0 && { [`foreign_keys${suffix}`]: fks.map(presentFkCompact) }),
+  };
 }
 
 /** Maps a node's foreign keys to the snake_case model-facing shape; `undefined` without `fks`. */
@@ -137,10 +155,7 @@ export function presentForeignKeys(
   }));
 }
 
-/**
- * Transforms schema-level statistics into a compact record (node and type counts); used in
- * `getContext` for a bird's-eye view of the database structure.
- */
+/** Compact schema statistics (node and type counts) for `getContext`. */
 export function presentSchema(schema: SchemaInfo): Record<string, unknown> {
   return strip({
     name: schema.name,
@@ -154,14 +169,8 @@ export function presentSchema(schema: SchemaInfo): Record<string, unknown> {
 }
 
 /**
- * Presents a neighboring node and its relationship to the focus object, for the
- * `upstream`/`downstream` arrays in `getObjectDetail`. Includes the edge type to distinguish data
- * flow from execution flow.
- *
- * @param nid - The neighbor's id.
- * @param originId - The id of the object being inspected.
- * @param nodeMap - Global lookup for node metadata.
- * @param edgeMap - Global lookup for edge metadata.
+ * A neighbor and its edge type for `getObjectDetail`'s upstream/downstream arrays. The edge type
+ * separates data flow from execution flow.
  */
 export function presentNeighbor(
   nid: string,
@@ -182,20 +191,21 @@ export function presentNeighbor(
 }
 
 /**
- * Compresses the current UI filter state for AI consumption: large ID allow-lists become counts,
- * saving tokens while still showing the user's focus.
+ * Compact UI filter state. The applied bookmark is not a filter member; its object count rides
+ * here as `bookmark_nodes`, for awareness only.
  */
-export function presentFilter(filter: SerializedFilterState): Record<string, unknown> {
-  const bookmarkCount = filter.allowlistNodeIds?.length;
-  return strip({
-    schemas:           filter.schemas.length > 0 ? filter.schemas : undefined,
-    types:             filter.types.length > 0 ? filter.types : undefined,
-    searchTerm:        filter.searchTerm        || undefined,
-    hideIsolated:      filter.hideIsolated       || undefined,
-    focusSchemas:      filter.focusSchemas?.length > 0 ? filter.focusSchemas : undefined,
-    showExternalRefs:  filter.showExternalRefs   || undefined,
-    externalRefTypes:  filter.externalRefTypes?.length > 0 ? filter.externalRefTypes : undefined,
-    exclusionPatterns: filter.exclusionPatterns?.length ? filter.exclusionPatterns : undefined,
-    bookmark_nodes:    bookmarkCount && bookmarkCount > 0 ? bookmarkCount : undefined,
-  });
+export function presentFilter(filter: SerializedFilterState, bookmarkCount?: number): Record<string, unknown> {
+  return {
+    schemas:           filter.schemas,
+    types:             filter.types,
+    ...strip({
+      searchTerm:        filter.searchTerm        || undefined,
+      hideIsolated:      filter.hideIsolated       || undefined,
+      focusSchemas:      filter.focusSchemas?.length > 0 ? filter.focusSchemas : undefined,
+      showExternalRefs:  filter.showExternalRefs   || undefined,
+      externalRefTypes:  filter.externalRefTypes?.length > 0 ? filter.externalRefTypes : undefined,
+      exclusionPatterns: filter.exclusionPatterns?.length ? filter.exclusionPatterns : undefined,
+      bookmark_nodes:    bookmarkCount && bookmarkCount > 0 ? bookmarkCount : undefined,
+    }),
+  };
 }

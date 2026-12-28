@@ -3,7 +3,7 @@ import { type RenderStateSnapshot, type ScreenStateExtras } from '../engine/shar
 import { directNeighborIds } from '../engine/graphGuards';
 import { trunc } from '../utils/log';
 
-/** Truncates a node-id list for dump display, keeping it scannable. */
+/** Truncates a node-id list for dump display. */
 function formatIdList(ids: readonly string[], cap = 40): string {
   if (ids.length === 0) return '(none)';
   return trunc([...ids], cap);
@@ -20,13 +20,11 @@ function formatAffordanceSide(label: string, side: TraceAffordanceSideSnapshot):
 }
 
 /**
- * Builds the dump sections that explain why node X shows or hides its +/- buttons without the live
- * app: the highlighted node, its affordances and why each control is grayed, the live trace scope,
- * the selected node's neighbors tagged in-trace vs off-trace, and any active analytics/bookmark
- * view. Always includes SELECTION & AFFORDANCES.
+ * Builds the dump sections that explain why a node's +/- buttons show or hide, without the live
+ * app. Always includes SELECTION & AFFORDANCES.
  *
  * @param renderState - Latest `render-state` snapshot mirrored from the webview.
- * @param screenState - Analytics/bookmark extras from the latest `filter-changed` ui-state.
+ * @param screenState - Analytics and bookmark extras from the latest `filter-changed` ui-state.
  * @param model - The loaded model, for neighbor reconciliation.
  */
 export function formatScreenStateSections(

@@ -1,3 +1,4 @@
+import { runtimeSecurityFromEnvironment } from '../../../src/ai/providers/traceSecurity';
 import http from 'node:http';
 import https from 'node:https';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -5,10 +6,11 @@ import { TurnEventSink } from '../../../src/ai/runtime/turnEventSink';
 
 const graph = vi.hoisted(() => ({
   invoke: vi.fn(),
+  settled: vi.fn(),
 }));
 
 vi.mock('../../../src/ai/agent/graph', () => ({
-  buildAgentGraph: () => ({ invoke: graph.invoke }),
+  buildAgentGraph: () => ({ graph: { invoke: graph.invoke }, settleRunningNodes: graph.settled }),
   turnRecursionLimit: () => 50,
 }));
 
@@ -51,18 +53,18 @@ describe('AgentRuntime LangSmith egress boundary', () => {
     const runtime = new AgentRuntime({
       threadId: 'thread-no-egress',
       getSession: () => session as never,
-      model: {} as never,
+      model: { identity: { name: 'Test model' } } as never,
       maxRounds: 10,
+      environment: 'node',
+      security: runtimeSecurityFromEnvironment(() => process.env),
       registry: {} as never,
       sink,
-      turnEpoch: 1,
     });
 
     await expect(runtime.run('SECRET-PROMPT-MUST-STAY-LOCAL')).resolves.toBe('error');
-    expect(runtime.lastFailureDetail?.message).toContain(
-      'External LangChain tracing is not supported by @lineage',
-    );
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(runtime.lastFailureDetail?.turnStop).toMatchObject({ source: 'internal', diagnostic: {
+      message: expect.stringContaining('External LangChain tracing is not supported by Data Lineage'),
+    } });
 
     expect(graph.invoke).not.toHaveBeenCalled();
     expect(fetchSpy, 'LangSmith fetch must stay disabled').not.toHaveBeenCalled();
@@ -74,6 +76,8 @@ describe('AgentRuntime LangSmith egress boundary', () => {
 describe('AgentRuntime cancellation truth', () => {
   beforeEach(() => {
     graph.invoke.mockReset();
+    graph.settled.mockReset();
+    graph.settled.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -88,39 +92,23 @@ describe('AgentRuntime cancellation truth', () => {
       getSession: () => session as never,
       model: {} as never,
       maxRounds: 10,
+      environment: 'node',
       registry: {} as never,
       sink: new TurnEventSink(() => undefined),
-      turnEpoch: 1,
       signal,
     });
   }
 
-  it('closes as cancelled when the abort fired mid-invoke, even if the graph returned ok', async () => {
-    const controller = new AbortController();
-    graph.invoke.mockImplementation(async () => {
-      controller.abort();
-      return { outcome: 'ok' };
-    });
-    await expect(makeRuntime(controller.signal).run('q'), "Stop wins over the graph's carried outcome").resolves.toBe('cancelled');
-  });
-
-  it('classifies a thrown cancellation as cancelled, never as a turn error', async () => {
-    const controller = new AbortController();
-    graph.invoke.mockImplementation(async () => {
-      controller.abort();
-      throw new Error('Aborted mid-flight');
-    });
-    const runtime = makeRuntime(controller.signal);
-    await expect(runtime.run('q')).resolves.toBe('cancelled');
-    expect(runtime.lastFailureDetail, 'a clean cancel records no failure detail').toBeUndefined();
-  });
-
   it.each([
-    ['a port cancellation', () => new ModelPortError('cancelled', 'Language model request was cancelled.')],
-    ['an AbortError-named throw', () => Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })],
-  ])('classifies %s as cancelled even when the runtime signal never fired', async (_title, makeError) => {
-    graph.invoke.mockImplementation(async () => { throw makeError(); });
-    const runtime = makeRuntime(new AbortController().signal);
+    // Stop wins over the graph's carried outcome.
+    ['an abort mid-invoke, even if the graph returned ok', (controller: AbortController) => { controller.abort(); return { outcome: 'ok' }; }],
+    ['a throw after an abort mid-invoke', (controller: AbortController) => { controller.abort(); throw new Error('Aborted mid-flight'); }],
+    ['a port cancellation with no runtime abort', () => { throw new ModelPortError('cancelled', 'Language model request was cancelled.'); }],
+    ['an AbortError-named throw with no runtime abort', () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); }],
+  ])('classifies %s as cancelled, never as a turn error', async (_title, invoke) => {
+    const controller = new AbortController();
+    graph.invoke.mockImplementation(async () => invoke(controller));
+    const runtime = makeRuntime(controller.signal);
     await expect(runtime.run('q')).resolves.toBe('cancelled');
     expect(runtime.lastFailureDetail, 'a clean cancel records no failure detail').toBeUndefined();
   });

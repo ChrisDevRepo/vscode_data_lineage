@@ -11,9 +11,10 @@ import {
   shift,
   autoUpdate,
 } from '@floating-ui/react';
-import type { CatalogEntry, NeighborIndex, ParseStats } from '../engine/types';
+import { EXTERNAL_KINDS, type CatalogEntry, type NeighborIndex, type ParseStats } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { schemaKey } from '../utils/sql';
+import { localNameKey } from '../engine/shared/modelSchemas';
 import { Tooltip } from './ui/Tooltip';
 
 interface NodeInfoBarProps {
@@ -86,9 +87,8 @@ function HoverBadge({ label, count, widthClass, children }: {
 }
 
 /**
- * Hoverable In or Out count badge; the popover lists objects grouped by schema, sorted
- * alphabetically. A ⊘ suffix marks an object known but not rendered in the current graph (filtered
- * out by type filter, focus schema or search).
+ * Hoverable In or Out count; the popover lists objects by schema. A ⊘ marks an object hidden by
+ * the current type, schema or search filter.
  */
 function NeighborHoverList({
   label, count, ids, catalog, visibleNodeIds,
@@ -120,9 +120,7 @@ function NeighborHoverList({
             {schema || 'External'}
           </div>
           {items.map(({ id, entry }) => {
-            const icon = (entry.externalType === 'file' || entry.externalType === 'db')
-              ? '⬡'
-              : entry.externalType === 'et' ? '⬢'
+            const icon = entry.externalType ? EXTERNAL_KINDS[entry.externalType].icon
               : (TYPE_COLORS[entry.type]?.icon ?? '?');
             const hidden = !visibleNodeIds.has(id);
             return (
@@ -161,10 +159,10 @@ export const NodeInfoBar = memo(function NodeInfoBar({
   const neighbors = neighborIndex[nodeId] ?? { in: [], out: [] };
 
   const spDetail = useMemo(() => {
-    if (!entry || !parseStats) return null;
-    const spLabel = `${entry.schema}.${entry.name}`;
+    const key = entry && localNameKey(entry, identifierCaseSensitive);
+    if (!key || !parseStats) return null;
     return parseStats.spDetails.find(
-      sp => schemaKey(sp.name, identifierCaseSensitive) === schemaKey(spLabel, identifierCaseSensitive)
+      sp => schemaKey(sp.name, identifierCaseSensitive) === key
     ) ?? null;
   }, [entry, parseStats, identifierCaseSensitive]);
 

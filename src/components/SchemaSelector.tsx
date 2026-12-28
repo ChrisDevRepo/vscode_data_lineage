@@ -4,13 +4,13 @@ import { createSchemaColorMap, getSchemaDisplayColor, isExternalOnlyTypeBreakdow
 
 interface SchemaSelectorProps {
   schemas: SchemaInfo[];
-  /** Checked source catalog comparison policy for palette identity. */
+  /** Source identifier case rule, used for palette identity. */
   identifierCaseSensitive?: boolean;
-  selectedSchemas: Set<string>;
+  selectedSchemas: ReadonlySet<string>;
   onToggle: (name: string) => void;
-  /** Callback function to select all schemas in the current filtered list. */
+  /** Receives the names in the current filtered list. */
   onSelectAll: (names: string[]) => void;
-  /** Callback function to clear all schemas in the current filtered list. */
+  /** Receives the names in the current filtered list. */
   onClearAll: (names: string[]) => void;
 }
 
@@ -34,19 +34,23 @@ export const SchemaSelector = memo(function SchemaSelector({
   );
 
   return (
-    <div>
+    <div className="ln-schema-selector">
       <div className="flex items-center justify-between mb-1.5">
-        <label className="text-xs font-medium ln-text">Schemas</label>
+        <label className="font-medium ln-text" style={{ fontSize: 'var(--ln-wizard-font-size, 0.75rem)' }}>Schemas</label>
         <div className="flex items-center gap-2">
           <button
-            className="text-[10px] hover:underline ln-text-link"
+            type="button"
+            className="hover:underline ln-text-link"
+            style={{ fontSize: 'var(--ln-font-size-xs, 10px)' }}
             onClick={() => onSelectAll(filteredSchemas.map(s => s.name))}
           >
             All
           </button>
-          <span className="text-[10px] ln-text-muted">|</span>
+          <span className="ln-text-muted" style={{ fontSize: 'var(--ln-font-size-xs, 10px)' }}>|</span>
           <button
-            className="text-[10px] hover:underline ln-text-link"
+            type="button"
+            className="hover:underline ln-text-link"
+            style={{ fontSize: 'var(--ln-font-size-xs, 10px)' }}
             onClick={() => onClearAll(filteredSchemas.map(s => s.name))}
           >
             None
@@ -59,10 +63,12 @@ export const SchemaSelector = memo(function SchemaSelector({
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Search schemas..."
-          className="w-full h-7 px-2 text-xs rounded-sm ln-input mb-1"
+          className="w-full h-7 px-2 rounded-sm ln-input mb-1"
+          style={{ fontSize: 'var(--ln-wizard-font-size, 0.75rem)' }}
         />
       )}
-      <div className="space-y-0.5 h-52 overflow-y-auto p-1.5 rounded-sm ln-schema-list">
+      <div style={{ height: 'var(--ln-schema-list-height, 13rem)' }}
+        className="space-y-0.5 overflow-y-auto p-1.5 rounded-sm ln-schema-list">
         {filteredSchemas.map((schema) => {
           const color = getSchemaDisplayColor(schema.name, schemaColorMap, schema.types, identifierCaseSensitive);
           return (
@@ -80,8 +86,8 @@ export const SchemaSelector = memo(function SchemaSelector({
                 className="inline-block rounded-full shrink-0"
                 style={{ width: 8, height: 8, backgroundColor: color }}
               />
-              <span className="text-xs flex-1 truncate" title={schema.name}>{schema.name}</span>
-              <span className="text-[10px] tabular-nums ln-text-muted">{schema.nodeCount}</span>
+              <span className="flex-1 truncate" style={{ fontSize: 'var(--ln-wizard-font-size, 0.75rem)' }} title={schema.name}>{schema.name}</span>
+              <span className="tabular-nums ln-text-muted" style={{ fontSize: 'var(--ln-font-size-xs, 10px)' }}>{schema.nodeCount}</span>
             </label>
           );
         })}

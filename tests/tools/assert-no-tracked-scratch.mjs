@@ -2,12 +2,11 @@
 /**
  * Fails when git tracks files under local-only scratch directories.
  *
- * `tmp/` holds session handovers, logs and evidence that may name private paths, model pins or
- * conversation state; it is ignored, so a tracked file there was force-added by mistake.
+ * `tmp/` and `test-results/` hold generated output and are gitignored, so a tracked file there was force-added.
  */
 import { execFileSync } from 'node:child_process';
 
-const FORBIDDEN_ROOTS = ['tmp/'];
+const FORBIDDEN_ROOTS = ['tmp/', 'test-results/'];
 
 let tracked;
 try {

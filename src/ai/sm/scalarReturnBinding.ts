@@ -1,9 +1,8 @@
 /** Validates compiler-declared scalar return destinations without interpreting SQL expressions. */
-import { createHash } from 'node:crypto';
 import { edgeApiType } from '../support/aiPresenter';
 import { normalizeColName, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { getNodeColumns } from '../support/graphUtils';
-import { resolveModelNodeId } from '../support/inputNormalization';
+import { resolveModelNodeId } from '../../engine/shared/nodeIdResolution';
 import type { ScalarReturnTarget } from './smTypes';
 
 /** Keeps every qualified part, so a remote reference cannot collapse onto a local scalar. */
@@ -35,9 +34,7 @@ export function uniqueScalarReturnTargets(targets: readonly ScalarReturnTarget[]
   return [...new Map(targets.map(target => [JSON.stringify([schemaKey(target.node, identifierCaseSensitive), normalizeColName(target.col, identifierCaseSensitive)]), { ...target }])).values()];
 }
 
-/**
- * Resolves a declared caller destination structurally, without reading its SQL or adding an edge.
- */
+/** Resolves a declared caller destination structurally, without reading SQL or adding an edge. */
 export function resolveFunctionCallerTarget(functionId: string, target: ScalarReturnTarget, nodeMap: Parameters<typeof getNodeColumns>[1], model: { readonly identifierCaseSensitive?: boolean; readonly edges: readonly ({ readonly source: string; readonly target: string } & Parameters<typeof edgeApiType>[0])[] }, store?: Parameters<typeof getNodeColumns>[2] | null): ScalarReturnTarget | null {
   const identity = (name: string): string => referenceKey(name, model.identifierCaseSensitive === true);
   const fn = nodeMap.get(functionId);
@@ -46,9 +43,4 @@ export function resolveFunctionCallerTarget(functionId: string, target: ScalarRe
   if (!model.edges.some(edge => edge.source === functionId && edge.target === callerId && edgeApiType(edge, fn.type) === 'read')) return null;
   const column = getNodeColumns(callerId, nodeMap, store ?? undefined)?.find(value => normalizeColName(value.name, model.identifierCaseSensitive) === normalizeColName(target.col, model.identifierCaseSensitive));
   return column ? { node: callerId, col: column.name } : null;
-}
-
-/** Binds persisted caller context to the exact SQL snapshot without retaining another SQL copy. */
-export function functionCallerDdlHash(ddl: string): string {
-  return createHash('sha256').update(ddl).digest('hex');
 }

@@ -1,0 +1,81 @@
+diff --git a/node_modules/graphology-components/index.js b/node_modules/graphology-components/index.js
+--- a/node_modules/graphology-components/index.js
++++ b/node_modules/graphology-components/index.js
+@@ -280,42 +280,47 @@
+     pop,
+     vertex;
+ 
+-  var DFS = function (node) {
+-    var neighbor;
+-    var neighbors = graph.outboundNeighbors(node);
+-    var neighborOrder;
+-
++  // Keep the DFS call frames on the heap. Resume each parent at its next
++  // neighbor so component and member order match the recursive traversal.
++  var frames = [];
++
++  function enter(node) {
+     preorder.set(node, count++);
+     P.push(node);
+     S.push(node);
+-
+-    for (var k = 0, n = neighbors.length; k < n; k++) {
+-      neighbor = neighbors[k];
+-
+-      if (preorder.has(neighbor)) {
+-        neighborOrder = preorder.get(neighbor);
+-        if (!assigned.has(neighbor))
+-          while (preorder.get(P[P.length - 1]) > neighborOrder) P.pop();
+-      } else {
+-        DFS(neighbor);
+-      }
+-    }
+-
+-    if (preorder.get(P[P.length - 1]) === preorder.get(node)) {
+-      component = [];
+-      do {
+-        pop = S.pop();
+-        component.push(pop);
+-        assigned.add(pop);
+-      } while (pop !== node);
+-      components.push(component);
+-      P.pop();
+-    }
+-  };
++    frames.push({node: node, neighbors: graph.outboundNeighbors(node), next: 0});
++  }
+ 
+   for (i = 0, l = nodes.length; i < l; i++) {
+     vertex = nodes[i];
+-    if (!assigned.has(vertex)) DFS(vertex);
++    if (assigned.has(vertex)) continue;
++    enter(vertex);
++
++    while (frames.length) {
++      var frame = frames[frames.length - 1];
++      if (frame.next < frame.neighbors.length) {
++        var neighbor = frame.neighbors[frame.next++];
++        if (!preorder.has(neighbor)) {
++          enter(neighbor);
++        } else if (!assigned.has(neighbor)) {
++          var neighborOrder = preorder.get(neighbor);
++          while (preorder.get(P[P.length - 1]) > neighborOrder) P.pop();
++        }
++        continue;
++      }
++
++      frames.pop();
++      if (P[P.length - 1] === frame.node) {
++        component = [];
++        do {
++          pop = S.pop();
++          component.push(pop);
++          assigned.add(pop);
++        } while (pop !== frame.node);
++        components.push(component);
++        P.pop();
++      }
++    }
+   }
+ 
+   return components;

@@ -1,0 +1,755 @@
+/**
+ * Reads the names a T-SQL body reads, calls, changes and executes. Each statement and each
+ * parenthesis is read once, token by token; no text is rewritten. Only what names an object is
+ * understood, everything else is passed over, so incomplete SQL ends one table list and never the
+ * reading.
+ *
+ * @packageDocumentation
+ */
+
+import { schemaKey } from '../../utils/sql';
+import type { ExternalRef } from '../types';
+import { KEYWORDS_RE } from './sqlRegex';
+import { NO_DATA, SET_OPERATOR, START, splitStatements, words, type SqlStatement } from './sqlStatements';
+import { VARIABLE, matchParens, tokenizeSql, type SqlToken } from './sqlTokens';
+
+export interface SqlCatalog {
+  resolveFile(source: string, path: string): string;
+  localFunction(parts: readonly string[]): boolean;
+  targetSchema(name: string): string;
+}
+
+export type NameUse = 'read' | 'call' | 'write' | 'delete' | 'truncate' | 'exec';
+
+/** A name of the body with what its statement does with it; aliases and CTEs are resolved. */
+export interface SqlName {
+  use: NameUse;
+  parts: readonly string[];
+  /** The change is to rows that are there: `UPDATE`, `DELETE` or `MERGE`. */
+  changesRows?: boolean;
+}
+
+/** Variables and temp tables are never lineage nodes. */
+export function isLineageName({ parts }: Pick<SqlName, 'parts'>): boolean {
+  return parts[0] !== VARIABLE && !parts[0]?.startsWith('#') && !parts.at(-1)?.startsWith('#');
+}
+
+export interface SqlReading {
+  names: SqlName[];
+  /** Names in statements that hold no data, such as `ALTER TABLE T`. */
+  defined: (readonly string[])[];
+  files: ExternalRef[];
+  unsupported: ReadonlySet<'Cursor' | 'Dynamic SQL'>;
+  /** Tokens looked at and table-list entries visited: the work done, for the linear-time test. */
+  steps: number;
+}
+
+/** One entry of a table list: a named object or a query; a rowset function is neither. */
+interface Member {
+  alias: string;
+  /** The alias is the last part of a qualified name, so a written alias wins over it. */
+  implied?: boolean;
+  pivoted?: boolean;
+  parts?: readonly string[];
+  /** The object takes arguments, so it is a function (or a table with an old-style hint). */
+  call?: boolean;
+  query?: Query;
+}
+
+/** A common table expression or subquery; `readOnly` when no change passes through it. */
+interface Query {
+  members: Member[];
+  readOnly: boolean;
+  from: number;
+  /** Projection of an INSERT ... SELECT consuming a nested DML result. */
+  select?: number;
+}
+
+/** The common table expressions of a statement, with those of the statement around it. */
+interface Scope {
+  ctes: Map<string, Query>;
+  outer?: Scope;
+}
+
+/** A statement, or the inside of a parenthesis. */
+interface Range extends SqlStatement {
+  scope?: Scope;
+  /** Table aliases of the whole statement. */
+  aliases: Set<string>;
+  /** The query this range is, so that its table list and its restrictions are kept. */
+  query?: Query;
+  /** The first `FROM` separates function operands. */
+  operandFrom?: boolean;
+  insertSource?: boolean;
+}
+
+/** A change whose target is resolved when every table list has been read. */
+interface Change {
+  use: 'write' | 'delete' | 'truncate';
+  parts: readonly string[];
+  at: number;
+  scope?: Scope;
+  /** UPDATE and DELETE can name their target by an alias of their table list. */
+  byAlias?: boolean;
+  members?: Member[];
+  /** The first column written; through a query that joins, it names the table. */
+  column?: string;
+  archivesDeleted?: boolean;
+  changesRows?: boolean;
+}
+
+const CHANGE_VERBS = words('INSERT UPDATE DELETE MERGE TRUNCATE bulk_insert');
+/** Words that start another clause, so a table list ends there; any other word goes on. */
+const ENDS_LIST = words('SELECT WHERE group_by ORDER OPTION FOR WHEN');
+/** Words behind which a query is no longer updatable (SQL Server messages 4403 and 4406). */
+const READ_ONLY = words('DISTINCT UNION EXCEPT INTERSECT group_by');
+/** Words behind which a parenthesis holds a statement of its own: composable DML. */
+const NESTED_VERBS = words('INSERT UPDATE DELETE MERGE');
+/** The word before the table in the arguments of a rowset function. */
+const TABLE_ARGUMENT: Readonly<Record<string, RegExp>> = {
+  CHANGETABLE: /^(CHANGES|VERSION)$/, CONTAINSTABLE: /^\($/, FREETEXTTABLE: /^\($/,
+  SEMANTICKEYPHRASETABLE: /^\($/, SEMANTICSIMILARITYTABLE: /^\($/,
+  SEMANTICSIMILARITYDETAILSTABLE: /^\($/, VECTOR_SEARCH: /^TABLE$/, PREDICT: /^DATA$/,
+};
+/** Table functions of SQL Server; an own one of the same name needs its schema in the SQL. */
+const BUILT_IN = words('STRING_SPLIT GENERATE_SERIES OPENJSON REGEXP_MATCHES REGEXP_SPLIT_TO_TABLE AI_GENERATE_CHUNKS');
+/** Table hints that may stand without `WITH`, as in `FROM dbo.T (NOLOCK)`. */
+const HINTS = words('NOLOCK READUNCOMMITTED UPDLOCK REPEATABLEREAD SERIALIZABLE READCOMMITTED TABLOCK '
+  + 'TABLOCKX PAGLOCK ROWLOCK NOWAIT READPAST XLOCK HOLDLOCK SNAPSHOT NOEXPAND READCOMMITTEDLOCK '
+  + 'FORCESCAN FORCESEEK');
+/** `sys.varchar(10)` is a type with a length, not a call. */
+const SYSTEM_TYPE = /^sys\.(binary|char|datetime2|datetimeoffset|dec|decimal|float|nchar|numeric|nvarchar|time|varbinary|varchar|vector|xml)$/i;
+
+class SqlReader {
+  private readonly tokens: readonly SqlToken[];
+  private readonly close: ReadonlyMap<number, number>;
+  /** Statements and parentheses still to read; a parenthesis is queued, never recursed into. */
+  private ranges: Range[] = [];
+  private readonly changes: Change[] = [];
+  private readonly names: SqlName[] = [];
+  private readonly files: ExternalRef[] = [];
+  private readonly defined: (readonly string[])[] = [];
+  /** Table aliases of the statement being read. */
+  private aliases = new Set<string>();
+  /** Calls of three and more parts with the aliases of their statement, filled while reading. */
+  private readonly qualified = new Map<SqlName, ReadonlySet<string>>();
+  private readonly unsupported = new Set<'Cursor' | 'Dynamic SQL'>();
+  private steps = 0;
+  private plan = false;
+
+  constructor(sql: string, private readonly caseSensitive: boolean, private readonly catalog?: SqlCatalog) {
+    this.tokens = tokenizeSql(sql);
+    this.close = matchParens(this.tokens);
+  }
+
+  read(): SqlReading {
+    this.ranges = splitStatements(this.tokens, this.close)
+      .map(statement => ({ ...statement, aliases: new Set(['inserted', 'deleted']) }));
+    // The list grows while it is read.
+    for (let next = 0; next < this.ranges.length; next++) this.readRange(this.ranges[next]);
+    for (const change of this.changes) {
+      const parts = this.baseTable(this.target(change), change);
+      if (!parts) continue;
+      if (change.archivesDeleted) this.add('read', parts);
+      this.add(change.use, parts, change.changesRows);
+    }
+    // `alias.column.method(..)` names no object; `parts.at(-3)` is that alias.
+    const names = this.names.filter(name => !this.qualified.get(name)?.has(this.fold(name.parts.at(-3)!)));
+    const { files, defined, unsupported, steps } = this;
+    return { names, files, defined, unsupported, steps };
+  }
+
+  private key(at: number): string {
+    this.steps++;
+    return this.tokens[at]?.key ?? '';
+  }
+
+  private fold(name: string): string {
+    return schemaKey(name, this.caseSensitive);
+  }
+
+  private add(use: NameUse, parts: readonly string[], changesRows?: boolean): void {
+    this.names.push({ use, parts, ...(changesRows && { changesRows }) });
+  }
+
+  /** The name at `at`; a reserved word names nothing unless quoted or part of a dotted name. */
+  private nameAt(at: number): readonly string[] | undefined {
+    const token = this.tokens[at];
+    if (token?.kind !== 'name' && token?.kind !== 'word') return;
+    if (token.kind === 'word' && KEYWORDS_RE.test(token.text)) return;
+    return token.parts;
+  }
+
+  /** The index behind the token at `at`, or behind the whole parenthesis that opens there. */
+  private behind(at: number): number {
+    return (this.close.get(at) ?? at) + 1;
+  }
+
+  /** Queues the parenthesis at `at`; an unclosed one is read as if it were not there. */
+  private enter(at: number, scope?: Scope, query?: Query, insertSource = false): number {
+    const end = this.close.get(at);
+    if (end === undefined) return at + 1;
+    const first = this.key(at + 1);
+    this.ranges.push({
+      from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '',
+      scope, query, insertSource, plan: this.plan, aliases: this.aliases,
+      operandFrom: first !== 'SELECT' && (this.key(at - 1) === 'TRIM'
+        || (this.key(at - 1) === 'EXTRACT' && this.key(at - 2) === 'FN')),
+    });
+    return end + 1;
+  }
+
+  /** Takes one token that no clause claims: a `schema.name(` is a call. */
+  private pass(at: number, query?: Query): number {
+    const { parts } = this.tokens[at];
+    const word = this.key(at);
+    if (parts.at(-2) && this.key(at + 1) === '(' && !SYSTEM_TYPE.test(parts.join('.'))) {
+      this.add('call', parts);
+      if (parts.length > 2 && !this.catalog?.localFunction(parts)) this.qualified.set(this.names.at(-1)!, this.aliases);
+    }
+    if (word === 'CURSOR') this.unsupported.add('Cursor');
+    if (query && READ_ONLY.has(word)) query.readOnly = true;
+    return at + 1;
+  }
+
+  private readRange({ from, to, verb, at: verbAt, scope: outer, query, operandFrom, aliases, insertSource, plan }: Range): void {
+    this.plan = Boolean(plan);
+    this.aliases = aliases;
+    if (NO_DATA.has(verb)) {
+      const end = verb === 'CREATE' ? this.readCtas(from, to) : to;
+      for (let at = from; at < end;) {
+        const name = this.nameAt(at);
+        if (name) this.defined.push(name);
+        // The next statement can start here without a `;`: `DROP TABLE #t (SELECT ..)`.
+        at = this.close.has(at) && this.key(at + 1) === 'SELECT' ? this.enter(at) : at + 1;
+      }
+      return;
+    }
+    let at = from;
+    let scope = outer;
+    let target: Change | undefined;
+    let needsSource = verb === 'MERGE';
+    let select: number | undefined;
+    let output: number | undefined, assignment: number | undefined;
+    if (this.key(at) === 'WITH') ({ at, scope } = this.readCtes(at + 1, outer));
+    while (at < to) {
+      if (at === verbAt && CHANGE_VERBS.has(verb)) {
+        ({ at, change: target } = this.readTarget(at, verb, scope));
+        continue;
+      }
+      const word = this.key(at);
+      const insert = verb === 'INSERT' && target && isLineageName(target);
+      if (word === 'SELECT' && (insert || insertSource)) select = at + 1;
+      // OUTPUT can also name a SET column before the clause or label a field at its end.
+      if (word === 'OUTPUT' && target?.changesRows && !output && !/^(=|,|INTO|FROM|WHERE|\))$/.test(this.key(at + 1)))
+        output = at + 1;
+      if (target && target.column === undefined
+        && (word === 'SET' || (word === '(' && (at === target.at + 1 || this.key(at - 1) === 'INSERT')))) {
+        const field = word === 'SET' ? this.writtenField(at + 1, to) : at + 1;
+        if (word === 'SET') assignment = field;
+        // A method such as column.WRITE(...) names the column before the method.
+        target.column = this.fold(this.nameAt(field)?.at(this.key(field + 1) === '(' ? -2 : -1) ?? '');
+      }
+      if (word === '(') {
+        // A query in a second pair of parentheses is still this query.
+        at = this.enter(at, scope, at === from ? query : undefined, insert && !select && this.key(at + 1) === 'SELECT');
+      } else if (word === 'FROM') {
+        if (operandFrom) {
+          operandFrom = false;
+          at++;
+        } else if (verb === 'COPY' || verb === 'bulk_insert') at = this.readFiles(at + 1, verb === 'COPY' ? 'copy_from' : 'bulk_from');
+        else {
+          const members: Member[] = [];
+          at = this.readTableList(at + 1, to, members, scope, query);
+          const source = members[0]?.query;
+          if (select && source && NESTED_VERBS.has(this.key(source.from + 1))) source.select = select;
+          if (target) target.members ??= members;
+          if (query) {
+            query.members = members;
+            if (members.length && members.every(m => m.pivoted)) query.readOnly = true;
+          }
+        }
+      } else if (needsSource && this.tokens[at].parts[0]?.toUpperCase() === 'USING'
+        && /^using/i.test(this.tokens[at].text)) {
+        // Only at the MERGE source does USING.T mean USING .T instead of an alias.
+        needsSource = false;
+        this.aliases.add(this.fold(this.tokens[at - 1].parts.at(-1) ?? ''));
+        const [, ...source] = this.tokens[at].parts;
+        if (source.length) {
+          this.add('read', source.length === 1 ? ['', ...source] : source);
+          at++;
+        } else at = this.readTableList(at + 1, to, [], scope, query);
+      } else if (word === 'JOIN') {
+        at = this.readTableList(at + 1, to, [], scope, query);
+      } else if (word === 'INTO') {
+        const sink = this.readChange('write', at + 1);
+        if (target && output && sink.change && isLineageName(sink.change))
+          target.archivesDeleted = this.hasDeleted(output, at) || (verb === 'UPDATE' && assignment !== undefined && this.keepsInput(assignment, output, at));
+        output = undefined;
+        at = sink.at;
+      } else if (word === 'EXEC' || word === 'EXECUTE') {
+        at = this.readExec(at);
+      } else if (word === 'BULK' && this.key(at - 1) === '(' && this.key(at - 2) === 'OPENROWSET') {
+        // Synapse and Fabric also take a list: `BULK ('a', 'b')`.
+        at = this.readFiles(at + 1, 'openrowset');
+      } else if (word === 'OPTION' && this.key(at + 1) === '(') {
+        // Query hints name no table: `OPTION (LOOP JOIN, FAST 10)` is no table list.
+        at = this.behind(at + 1);
+      } else {
+        at = this.pass(at, query);
+      }
+    }
+    if (target && output && query?.select)
+      target.archivesDeleted = this.selectedDeleted(query.select, query.from, output, to);
+  }
+
+  /** Reference used as a value, including the receiver of an instance method. */
+  private operand(i: number, before: string, after: string): string | undefined {
+    const name = this.nameAt(i)?.at(after === '(' ? -2 : -1);
+    if (!name || name === VARIABLE || /^(AS|COLLATE|RETURNING)$/.test(before)) return;
+    if (before === '(' && (this.key(i - 3) === 'AS'
+      || /^(?:TRY_CONVERT|CONVERT|DATE(?:PART|NAME|ADD|DIFF|DIFF_BIG|TRUNC|_BUCKET))$/.test(this.key(i - 2)))) return;
+    const word = this.key(i);
+    if (word === 'RETURNING' && this.nameAt(i + 1)) return;
+    if ((word === 'AT' && after === 'TIME') || (word === 'TIME' && before === 'AT')
+      || (word === 'ZONE' && before === 'TIME')) return;
+    return name;
+  }
+
+  /** The first assignment to a field determines the writable side of a join.
+   * `SET @p = expression` only assigns a variable. `SET @p = field = expression` writes both.
+   */
+  private writtenField(at: number, end: number): number {
+    while (this.tokens[at]?.parts[0] === VARIABLE) {
+      const variable = at;
+      at += 2;
+      if (this.key(at + 1) === '=' || this.compound(at)) break;
+      while (at < end && !/^(,|OUTPUT|FROM|WHERE|OPTION)$/.test(this.key(at))) at = this.behind(at);
+      // With only variables assigned, every inserted field still has its original value.
+      if (this.key(at++) !== ',') return variable;
+    }
+    return at;
+  }
+
+  private compound(at: number): boolean {
+    return /^[+*/%&|^-]$/.test(this.key(at + 1)) && this.key(at + 2) === '=';
+  }
+
+  /** For one assignment and one output expression, an unchanged field, a compound
+   * assignment or an explicit use of the old field can supply the archived value.
+   */
+  private keepsInput(at: number, output: number, into: number): boolean {
+    const column = this.nameAt(at)?.at(-1);
+    const compound = this.compound(at);
+    if (!column || (!compound && this.key(at + 1) !== '=')) return false;
+    const field = this.fold(column);
+    let used = compound, archived = false, depth = 0;
+    for (let i = at + 2; i < into; i++) {
+      const key = this.key(i);
+      if (key === '(') depth++;
+      if (key === ')') depth--;
+      if (key === 'SELECT' || (!depth && key === ',')) return false;
+      if (i === output - 1) continue;
+      if (i < output) {
+        const name = this.operand(i, this.key(i - 1), this.key(i + 1));
+        if (name && this.fold(name) === field) used = true;
+      } else {
+        const parts = this.tokens[i].parts;
+        if (parts.length === 2 && parts[0].toLowerCase() === 'inserted')
+          archived ||= used || this.fold(parts[1]) !== field;
+      }
+    }
+    return archived;
+  }
+
+  /** Old row in an OUTPUT expression, including function arguments and deleted.*. */
+  private hasDeleted(from: number, to: number): boolean {
+    for (let i = from; i < to; i++) {
+      this.steps++;
+      const { parts } = this.tokens[i];
+      if (parts[0]?.toLowerCase() !== 'deleted') continue;
+      const next = this.key(i + 1);
+      if (parts.length === 1 ? next === '*' : parts.length > 2 || next !== '(') return true;
+    }
+    return false;
+  }
+
+  /** Match the outer SELECT to (change OUTPUT expressions) d(names), skipping unused fields. */
+  private selectedDeleted(select: number, open: number, output: number, end: number): boolean {
+    const fields = new Set<string>();
+    let wildcard = false;
+    for (let i = select; i < open - 1; i++) {
+      const before = this.key(i - 1), after = this.key(i + 1);
+      const last = after === ',' || after === 'FROM';
+      if (this.key(i) === '*' && last) wildcard = true;
+      const name = this.operand(i, before, after);
+      if (!name) continue;
+      // Both `label = expression` and `expression label` introduce an output name.
+      if (after === '=' && (i === select || before === ',')) continue;
+      if (last && (!before || before === ')' || before === 'END' || before === 'NULL' || this.nameAt(i - 1))) continue;
+      fields.add(this.fold(name));
+    }
+    const items = [];
+    for (let i = output; i <= end; i = this.behind(i)) {
+      const word = this.key(i);
+      if (i !== end && !/^(,|FROM|WHERE|OPTION)$/.test(word)) continue;
+      const star = this.key(i - 1) === '*';
+      const other = star && !/^(inserted|deleted)$/i.test(this.tokens[output].parts[0]);
+      const name = this.key(i - 2) === 'AS' ? this.label(i - 1) : this.nameAt(i - 1)?.at(-1);
+      items.push({ old: this.hasDeleted(output, i), star, other, name });
+      if (word !== ',') break;
+      output = i + 1;
+    }
+    // INSERTED.* and DELETED.* have equal width. A column alias list gives the total width.
+    const after = end + (this.key(end + 1) === 'AS' ? 3 : 2);
+    const aliases = this.close.get(after);
+    if (items.some(item => item.other)) return wildcard && items.some(item => item.old);
+    const stars = items.filter(item => item.star).length;
+    const width = aliases && stars ? 1 + ((aliases - after) / 2 - items.length) / stars : 1;
+    let alias = after + 1, oldStar = false;
+    for (const { old, star, name } of items) {
+      if (old && wildcard) return true;
+      if (aliases) {
+        const stop = alias + 2 * (star ? width : 1);
+        for (; alias < stop; alias += 2)
+          if (old && fields.has(this.fold(this.nameAt(alias)?.[0] ?? ''))) return true;
+      } else if (star) oldStar ||= old;
+      else if (name && fields.delete(this.fold(name)) && old) return true;
+    }
+    return oldStar && fields.size > 0;
+  }
+
+  /** Reads a CTE list behind `WITH`; a CTE holds for the one statement behind it. */
+  private readCtes(at: number, outer?: Scope): { at: number; scope: Scope } {
+    const scope: Scope = { ctes: new Map(), outer };
+    if (/^(XMLNAMESPACES|CHANGE_TRACKING_CONTEXT)$/.test(this.key(at)) && this.close.has(at + 1)) {
+      at = this.close.get(at + 1)! + 1;
+      if (this.key(at) === ',') at++;
+    }
+    for (;;) {
+      const name = this.nameAt(at);
+      if (!name) break;
+      let as = at + 1;
+      if (this.key(as) === '(') as = this.behind(as);
+      if (this.key(as) !== 'AS' || !this.close.has(as + 1)) break;
+      const query: Query = { members: [], readOnly: false, from: as + 1 };
+      scope.ctes.set(this.fold(name[0]), query);
+      at = this.enter(as + 1, scope, query);
+      if (this.key(at) !== ',') break;
+      at++;
+    }
+    return { at, scope };
+  }
+
+  private readChange(use: Change['use'], at: number, scope?: Scope, byAlias?: boolean): { at: number; change?: Change } {
+    const parts = this.nameAt(at);
+    if (!parts) return { at };
+    // A name that a stray `]` follows is damaged text.
+    if (this.key(at + 1) === ']') return { at: at + 1 };
+    this.aliases.add(this.fold(parts.at(-1)!));
+    const change: Change = { use, parts, at, scope, byAlias };
+    if (!this.plan) this.changes.push(change);
+    return { at: at + 1, change };
+  }
+
+  /** Reads what the verb of a statement changes. */
+  private readTarget(at: number, verb: string, scope?: Scope): { at: number; change?: Change } {
+    let next = at + 1;
+    if (this.key(next) === 'TOP' && this.key(next + 1) === '(') {
+      next = this.enter(next + 1, scope);
+      if (this.key(next) === 'PERCENT') next++;
+    }
+    const from = this.key(next) === 'FROM';
+    if (from || this.key(next) === 'INTO') next++;
+    const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
+    const read = this.readChange(use, next, scope, verb === 'UPDATE' || verb === 'DELETE');
+    // `DELETE FROM schema.table` also counts as a read of the table.
+    if (verb === 'DELETE' && from && read.change?.parts.at(-2)) this.add('read', read.change.parts);
+    if (read.change) read.change.changesRows = /^(UPDATE|DELETE|MERGE)$/.test(verb);
+    return read;
+  }
+
+  private readExec(at: number): number {
+    if (this.key(at + 1) === 'AS') return at + 1;
+    const name = this.key(at + 2) === '=' ? at + 3 : at + 1;
+    const parts = this.nameAt(name);
+    const variable = parts?.[0] === VARIABLE;
+    if (!parts || variable || parts.at(-1)!.toLowerCase() === 'sp_executesql') this.unsupported.add('Dynamic SQL');
+    if (!parts) return name;
+    if (!variable) this.add('exec', parts);
+    return name + 1;
+  }
+
+  private literal(i: number): string | undefined {
+    const match = /^N?(['"])([\s\S]*)\1$/i.exec(this.tokens[i].text);
+    return match?.[2].replaceAll(match[1] + match[1], match[1]);
+  }
+
+  /** String literals name fields only in projection alias positions. */
+  private label(at: number): string | undefined {
+    return this.tokens[at].kind === 'string' ? this.literal(at) : this.nameAt(at)?.at(-1);
+  }
+
+  /** BULK paths share the DATA_SOURCE of their own option list. */
+  private readFiles(at: number, kind: string): number {
+    const rowset = kind === 'openrowset';
+    const open = at - 2; // OPENROWSET ( BULK ...
+    const list = rowset && this.key(at) === '(';
+    const first = this.files.length;
+    if (list) at++;
+    while (at < this.tokens.length) {
+      const url = this.literal(at);
+      if (url === undefined) break;
+      if (url) this.files.push({ url, kind });
+      at++;
+      if (this.key(at) !== ',' || (rowset && !list)) break;
+      at++;
+    }
+    if (list && this.key(at) === ')') at++;
+    // Options end at the matching parenthesis of OPENROWSET or BULK INSERT ... WITH (...).
+    if (!rowset && (kind !== 'bulk_from' || this.key(at) !== 'WITH' || this.key(at + 1) !== '(')) return at;
+    const end = this.close.get(rowset ? open : at + 1) ?? at;
+    for (let i = rowset ? at + 1 : at + 2; i < end; i = this.behind(i)) {
+      if (this.key(i) !== 'DATA_SOURCE' || this.key(i + 1) !== '=') continue;
+      const source = i + 2 < end && this.literal(i + 2);
+      if (!source) break;
+      const key = this.fold(source);
+      for (let j = first; j < this.files.length; j++) this.files[j].dataSource = key;
+      break;
+    }
+    return at;
+  }
+
+  /**
+   * Reads `CREATE [EXTERNAL] TABLE name [(columns)] [WITH (options)] AS query` or
+   * `AS CLONE OF name`. Returns where the definition ends: at that `AS`, else at `to`.
+   */
+  private readCtas(at: number, to: number): number {
+    const name = at + (this.key(at + 1) === 'TABLE' ? 2 : 3);
+    if (this.key(name - 1) !== 'TABLE') return to;
+    let as = name + 1;
+    if (this.key(as) === '(') as = this.behind(as);
+    if (this.key(as) === 'WITH') as = this.behind(as + 1);
+    if (this.key(as) !== 'AS' || !/^(\(|WITH|CLONE|SELECT)$/.test(this.key(as + 1))) return to;
+    this.readChange('write', name);
+    const source = this.key(as + 1) === 'CLONE' ? this.nameAt(as + 3) : undefined;
+    if (source) this.add('read', source);
+    else this.ranges.push({ from: as + 1, to, at: to, verb: '', aliases: this.aliases });
+    return as;
+  }
+
+  /** Reads the table list at `at` with its joins and parentheses. */
+  private readTableList(at: number, to: number, members: Member[], scope?: Scope, query?: Query): number {
+    for (;;) {
+      for (let inner; this.key(at) === '(' && this.close.has(at) && (inner = this.joinStart(at)) >= 0;) at = inner;
+      const count = members.length;
+      at = this.readTable(at, members, scope);
+      at = this.readBehindTable(at, to, members[count], scope, query);
+      if (at >= to || !(this.key(at) === ',' || this.key(at) === 'JOIN')) return at;
+      at++;
+    }
+  }
+
+  /** Index of the first table of the join in the parenthesis at `at`; `-1` when it is a query. */
+  private joinStart(at: number): number {
+    for (at++; this.key(at) === '('; at++) {
+      const behind = this.key(this.behind(at));
+      if (behind !== ')' && !SET_OPERATOR.test(behind)) return at;
+    }
+    if (START.has(this.key(at)) || /^(FROM|VALUES)$/.test(this.key(at))) return -1;
+    return this.tokens[at - 1].text === '{' && this.key(at) === 'OJ' ? at + 1 : at;
+  }
+
+  /** Reads one object or subquery of a table list; returns the index behind it. */
+  private readTable(at: number, members: Member[], scope?: Scope): number {
+    if (this.key(at) === '(') {
+      const query: Query = { members: [], readOnly: false, from: at };
+      members.push({ alias: '', query });
+      return this.enter(at, scope, query);
+    }
+    const parts = this.nameAt(at);
+    const argument = this.tableArgument(at);
+    const callName = parts && !parts.at(-2) && this.key(at + 1) === '(' ? parts.at(-1)!.toUpperCase() : '';
+    // REGEXP rowsets require at least two arguments. An older compatibility level
+    // may resolve a one-argument call of the same name to a local table function.
+    const local = parts && callName.startsWith('REGEXP_') && this.behind(at + 2) === this.close.get(at + 1)
+      && this.catalog?.localFunction(parts);
+    if (!parts || argument || (BUILT_IN.has(callName) && !local)) {
+      // A rowset function: built in, or named by a reserved word.
+      if (this.key(at + 1) !== '(') return at;
+      if (argument && !this.cteOf(argument, at, scope)) this.add('read', argument);
+      members.push({ alias: '' });
+      return at + 1;
+    }
+    const cte = this.cteOf(parts, at, scope);
+    const alias = this.fold(parts.at(-1)!);
+    this.aliases.add(alias);
+    if (cte) members.push({ alias, query: cte });
+    else {
+      const call = this.key(at + 1) === '(' && !HINTS.has(this.key(at + 2));
+      members.push({ alias, implied: parts.length > 1, parts, call });
+      // `x.nodes(..)` shreds an XML value and names no table.
+      this.add(call && parts.at(-1)!.toLowerCase() === 'nodes' ? 'call' : 'read', parts);
+    }
+    return at + 1;
+  }
+
+  /** The table a rowset function names in its arguments. */
+  private tableArgument(at: number): readonly string[] | undefined {
+    const marker = TABLE_ARGUMENT[this.key(at)];
+    const end = this.close.get(at + 1);
+    if (!marker || end === undefined) return;
+    for (let next = at + 1; next < end; next++) {
+      if (marker.test(this.key(next))) {
+        if (this.key(at) === 'PREDICT' && (this.key(next - 1) !== ',' || this.key(next + 1) !== '=')) continue;
+        if (this.key(at) === 'CHANGETABLE' && (next !== at + 2 || this.key(next + 2) !== ',')) continue;
+        return this.nameAt(this.key(next + 1) === '=' ? next + 2 : next + 1);
+      }
+      if (next > at + 1) next = this.close.get(next) ?? next;
+    }
+  }
+
+  /**
+   * Passes over the alias, hints, clauses and join condition of a table, up to the word that starts
+   * the next table or another clause; inside `CASE .. END` neither a comma nor a clause word does.
+   */
+  private readBehindTable(at: number, to: number, member: Member | undefined, scope?: Scope, query?: Query): number {
+    let aliased = false;
+    let cases = 0;
+    while (at < to) {
+      const word = this.key(at);
+      if (word === 'JOIN' || (cases === 0 && (word === ',' || ENDS_LIST.has(word)
+        || (word === 'WINDOW' && this.key(at + 2) === 'AS' && this.key(at + 3) === '(')))) return at;
+      if (word === '(') {
+        at = this.enter(at, scope);
+        continue;
+      }
+      if (word === 'CASE') cases++;
+      else if (word === 'END') cases--;
+      // An alias stands before `ON` and TABLESAMPLE, never behind them.
+      if (word === 'ON' || word === 'TABLESAMPLE') aliased = true;
+      if (member && (word === 'PIVOT' || word === 'UNPIVOT')) member.pivoted = true;
+      // The temporal clause precedes the alias. CONTAINED IN is part of the range.
+      if (word === 'CONTAINED' && this.key(at + 1) === 'IN') { at++; continue; }
+      if (member && !aliased && this.isAlias(at)) {
+        Object.assign(member, { alias: this.fold(this.tokens[at].parts[0]), implied: false });
+        this.aliases.add(member.alias);
+        aliased = true;
+      }
+      at = this.pass(at, query);
+    }
+    return at;
+  }
+
+  private isAlias(at: number): boolean {
+    const name = this.nameAt(at);
+    return name?.length === 1 && name[0] !== VARIABLE;
+  }
+
+  /** The CTE a name without schema stands for, known inside its own query and behind it. */
+  private cteOf(parts: readonly string[], at: number, scope?: Scope): Query | undefined {
+    if (parts.length > 1) return;
+    for (let next = scope; next; next = next.outer) {
+      const query = next.ctes.get(this.fold(parts[0]));
+      if (query && query.from < at) return query;
+    }
+  }
+
+  /** What the target of a change names: an entry of its table list, a CTE or the object itself. */
+  private target({ parts, at, scope, byAlias, members = [] }: Change): Member | undefined {
+    if (byAlias && parts.length === 1) {
+      this.steps += members.length;
+      const alias = this.fold(parts[0]);
+      const found = members.filter(member => member.alias === alias);
+      const written = found.filter(member => !member.implied);
+      if (written.length === 1) return written[0];
+      // Two entries of the same name: the SQL names no single one.
+      if (found.length > 0) return written.length === 0 && found.length === 1 ? found[0] : undefined;
+    }
+    const query = this.cteOf(parts, at, scope);
+    if (query && byAlias && this.catalog) {
+      // UPDATE C FROM schema.C q can bind the physical target despite the CTE.
+      const schema = this.fold(this.catalog.targetSchema(parts[0]));
+      const table = members.find(m => m.parts?.length === 2 && this.fold(m.parts[0]) === schema
+        && this.fold(m.parts[1]) === this.fold(parts[0]));
+      if (table) return table;
+    }
+    return { alias: '', parts, query };
+  }
+
+  /** Return both the owner and underlying field of a direct projection, even after a rename. */
+  private projection({ from }: Query, column?: string): string[] | undefined {
+    let end = this.close.get(from)!;
+    const behind = end + (this.key(end + 1) === 'AS' ? 3 : 2);
+    // A positional column list renames the projection externally.
+    if ((this.key(from - 2) === ')' && this.key(from - 1) === 'AS') || this.key(behind) === '(') return;
+    while (this.close.get(from + 1) === end - 1) { from++; end--; }
+    if (this.key(from + 1) !== 'SELECT') return;
+    let start = from + 2;
+    if (this.key(start) === 'ALL') start++;
+    if (this.key(start) === 'TOP') {
+      start = this.behind(start + 1);
+      if (this.key(start) === 'PERCENT') start++;
+      if (this.key(start) === 'WITH') start += 2;
+    }
+    for (let at = start; at < end; at = this.behind(at)) {
+      const key = this.key(at);
+      if (key !== ',' && key !== 'FROM') continue;
+      if (!column && key === ',') return;
+      const assigned = this.key(start + 1) === '=';
+      let first = assigned ? start + 2 : start;
+      const next = this.behind(first);
+      let last = next - 1;
+      while (this.close.get(first) === last) { first++; last--; }
+      const ref = first === last ? this.nameAt(first) : undefined;
+      const label = assigned ? this.label(start) : next === at ? ref?.at(-1) : this.label(at - 1);
+      if (!column || this.fold(label ?? '') === column) {
+        const alias = next + Number(this.key(next) === 'AS');
+        if (next !== at && (assigned || alias !== at - 1 || !label)) return;
+        return ref?.at(-2) ? ref.map(part => this.fold(part)) : undefined;
+      }
+      if (key === 'FROM') return;
+      start = at + 1;
+    }
+  }
+
+  /** Whether `qualifier` names the member: its alias, or its name with what is written of it. */
+  private answersTo({ alias, parts }: Member, qualifier: readonly string[]): boolean {
+    // One of the two can say more: `SELECT Own.dbo.T.a FROM dbo.T`.
+    return alias === qualifier.at(-1) && (qualifier.length === 1
+      || qualifier.every((part, i) => part === this.fold(parts?.at(i - qualifier.length) || part)));
+  }
+
+  /** The one table a change of `member` reaches through queries, if there is a single one. */
+  private baseTable(member: Member | undefined, { column, at }: Change): readonly string[] | undefined {
+    const implicit = !column && /^(VALUES|SELECT)$/.test(this.key(at + 1));
+    const seen = new Set<Query>();
+    while (member?.query) {
+      const { query } = member;
+      if (query.readOnly || seen.has(query)) return;
+      seen.add(query);
+      this.steps += query.members.length;
+      // A query of no table, such as `(SELECT 1 x)`, is nothing to change.
+      const writable = query.members.filter(next => !next.pivoted && (next.parts || (next.query?.members.length && !next.query.readOnly)));
+      // Of several tables, the written column names one; a function among others is no target.
+      const projected = (column || implicit) && (writable.length > 1 || writable[0]?.query)
+        ? this.projection(query, column) : undefined;
+      const wanted = projected?.slice(0, -1);
+      const tables = writable.filter(({ call }) => !call);
+      const named = !column && tables.length === 1 ? tables
+        : writable.length > 1 ? writable.filter(next => wanted && this.answersTo(next, wanted)) : writable;
+      member = named.length === 1 ? named[0] : undefined;
+      column = projected?.at(-1);
+      if (query.members.length > 1 && member?.call) member = undefined;
+    }
+    return member?.parts;
+  }
+}
+
+/**
+ * @param sql - A body whose comments are blanked.
+ * @param caseSensitive - Whether aliases and CTE names differ by case.
+ */
+export function readSql(sql: string, caseSensitive: boolean, catalog?: SqlCatalog): SqlReading {
+  return new SqlReader(sql, caseSensitive, catalog).read();
+}

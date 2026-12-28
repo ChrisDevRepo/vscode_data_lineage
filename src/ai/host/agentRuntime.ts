@@ -1,112 +1,83 @@
-/**
- * Host wrapper for the production native LangGraph runtime. LangGraph owns workflow state,
- * conditional routing and consent interrupts. Its checkpointing is in-process only
- * (`buildAgentGraph` compiles against a fresh in-memory saver per graph): enough to pause at a
- * consent interrupt and resume through `Command({ resume })` **within a single turn**, nothing
- * more; no state survives a host restart or outlives the turn. Cross-turn state is `AiSession` by
- * design.
- *
- * This wrapper owns only platform-facing turn lifecycle: `thread_id`, native gate event emission,
- * user resume delivery, cancellation, and the single terminal result the {@link TurnEventSink}
- * claims exactly once (`sink.result` / `sink.fail`).
- */
-
-import { randomUUID } from 'node:crypto';
+/** Runs one graph locally or returns a native interrupt to a trusted host for later resumption. */
 import { Command, GraphRecursionError, INTERRUPT, isInterrupted } from '@langchain/langgraph';
 import {
   modelUserMessage,
   isPortCancellation,
+  ModelPortError,
+  classifyTurnStop,
   type ModelMessage,
   type ModelPort,
 } from '../model/modelPort';
 import { isCancellationOutcome } from '../support/cancellation';
-import { trackInFlightDispatch, type IToolRegistry } from '../tools/registry';
+import { describeTurnStop, sanitizeProviderErrorDiagnostic, type TurnStop } from '../support/text';
 import type { Logger } from '../../utils/log';
-import type { TurnEventSink } from '../runtime/turnEventSink';
-import type { TurnOutcome } from '../core/agentCore';
+import type { HostEnvironment } from '../../ports';
+import type { TurnEventSink, TurnResultStatus } from '../runtime/turnEventSink';
 import type { AiSession } from '../session/session';
 import { PendingGateSchema, type PendingGate } from '../session/sessionPhase';
-import { buildAgentGraph, turnRecursionLimit } from '../agent/graph';
-import type { SyntheticRejectionTrace } from '../agent/toolAttempt';
-import { PREVIEW_REQUEST_MARKER, TRACE_REQUEST_MARKER } from '../prompting/prompts';
-import type { AgentStateUpdate, AgentErrorCode, GateDecision } from '../agent/state';
+import { buildAgentGraph, createNavigationEngine, turnRecursionLimit, type AgentGraphDeps } from '../agent/graph';
+import {
+  GateDecisionSchema,
+  type AgentStateType,
+  type AgentStateUpdate,
+  type DiscoveryFollowupTrigger,
+  type GateDecision,
+} from '../agent/state';
 
 export { type GateDecision } from '../agent/state';
 
-/** Diagnostic detail behind a non-`ok` {@link TurnOutcome}. */
+/** Diagnostic detail behind a non-`ok` {@link TurnResultStatus}. */
 export interface AgentFailureDetail {
-  /** Error prose behind the non-`ok` outcome: graph-state error or caught exception message. */
+  /** Chat text of the stop, rendered once by {@link describeTurnStop}. */
   readonly message: string;
-  /** Enumerated {@link AgentErrorCode} when the failure carries one. */
-  readonly code?: AgentErrorCode;
+  /** Source, code and phase of the stop; the content-free fields the error log line carries. */
+  readonly turnStop: TurnStop;
   /** Engine stop reason when the turn ended on a stop rather than a hard failure. */
   readonly stop?: string;
 }
 
+/** Only a trusted host can issue a turn, authorize its revision and supply protected storage. */
+export interface TurnSegment extends NonNullable<AgentGraphDeps['segment']> {
+  /** Unique server turn. Bind viewer, source revision and scope before accessing storage. */
+  readonly threadId: string;
+  /** Fires after admission or a successful claim, before restoration and model work. */
+  readonly onAccepted?: () => void;
+  readonly resume?: {
+    readonly checkpointId: string;
+    readonly decision?: GateDecision;
+    /** Atomically consume this revision, rejecting stale, unauthorized or cancelled work. */
+    readonly claim: () => Promise<boolean>;
+  };
+}
+
+/** A checkpoint handle, never the saved prompt, engine or session. */
+export interface PausedTurn {
+  readonly outcome: 'paused';
+  readonly checkpointId: string;
+  readonly gate?: PendingGate;
+}
+
 /** Construction dependencies for {@link AgentRuntime}. */
-export interface AgentRuntimeDeps {
+export interface AgentRuntimeDeps extends AgentGraphDeps {
+  readonly segment?: TurnSegment;
   /** LangGraph thread id for this request; a fresh value per turn, never reused across turns. */
   readonly threadId: string;
-  /** Session accessor — same singleton the toolProvider reads. */
-  readonly getSession: () => AiSession;
-  /** Provider-neutral model port for structured output, streaming, and tool calls. */
-  readonly model: ModelPort;
-  /** Text-adapted full registry; graph nodes filter it by phase. */
-  readonly registry: IToolRegistry<string>;
-  readonly sink: TurnEventSink;
-  /** Abort signal cancelling this turn; re-checked before every graph invoke. */
-  readonly signal?: AbortSignal;
   /** Hop limit for the turn; defaults to the turn budget's `ai.maxRounds` value. */
   readonly maxRounds?: number;
   /**
-   * Turn-ownership epoch captured for this turn (from {@link AiSession.beginTurn}), threaded to the
-   * graph and {@link AgentRuntime.close}'s `enterIdle` so a superseded "zombie" turn cannot
-   * force-idle the session a newer turn owns.
-   */
-  readonly turnEpoch: number;
-  /**
-   * Prior-turn discovery conversation, oldest first, for cross-turn chat memory. Seeded ahead of
-   * the current prompt and carried in `messages` (after the cached `system` prefix) so prompt
-   * caching holds. Empty/omitted on the first turn.
+   * Prior-turn discovery conversation, oldest first. Carried in `messages` after the cached
+   * `system` prefix so prompt caching holds; empty on the first turn.
    */
   readonly priorMessages?: readonly ModelMessage[];
-  /** Optional logger for graph-attempt diagnostics; forwarded to the graph. Off when undefined. */
-  readonly logger?: Logger;
-  /**
-   * Optional trace sink for rejections raised without a tool dispatch, forwarded to the graph;
-   * undefined unless the host enabled the diagnostic trace.
-   */
-  readonly traceSyntheticRejection?: SyntheticRejectionTrace;
-  readonly clearPreview?: () => void;
+  /** Where the host runs; `browser` waits for a gate decision inside the graph. */
+  readonly environment: HostEnvironment;
 }
 
-/**
- * Environment flags that make LangChain construct a LangSmith tracer. `@lineage` has no external
- * telemetry integration, so failing closed keeps that boundary explicit without declaring LangSmith
- * as a dependency or mutating process-wide environment variables shared with the extension host.
- */
-const EXTERNAL_TRACING_FLAGS = [
-  'LANGSMITH_TRACING',
-  'LANGSMITH_TRACING_V2',
-  'LANGCHAIN_TRACING',
-  'LANGCHAIN_TRACING_V2',
-] as const;
-
-function assertExternalTracingDisabled(): void {
-  const enabled = EXTERNAL_TRACING_FLAGS.filter((name) => {
-    const value = process.env[name];
-    if (value === undefined) return false;
-    return name === 'LANGCHAIN_TRACING' || value.toLowerCase() === 'true';
-  });
-  if (enabled.length > 0) {
-    throw new Error(
-      `External LangChain tracing is not supported by @lineage; unset ${enabled.join(', ')}.`,
-    );
-  }
-}
-
-/** Production LangGraph runtime facade used by the native host path. */
+/** Production LangGraph runtime facade used by the host. */
 export class AgentRuntime {
+  private readonly segment?: TurnSegment;
+  private readonly waitInGraph: boolean;
+  private readonly security: AgentRuntimeDeps['security'];
   private readonly threadId: string;
   private readonly getSession: () => AiSession;
   private readonly sink: TurnEventSink;
@@ -116,158 +87,178 @@ export class AgentRuntime {
   /** Diagnostic detail behind the most recent non-`ok` {@link close}. */
   public lastFailureDetail: AgentFailureDetail | undefined;
   private readonly priorMessages: readonly ModelMessage[];
-  /** This turn's ownership epoch, carried into guarded session writes so a zombie turn no-ops. */
-  private readonly turnEpoch: number;
   private readonly logger: Logger | undefined;
-  private readonly graph: ReturnType<typeof buildAgentGraph>;
-  private readonly pendingGates = new Map<string, (d: GateDecision) => void>();
+  /** The turn's model; its display name labels a quoted provider message. */
+  private readonly model: ModelPort;
+  private readonly graph: ReturnType<typeof buildAgentGraph>['graph'];
   /**
-   * Settle-await for every tool dispatch in flight through this turn's registry. Awaited before
-   * {@link close} on every cancellation path, so a mutating tool's effect (session write, engine
-   * publish, panel render) finishes before the turn releases the lease, even when LangGraph's abort
-   * race already rejected `graph.invoke` while the dispatching node still ran. See
-   * {@link trackInFlightDispatch}.
+   * Awaited before {@link close} on every cancellation path: LangGraph's abort race rejects
+   * `graph.invoke` while a node still runs, and a mutating tool's effect must finish first.
    */
-  private readonly dispatchSettled: () => Promise<void>;
+  private readonly settleRunningNodes: () => Promise<void>;
+  private readonly pendingGates = new Map<string, (d: GateDecision) => void>();
 
   constructor(deps: AgentRuntimeDeps) {
+    this.segment = deps.segment;
+    this.security = deps.security;
     this.threadId = deps.threadId;
     this.getSession = deps.getSession;
     this.sink = deps.sink;
     this.signal = deps.signal;
     this.maxRounds = deps.maxRounds ?? deps.model.budget.exploration.maxRounds;
     this.priorMessages = deps.priorMessages ?? [];
-    this.turnEpoch = deps.turnEpoch;
     this.logger = deps.logger;
-    const tracked = trackInFlightDispatch(deps.registry);
-    this.dispatchSettled = tracked.settled;
-    this.graph = buildAgentGraph({
-      getSession: deps.getSession,
-      model: deps.model,
-      registry: tracked.registry,
-      sink: deps.sink,
-      signal: deps.signal,
-      turnEpoch: deps.turnEpoch,
-      logger: deps.logger,
-      traceSyntheticRejection: deps.traceSyntheticRejection,
-      clearPreview: deps.clearPreview,
-    });
+    this.model = deps.model;
+    // Browser pages and workers lack the async context used by native interrupt().
+    this.waitInGraph = !deps.segment && deps.environment === 'browser';
+    const { graph, settleRunningNodes } = buildAgentGraph(
+      deps, this.waitInGraph ? gate => this.waitForGateDecision(gate) : undefined,
+    );
+    this.graph = graph;
+    this.settleRunningNodes = settleRunningNodes;
   }
 
-  /** Runs one user prompt through the graph, handling each LangGraph consent interrupt. */
-  public async run(prompt: string): Promise<TurnOutcome> {
+  /** Only the latest pending native interrupt may advance. Never replay a failed model call. */
+  private async prepareSegment(config: { configurable: { thread_id: string } }, segment: TurnSegment) {
+    const saved = await this.graph.getState(config);
+    const { resume } = segment;
+    if (!resume) {
+      if (saved.createdAt) throw new Error('Turn already exists.');
+      return;
+    }
+    const state: AgentStateType = saved.values;
+    const handoff = state.handoff;
+    if (!handoff || handoff.binding !== segment.binding || saved.config.configurable?.checkpoint_id !== resume.checkpointId
+      || saved.tasks.length !== 1 || saved.tasks[0].interrupts.length !== 1
+      || (handoff.kind === 'gate') !== (resume.decision !== undefined)) throw new Error('Stale turn checkpoint.');
+    const decision = resume.decision === undefined ? true : GateDecisionSchema.parse(resume.decision);
+    if (this.signal?.aborted || !await resume.claim()) throw new Error('Turn no longer authorized.');
+    return { handoff, decision };
+  }
+
+  /** Runs one prompt, retaining approval callbacks only for the in-process host. */
+  public async run(
+    prompt: string, executionTrigger: 'free_text' | DiscoveryFollowupTrigger = 'free_text',
+  ): Promise<TurnResultStatus | PausedTurn> {
     const session = this.getSession();
-    session.currentRoundId += 1;
-    session.currentTurnPrompt = prompt.startsWith(PREVIEW_REQUEST_MARKER) || prompt.startsWith(TRACE_REQUEST_MARKER)
-      ? null
-      : prompt;
+    const config = {
+      configurable: { thread_id: this.threadId },
+      callbacks: [],
+      signal: this.signal,
+      ...(this.segment ? { durability: 'sync' as const } : {}),
+    };
+    const resume = this.segment && await this.prepareSegment(config, this.segment);
     try {
-      let input: AgentStateUpdate | Command = this.priorMessages.length > 0
-        ? { prompt, messages: [...this.priorMessages, modelUserMessage(prompt)] }
-        : { prompt };
-      const config = {
-        configurable: { thread_id: this.threadId },
-        callbacks: [],
-        signal: this.signal,
-      };
+      this.segment?.onAccepted?.();
+      if (resume) session.restoreTurn(resume.handoff, () => createNavigationEngine(session, this.logger));
+      else session.currentRoundId += 1;
+      session.currentTurnPrompt = executionTrigger === 'free_text' ? prompt : null;
+      let input: AgentStateUpdate | Command = resume ? new Command({ resume: resume.decision }) : (this.priorMessages.length > 0
+        ? { prompt, executionTrigger, messages: [...this.priorMessages, modelUserMessage(prompt)] }
+        : { prompt, executionTrigger });
 
       for (;;) {
-        assertExternalTracingDisabled();
-        // An approval turn builds the pending proposal's engine inside the graph; size by its scope.
-        const recursionLimit = turnRecursionLimit(
-          this.maxRounds,
-          session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize ?? 0,
-        );
+        this.security?.assertExternalTracingDisabled?.();
+        // An in-place approval cannot resize this invocation after scoping or refinement.
+        const scope = this.waitInGraph ? session.model?.nodes.length
+          : session.pendingExploration?.summary.scopeCount ?? session.stateMachine?.scopeSize;
+        const recursionLimit = turnRecursionLimit(this.maxRounds, scope ?? 0);
         const result = await this.graph.invoke(input as never, { ...config, recursionLimit });
+        if (this.signal?.aborted) {
+          await this.settleRunningNodes();
+          return this.close('cancelled');
+        }
         const interruptPayload = extractInterruptPayload(result);
         if (interruptPayload !== null) {
-          const gate = PendingGateSchema.parse(interruptPayload);
-          const decision = await this.waitForGateDecision(gate);
+          if (this.segment) {
+            const saved = await this.graph.getState(config);
+            if (this.signal?.aborted) return this.close('cancelled');
+            const checkpointId = saved.config.configurable?.checkpoint_id;
+            const state: AgentStateType = saved.values;
+            if (!state.handoff || typeof checkpointId !== 'string') throw new Error('Missing turn checkpoint.');
+            return { outcome: 'paused', checkpointId,
+              ...(state.handoff.kind === 'gate' ? { gate: PendingGateSchema.parse(interruptPayload) } : {}) };
+          }
+          const decision = await this.waitForGateDecision(interruptPayload);
           input = new Command({ resume: decision });
           continue;
         }
-        if (this.signal?.aborted) {
-          await this.dispatchSettled();
-          return this.close('cancelled');
-        }
 
         const state = result as {
-          outcome?: TurnOutcome | null;
-          error?: string | null;
-          errorCode?: AgentErrorCode | null;
+          outcome?: TurnResultStatus | null;
+          error?: TurnStop | null;
           activeStop?: string | null;
         };
-        const outcome: TurnOutcome = state.outcome ?? (state.error ? 'error' : 'ok');
-        return this.close(outcome, state.error ?? undefined, { code: state.errorCode ?? undefined, stop: state.activeStop ?? undefined });
+        if (state.error) return this.close('error', state.error, { stop: state.activeStop ?? undefined });
+        // `fail` writes `outcome: 'error'` together with its `TurnStop`; one without is a graph
+        // bug.
+        if (state.outcome === 'error') throw new Error('Graph ended in error without a TurnStop.');
+        return this.close(state.outcome ?? 'ok');
       }
     } catch (err) {
       if (isCancellationOutcome(err, this.signal) || isPortCancellation(err)) {
-        this.logger?.debug('[AI] turn aborted — closed as cancelled');
-        await this.dispatchSettled();
+        this.logger?.info('turn aborted — closed as cancelled');
+        await this.settleRunningNodes();
         return this.close('cancelled');
       }
-      this.logger?.error('[AI] LangGraph turn', err);
-      if (err instanceof GraphRecursionError) {
-        return this.close('error', 'Analysis stopped: internal step limit reached. The run is incomplete, so no result is shown and the graph was not changed. This is a defect — please report it.');
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      return this.close('error', msg);
+      // The error line is the chat host's; a thrown text or stack can echo content: debug only.
+      if (!(err instanceof ModelPortError)) this.logger?.debug(`LangGraph turn failed — ${err instanceof Error ? err.stack : String(err)}`);
+      const stop = classifyTurnStop(err, sanitizeProviderErrorDiagnostic(err, 'turn'));
+      return this.close('error', err instanceof GraphRecursionError ? { ...stop, code: 'recursion_limit' } : stop);
     }
   }
 
   public resumeGate(gateId: string, decision: GateDecision): boolean {
     const resume = this.pendingGates.get(gateId);
     if (!resume) return false;
+    this.pendingGates.delete(gateId);
     resume(decision);
     return true;
   }
 
-  private async waitForGateDecision(gate: PendingGate): Promise<GateDecision> {
-    const gateId = randomUUID();
-    return await new Promise<GateDecision>((resolve) => {
-      const finish = (decision: GateDecision) => {
-        this.pendingGates.delete(gateId);
-        this.signal?.removeEventListener('abort', abort);
-        resolve(decision);
-      };
-      const abort = () => finish({ kind: 'cancel' });
-      this.pendingGates.set(gateId, finish);
-      if (this.signal?.aborted) {
-        abort();
-        return;
-      }
-      this.signal?.addEventListener('abort', abort, { once: true });
-      this.sink.gate({
-        gateId,
-        gate: gate.gate,
-        summary: gate.detail,
-        classes: gate.classes,
+  private async waitForGateDecision(payload: unknown): Promise<GateDecision> {
+    const gate = PendingGateSchema.parse(payload);
+    const gateId = crypto.randomUUID();
+    const abort = () => this.resumeGate(gateId, { kind: 'cancel' });
+    try {
+      return await new Promise<GateDecision>((resolve) => {
+        this.pendingGates.set(gateId, resolve);
+        if (this.signal?.aborted) {
+          abort();
+          return;
+        }
+        this.signal?.addEventListener('abort', abort, { once: true });
+        if (!this.sink.gate({ gateId, gate: gate.gate, summary: gate.detail })) abort();
       });
-    });
+    } finally {
+      this.pendingGates.delete(gateId);
+      this.signal?.removeEventListener('abort', abort);
+    }
   }
 
-  private close(status: TurnOutcome, error?: string, detail?: { readonly code?: AgentErrorCode; readonly stop?: string }): TurnOutcome {
+  /**
+   * Claims the turn's terminal. An error close always carries its `TurnStop`, rendered once here.
+   */
+  private close(
+    ...[status, error, detail]: [status: 'ok' | 'cancelled'] | [status: 'error', error: TurnStop, detail?: { readonly stop?: string }]
+  ): TurnResultStatus {
     let claimed: boolean;
     let sinkFailure: { readonly cause: unknown } | undefined;
+    const message = error && describeTurnStop(error, this.model.identity.name, this.sink.diagnostics?.location);
     try {
-      claimed = status === 'error' && error
-        ? this.sink.fail(error)
-        : this.sink.result(status, error);
+      claimed = message ? this.sink.fail(message) : this.sink.result(status);
     } catch (cause) {
       claimed = true;
       sinkFailure = { cause };
     }
     if (!claimed) return this.sink.terminalStatus ?? status;
 
-    this.lastFailureDetail = status !== 'ok' && error ? { message: error, code: detail?.code, stop: detail?.stop } : undefined;
+    this.lastFailureDetail = error && message
+      ? { message, turnStop: error, stop: detail?.stop }
+      : undefined;
     if (status === 'cancelled' || status === 'error') {
       const sess = this.getSession();
-      if (sess.phase.kind === 'exploring') {
-        const outcome = sess.cancelPendingExploration(this.turnEpoch);
-        if (outcome.kind === 'dropped_stale_turn') {
-          this.logger?.debug(`[AI] stale-turn write dropped — op=${outcome.op} captured=${outcome.captured} current=${outcome.current}`);
-        }
-      }
+      if (sess.phase.kind === 'exploring') sess.cancelPendingExploration();
     }
     if (sinkFailure) throw sinkFailure.cause;
     return status;

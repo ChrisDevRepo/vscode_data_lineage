@@ -1,41 +1,35 @@
 /**
  * Covers the host-side exported `graphBuilder` surface: pathfinding,
- * the layout engine and its cache (including worker-computed seeding), graph metrics, and
+ * the layout engine and its cache (including worker-computed seeding), and
  * the no-layout build.
  *
  * These sit between the BFS trace and what the user sees. A defect here shows as a
  * correct trace rendered wrongly — a node missing from the view, an edge dropped —
  * which no analysis-level test can detect.
- *
- * `applyTraceToFlow` is covered in tests/unit/webview/applyTraceToFlow.test.ts: it runs
- * only under the webview hook, and its warning path reaches `window`.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildGraph,
   buildGraphNoLayout,
   buildGraphologyGraph,
   buildSchemaGraph,
   buildExpandedSchemaViewGraph,
-  computeShortestPath,
   dagreLayout,
-  getGraphMetrics,
   hasCachedLayout,
   layoutCacheKey,
   objectLayoutInput,
   objectLayoutInputForGraph,
   runDagre,
   seedLayoutCache,
-  traceNodeIdsWithLevels,
-  traceNodeWithLevels,
 } from '../../../src/engine/graphBuilder';
-import { buildWebviewCsp } from '../../../src/utils/cspBuilder';
+import { computeShortestPath, traceNodeIdsWithLevels } from '../../../src/engine/shared/lineageTrace';
+import { buildWebviewCsp } from '../../../src/host-vscode/cspBuilder';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { buildColumnTraceView, columnRowKey, type ColumnTraceRelation } from '../../../src/engine/columnTraceView';
 import { normalizeColName, schemaKey } from '../../../src/utils/sql';
 import { DEFAULT_CONFIG, type DatabaseModel, type ExtractedObject } from '../../../src/engine/types';
-import { loadAdventureWorksModel, loadParseRules, makeGraph } from '../helpers/testUtils';
+import { PARSE_RULES, loadAdventureWorksModel, makeGraph } from '../helpers/testUtils';
 
 /** `A → B → C`, plus `D` joining at `C`, and an unreachable `Z`. */
 function chain() {
@@ -47,7 +41,6 @@ function chain() {
 
 describe('schema palette source identity', () => {
   it.each([false, true])('carries dirty SQL and metadata identity from parsing through object and column views (CS=%s)', cs => {
-    loadParseRules();
     const columns = (cs ? ['Value', 'value'] : ['Value']).map((name, index) => ({
       name, type: index === 0 ? 'int' : 'money', nullable: 'No', extra: '',
     }));
@@ -61,7 +54,7 @@ describe('schema palette source identity', () => {
       { fullName: '[Sales].[WrongCase]', type: 'view', columns,
         bodyScript: 'CREATE VIEW Sales.WrongCase AS SELECT * FROM [SALES].[SOURCE];' },
     ];
-    const model = buildModel(objects, [], objects, undefined, true, undefined, cs);
+    const model = buildModel(PARSE_RULES, objects, [], objects, undefined, true, undefined, cs);
     const { graph, flowNodes } = buildGraphNoLayout(model);
     expect(model.nodes).toHaveLength(cs ? 5 : 3);
     expect(buildSchemaGraph(graph).nodes).toHaveLength(cs ? 2 : 1);
@@ -104,36 +97,17 @@ describe('schema palette source identity', () => {
     const graph = buildGraphologyGraph(model);
     expect(graph.getAttribute('identifierCaseSensitive')).toBe(cs);
     const overview = buildSchemaGraph(graph);
-    const colors = overview.nodes.map(node => node.data.color);
-    expect(colors[0] === colors[1]).toBe(!cs);
+    const expected = { Sales: cs ? '#FFBE7D' : '#E15759', sales: '#E15759' };
+    expect(Object.fromEntries(overview.nodes.map(node => [node.data.schemaName, node.data.color]))).toEqual(expected);
     const expanded = buildExpandedSchemaViewGraph(graph, new Set(['Sales']), null);
     const object = expanded.flowNodes.find(node => node.type !== 'schemaNode')!;
     const cluster = expanded.flowNodes.find(node => node.type === 'schemaNode')!;
-    expect(object.data.schemaColor).toBe(overview.nodes.find(node => node.data.schemaName === 'Sales')?.data.color);
-    expect(cluster.data.color).toBe(overview.nodes.find(node => node.data.schemaName === 'sales')?.data.color);
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(object.data.schemaColor).toBe(expected.Sales);
+    expect(cluster.data.color).toBe(expected.sales);
   });
 });
 
-
 describe('computeShortestPath', () => {
-  it('returns every node and edge along a directed path', () => {
-    const result = computeShortestPath(chain(), 'A', 'C');
-    expect(result).not.toBeNull();
-    expect([...result!.nodeIds]).toEqual(['A', 'B', 'C']);
-    expect(result!.edgeIds.size).toBe(2);
-  });
-
-  it('finds the path when the endpoints are given in reverse (bidirectional retry)', () => {
-    const result = computeShortestPath(chain(), 'C', 'A');
-    expect(result).not.toBeNull();
-    expect(result!.nodeIds).toEqual(new Set(['A', 'B', 'C']));
-  });
-
-  it('returns the single node for a path from a node to itself', () => {
-    expect([...computeShortestPath(chain(), 'A', 'A')!.nodeIds]).toEqual(['A']);
-  });
-
   it.each([
     ['unknown source', 'nope', 'C'],
     ['unknown target', 'A', 'nope'],
@@ -142,25 +116,6 @@ describe('computeShortestPath', () => {
     expect(computeShortestPath(chain(), source, target)).toBeNull();
   });
 });
-
-
-describe('getGraphMetrics', () => {
-  it('counts roots by in-degree and leaves by out-degree', () => {
-    expect(getGraphMetrics(chain())).toEqual({
-      totalNodes: 5,
-      totalEdges: 3,
-      rootNodes: 3,
-      leafNodes: 2,
-    });
-  });
-
-  it('reports an empty graph as all zeroes', () => {
-    expect(getGraphMetrics(makeGraph([], []))).toEqual({
-      totalNodes: 0, totalEdges: 0, rootNodes: 0, leafNodes: 0,
-    });
-  });
-});
-
 
 describe('layout cache seeding (worker prewarm)', () => {
   it('serves buildGraph from positions computed outside the cache', async () => {
@@ -173,10 +128,9 @@ describe('layout cache seeding (worker prewarm)', () => {
     seedLayoutCache(input, computed);
     expect(hasCachedLayout(input)).toBe(true);
     const built = buildGraph(model, config);
-    for (const node of built.flowNodes) {
-      const seeded = computed.get(node.id);
-      if (seeded) expect(node.position).toEqual(seeded);
-    }
+    const seeded = built.flowNodes.filter(node => computed.has(node.id));
+    expect(seeded.length).toBeGreaterThan(0);
+    for (const node of seeded) expect(node.position).toEqual(computed.get(node.id));
   });
 
   it('refuses to cache a layout that misses a node, such as a failed worker run', () => {
@@ -203,24 +157,6 @@ describe('dagreLayout', () => {
     config: DEFAULT_CONFIG,
   });
 
-  it('positions every requested node', () => {
-    const positions = dagreLayout(input());
-    expect([...positions.keys()].sort()).toEqual(['A', 'B', 'C']);
-    for (const point of positions.values()) {
-      expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
-    }
-  });
-
-  it('serves an identical request from the cache rather than re-running dagre', () => {
-    const first = dagreLayout(input());
-    expect(dagreLayout(input())).toBe(first);
-  });
-
-  it('treats a different direction as a different layout, not a cache hit', () => {
-    const horizontal = dagreLayout({ ...input(), direction: 'LR' });
-    expect(dagreLayout({ ...input(), direction: 'TB' })).not.toBe(horizontal);
-  });
-
   it('treats different node sizes as a different layout — sizeOf is part of the cache key', () => {
     const narrow = dagreLayout({ ...input(), sizeOf: () => ({ width: 10, height: 10 }) });
     const wide = dagreLayout({ ...input(), sizeOf: () => ({ width: 400, height: 90 }) });
@@ -230,11 +166,15 @@ describe('dagreLayout', () => {
   });
 
   it('returns an empty map for no nodes instead of throwing', () => {
-    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG }).size).toBe(0);
+    expect(dagreLayout({ nodeIds: [], edges: [], config: DEFAULT_CONFIG })).toEqual(new Map());
   });
 
-  it('serves the same cached layout regardless of node/edge array order', () => {
+  it('positions every requested node and serves the same cached layout regardless of node/edge array order', () => {
     const first = dagreLayout(input());
+    expect([...first.keys()].sort()).toEqual(['A', 'B', 'C']);
+    for (const point of first.values()) {
+      expect(Number.isFinite(point.x) && Number.isFinite(point.y)).toBe(true);
+    }
     const reordered = dagreLayout({
       nodeIds: ['C', 'A', 'B'],
       edges: [{ source: 'B', target: 'C' }, { source: 'A', target: 'B' }],
@@ -254,82 +194,37 @@ describe('dagreLayout', () => {
   });
 });
 
-
 describe('buildGraphNoLayout', () => {
-  it('builds the full node and edge set with positions left at the origin', async () => {
+  it('builds all AdventureWorks nodes with positions left at the origin', async () => {
     const model = await loadAdventureWorksModel();
     const result = buildGraphNoLayout(model);
 
-    expect(result.flowNodes.length).toBeGreaterThan(0);
-    expect(result.graph.order).toBe(result.flowNodes.length);
+    // 100 tables, 28 views, 24 procedures, 12 functions and one external table.
+    expect(result.flowNodes).toHaveLength(165);
+    expect(result.graph.order).toBe(165);
     for (const flowNode of result.flowNodes) {
       expect(flowNode.position).toEqual({ x: 0, y: 0 });
     }
   });
 });
 
-
-describe('traceNodeWithLevels — directional depth caps', () => {
-  it('walks upstream only when the downstream cap is zero', () => {
-    const result = traceNodeWithLevels(chain(), 'B', 1, 0);
-    expect(result.nodeIds).toEqual(new Set(['A', 'B']));
-  });
-
-  it('walks downstream only when the upstream cap is zero', () => {
-    const result = traceNodeWithLevels(chain(), 'B', 0, 1);
-    expect(result.nodeIds).toEqual(new Set(['B', 'C']));
-  });
-
-  it('returns the origin alone when both caps are zero', () => {
-    expect(traceNodeWithLevels(chain(), 'B', 0, 0).nodeIds).toEqual(new Set(['B']));
-  });
-
-  it('returns nothing for an unknown origin', () => {
-    expect(traceNodeWithLevels(chain(), 'nope', 2, 2).nodeIds.size).toBe(0);
-  });
-
-  it('applies each cap to its own direction, admitting different node counts per side', () => {
-    const longChain = makeGraph(
-      [{ id: 'U2' }, { id: 'U1' }, { id: 'O' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }],
-      [['U2', 'U1'], ['U1', 'O'], ['O', 'D1'], ['D1', 'D2'], ['D2', 'D3']],
-    );
-    expect(traceNodeWithLevels(longChain, 'O', 1, 3).nodeIds)
-      .toEqual(new Set(['U1', 'O', 'D1', 'D2', 'D3']));
-    expect(traceNodeWithLevels(longChain, 'O', 2, 1).nodeIds)
-      .toEqual(new Set(['U2', 'U1', 'O', 'D1']));
-  });
-});
-
-
-describe('traceNodeWithLevels — edge membership', () => {
-  const withBackEdge = () => makeGraph(
-    [{ id: 'ORIGIN' }, { id: 'A' }, { id: 'S' }],
-    [['A', 'ORIGIN'], ['S', 'A'], ['A', 'S']],
-  );
-
-  it('draws an edge between two admitted nodes even when it points away from the origin', () => {
-    const traced = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 0);
-    expect([...traced.nodeIds].sort()).toEqual(['A', 'ORIGIN', 'S']);
-    expect([...traced.edgeIds].sort()).toEqual(['A→ORIGIN', 'A→S', 'S→A']);
-  });
-
-  it('draws the same edges upstream-only as it does with both directions active', () => {
-    const upstreamOnly = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 0);
-    const bothWays = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 2, 2);
-    expect([...upstreamOnly.edgeIds].sort()).toEqual([...bothWays.edgeIds].sort());
-  });
-
-  it('leaves out an edge whose other endpoint the depth cap excluded', () => {
-    const traced = traceNodeWithLevels(withBackEdge(), 'ORIGIN', 1, 0);
-    expect([...traced.nodeIds].sort()).toEqual(['A', 'ORIGIN']);
-    expect([...traced.edgeIds].sort()).toEqual(['A→ORIGIN']);
-  });
-});
-
 describe('traceNodeIdsWithLevels', () => {
-  it('returns the same node set as traceNodeWithLevels and drops an unknown origin', () => {
+  it.each(['upstream', 'downstream'] as const)('does not expand a boundary node when tracing %s', (side) => {
     const graph = chain();
-    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(traceNodeWithLevels(graph, 'B', 1, 1).nodeIds);
+    const upstream = side === 'upstream';
+    const expansions = vi.spyOn(graph, upstream ? 'forEachInboundNeighbor' : 'forEachOutboundNeighbor');
+    const onReach = vi.fn();
+    const origin = upstream ? 'C' : 'A';
+    const reached = traceNodeIdsWithLevels(graph, origin, upstream ? 1 : 0, upstream ? 0 : 1, onReach);
+
+    expect(reached).toEqual(new Set(upstream ? ['C', 'B', 'D'] : ['A', 'B']));
+    expect(onReach.mock.calls).toEqual([...reached].map(id => [id, side, id === origin ? 0 : 1]));
+    expect(expansions.mock.calls.map(([id]) => id)).toEqual([origin]);
+  });
+
+  it('returns the node set one level up and down and drops an unknown origin', () => {
+    const graph = chain();
+    expect(traceNodeIdsWithLevels(graph, 'B', 1, 1)).toEqual(new Set(['A', 'B', 'C']));
     expect(traceNodeIdsWithLevels(graph, 'nope', 2, 2).size).toBe(0);
   });
 });

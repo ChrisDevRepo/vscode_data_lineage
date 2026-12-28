@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { ModeBanner } from './ModeBanner';
 import { Tooltip } from './ui/Tooltip';
+import { TRACE_ICON } from './ui/TraceIcon';
 import { TRACE_ALL_LEVELS } from '../engine/shared/bridgeContract';
 
 interface TracedFilterBannerProps {
@@ -27,9 +28,6 @@ interface TracedFilterBannerProps {
   /** The number of nodes that are hidden due to active schema/type filters. */
   filteredOutCount: number;
 }
-
-/** SVG path for the trace/lineage icon, shared with the tree focus banner. */
-export const TRACE_ICON = 'M15.042 21.672 13.684 16.6m0 0-2.51 2.225.569-9.47 5.227 7.917-3.286-.672Zm-7.518-.267A8.25 8.25 0 1 1 20.25 10.5M8.288 14.212A5.25 5.25 0 1 1 17.25 10.5';
 
 /** Configures {@link ModeBanner} with active-trace scope, counts, and filter controls. */
 export const TracedFilterBanner = memo(function TracedFilterBanner({
@@ -69,7 +67,7 @@ export const TracedFilterBanner = memo(function TracedFilterBanner({
   );
 
   const filterToggle = (
-    <Tooltip content="When enabled, trace ignores schema/type filters and shows all dependencies">
+    <Tooltip content="When enabled, the trace can include objects outside the active filters">
       <label className="flex items-center gap-1 text-xs ln-text-muted cursor-pointer select-none whitespace-nowrap">
         <input
           type="checkbox"

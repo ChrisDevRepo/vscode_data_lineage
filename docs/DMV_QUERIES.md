@@ -1,55 +1,40 @@
 # Custom DMV Queries
 
-Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The built-in SQL can be read in that file and overridden with a copy in the workspace.
+Live-database import uses catalog and Dynamic Management View (DMV) queries defined in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). The file defines the SQL for each query; the result columns the import requires are listed below.
 
 ## Setup
 
-1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries** — copies the built-in YAML into your workspace as `dmvQueries.yaml`.
-2. Set `dataLineageViz.dmvQueriesFile` to `dmvQueries.yaml` in VS Code Settings (`Ctrl+,`, search "dataLineageViz").
-3. Edit the SQL, for example add WHERE filters, adjust JOINs or swap a query for a vendor variant.
-4. The file is read at the start of each import step, so an edit applies to the next import. If the file is missing or unreadable, is invalid YAML, or has no usable query entries, the built-in queries are used and a warning is shown. An individual entry without a `name` or `sql` is skipped; the rest of the file stays in use.
-
-In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQueriesFile` is ignored until the workspace is trusted.
+See how to [run custom queries](#in-vs-code). An import runs SQL with the permissions of its connection.
 
 ## Prerequisites
 
-- A saved database connection. See [Connections](../SECURITY.md#connections) for sign-in methods and credential storage.
-- Permissions: `VIEW DEFINITION` on the database for lineage; `SELECT` on a table for its statistics. Custom queries may need more.
+- SQL Server imports require `VIEW DEFINITION` on the database and [`SELECT` on `sys.sql_expression_dependencies`](https://learn.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-sql-expression-dependencies-transact-sql#permissions). Table statistics require `SELECT` on the table. Custom queries may need additional permissions.
 - Platforms listed in the YAML: SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicated SQL Pool.
 - Each import query is limited by `dataLineageViz.dmvQueryTimeout` (default 120 seconds, range 10-600), except `platform-info` during import (see below).
 
 ## Query execution
-
-Queries are logged to the **Data Lineage Viz** Output channel with the `[DB]` category. To see what was sent to the database:
-
-1. `View → Output → Data Lineage Viz`.
-2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug). Phase milestones are at INFO; the SQL is at DEBUG.
-3. Open the wizard and run an import.
-4. Each query is logged as `[DB] Executing <name> (step/total) — SQL: <first 300 chars>`.
-
-The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). Custom SQL is sent as written.
 
 Queries run during an import and when table statistics are requested:
 
 | When | Queries | Notes |
 |------|---------|-------|
 | Import, Phase 1 (schema list) | `schema-preview`, `platform-info` | `schema-preview` fills the schema-selection wizard. |
-| Import, Phase 2 (after schema selection) | `platform-info`, `all-objects`, then `nodes`, `columns`, `constraints`, `dependencies` | |
-| Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the extension and are not in the YAML. |
+| Import, Phase 2 (after schema selection) | `platform-info`, `all-objects`, `data-sources`, then `nodes`, `columns`, `constraints`, `dependencies`, then `unique-indexes` | `unique-indexes` runs after the sweep and is skipped on Synapse Dedicated Pool and Fabric Data Warehouse. |
+| Table statistics, on request | `platform-info`, a row-count query, one aggregate `SELECT` on the table | The last two are built into the importer and are not in the YAML. |
 
-- `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it is missing, fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
-- Every table statistics request runs `platform-info` first, with a custom file too, under `dmvQueryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` decides between `TOP` (Fabric) and `TABLESAMPLE` sampling. If the query is missing or fails, table statistics fail with an error.
-- `all-objects` lists every object in all schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it is missing or fails, those references stay unresolved and the import continues.
-- A query with `phase: 2`, or without a `phase`, runs in Phase 2 with `{{SCHEMAS}}` expanded. This includes queries the extension does not use; their results are ignored. `phase: 1` marks a query that is not schema-filtered.
-- The row-count query reads `sys.partitions`. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
+- `platform-info` identifies the platform. During import it is limited to 10 seconds (or `dmvQueryTimeout` if lower). If it fails or returns no row, the import continues and the platform is recorded as `Unknown database platform`.
+- Every table statistics request runs `platform-info` first (from the cached DMV YAML, including a custom file), under `dataLineageViz.tableStatistics.queryTimeout`; it is not written to the `[DB]` log. Its `engine_edition` selects the sampling clause ([profiling patterns](PROFILING_PATTERNS.md)). If the query fails, table statistics fail with an error.
+- `all-objects` lists supported user objects visible across schemas, without DDL or columns, so references into unselected schemas are classified as known cross-schema references with the catalog's schema casing. If it fails, those references stay unresolved and the import continues.
+- `unique-indexes` lists the key columns of each enforced unique key of a table (unique index or unique constraint, not the primary key), so the AI sees every uniqueness a table guarantees. It is optional: if it is not sent, fails (the import continues with a warning) or returns malformed rows, the unique keys come from the `UQ` rows of `constraints`. It is unfiltered like `all-objects` (`phase: 1`) and keeps only the tables the import shows.
+- A custom query inherits the built-in `phase` when omitted. The importer expands `{{SCHEMAS}}` for `phase: 2` queries only. It rejects unknown or duplicate query names and changes to a query's phase.
+- The row-count query reads `sys.partitions` on SQL Server. Fabric Warehouse uses a bounded `COUNT_BIG` over the selected table. The aggregate query reads the table and is sampled when the row count is above `dataLineageViz.tableStatistics.sampleThreshold`. Their SQL shapes are in [`PROFILING_PATTERNS.md`](PROFILING_PATTERNS.md); settings are in [`FEATURES.md`](FEATURES.md#table-statistics). Both use `dataLineageViz.tableStatistics.queryTimeout`.
 
 Connections and sessions:
 
 - The import wizard opens one connection for Phase 1 and a new one for Phase 2. Reopening a saved project runs one phase on one connection: Phase 2 when schemas are stored, otherwise Phase 1. Each statistics request opens its own connection and closes it afterwards.
-- When a query times out, the extension cancels it on the server.
-- Sessions report the application name `Data Lineage Viz` and set `ApplicationIntent=ReadOnly`. This is a routing hint for availability groups and read scale-out; it does not block writes, so use a login with read permissions only.
+- When a query times out, the importer cancels it on the server.
 
-The Phase 2 queries use `{{SCHEMAS}}`, which the extension expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied; the extension does not otherwise change custom SQL.
+The Phase 2 queries use `{{SCHEMAS}}`, which the importer expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied; the importer does not otherwise change custom SQL.
 
 ## YAML structure
 
@@ -62,7 +47,7 @@ queries:
     description: "..."
     sql: |
       SELECT ...
-  - name: all-objects      # Phase 1 — full object catalog (no DDL), optional
+  - name: all-objects      # Phase 2, unfiltered — full object catalog (no DDL), optional
     phase: 1
     description: "..."
     sql: |
@@ -72,6 +57,11 @@ queries:
     description: "..."
     sql: |
       SELECT ...
+  - name: data-sources     # Phase 2, unfiltered — external storage roots (optional)
+    phase: 1
+    description: "..."
+    sql: |
+      SELECT name, location FROM sys.external_data_sources
   - name: nodes            # Phase 2 — DDL for selected schemas
     phase: 2
     description: "..."
@@ -87,6 +77,11 @@ queries:
     description: "..."
     sql: |
       SELECT ... WHERE s.name IN ({{SCHEMAS}})
+  - name: unique-indexes   # after Phase 2 — unique keys of tables (optional)
+    phase: 1
+    description: "..."
+    sql: |
+      SELECT ... WHERE i.is_unique = 1 ...
   - name: dependencies     # Phase 2 — object-level references
     phase: 2
     description: "..."
@@ -94,15 +89,13 @@ queries:
       SELECT ... WHERE s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}})
 ```
 
-### Example: keep a schema out of the model
+### Example: filter imported objects by schema
 
-To hide a schema from the wizard and the graph, add the same predicate to every
-query that returns objects. A restriction in only one query leaves the schema
-reachable through the others.
+To exclude Audit objects from the wizard and import queries, apply the filters below. References to Audit can still appear in other objects’ SQL or foreign keys. Use database permissions to restrict access.
 
 | Query | Built-in predicate | Restricted |
 |---|---|---|
-| `schema-preview`, `all-objects` | `s.name NOT IN ('sys','INFORMATION_SCHEMA')` | `s.name NOT IN ('sys','INFORMATION_SCHEMA', N'Audit')` |
+| `schema-preview`, `all-objects`, `unique-indexes` | `s.name NOT IN ('sys','INFORMATION_SCHEMA')` | `s.name NOT IN ('sys','INFORMATION_SCHEMA', N'Audit')` |
 | `nodes`, `columns`, `constraints` (in each of its three CTEs) | `s.name IN ({{SCHEMAS}})` | `s.name IN ({{SCHEMAS}}) AND s.name NOT IN (N'Audit')` |
 | `dependencies` | `(s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}}))` | add `AND s1.name NOT IN (N'Audit') AND d.referenced_schema_name NOT IN (N'Audit')` |
 
@@ -111,7 +104,15 @@ ignores the wizard's schema selection (a warning is logged).
 
 ## Expected columns — the contract
 
-A query is expected to return the columns below. During import, column names are matched case-insensitively; table statistics read the `platform-info` column names exactly as listed below. Extra columns are ignored. Only `platform-info` is checked for its columns before use. For the other queries, a missing column can give empty or incomplete results, so test a custom query on a small database first.
+The preview and import match column names case-insensitively and accept extra
+columns. A result can contain zero rows as long as it includes the required
+column headers. Table statistics also match `engine_edition` case-insensitively.
+
+Missing required columns in `schema-preview`, `nodes`, `columns`, or
+`dependencies` stop the preview or import with an error that names the query and
+missing columns. An absent optional query is allowed. Malformed `all-objects`, `data-sources`,
+`constraints` or `unique-indexes` results are skipped with a warning. A missing or unusable
+`platform-info` result leaves the database platform unknown.
 
 ### `schema-preview` — schema object counts (Phase 1)
 
@@ -121,7 +122,7 @@ A query is expected to return the columns below. During import, column names are
 | `type_code` | string | Object type code (see table below) |
 | `object_count` | int | Number of objects of that type in the schema |
 
-### `all-objects` — full object catalog (Phase 1, optional)
+### `all-objects` — visible object catalog (Phase 2, optional)
 
 Used to identify dependencies into unselected schemas and preserve schema casing.
 
@@ -131,7 +132,23 @@ Used to identify dependencies into unselected schemas and preserve schema casing
 | `object_name` | string | Object name |
 | `type_code` | string | Object type code |
 
+### `data-sources` — storage locations (Phase 2, optional)
+
+When external references are enabled, the importer resolves relative BULK paths against visible storage locations. If a location is unavailable, the source name keeps the paths separate. The query reads catalog metadata only.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `name` | string | External data source name |
+| `location` | string | Root location for files under that name |
+
 ### `nodes` — objects and DDL (Phase 2)
+
+The bundled query runs `SET TEXTSIZE 2147483647;` in the same batch as the
+`SELECT` from `sys.sql_modules`. A 4,096-byte session limit can otherwise
+truncate a definition after 2,048 UTF-16 code units and hide dependencies
+later in the body. If you use an older custom query, add the same statement
+immediately before its `SELECT`. A separate request may lose the setting.
+This does not grant access to encrypted or restricted definitions.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -140,7 +157,7 @@ Used to identify dependencies into unselected schemas and preserve schema casing
 | `type_code` | string | Object type code (see table below) |
 | `body_script` | string/null | DDL body for SPs, views, functions. NULL for tables. |
 
-**Valid `type_code` values** — these are the standard `sys.objects.type` codes; the only deviation is `ET` for external tables (collapsed from `U` + `is_external = 1`):
+**Valid `type_code` values** — the query accepts the following `sys.objects.type` codes. It also maps tables with `is_external = 1` to `ET`.
 
 | Code | Object Type |
 |------|-------------|
@@ -162,8 +179,15 @@ unusable, the platform is recorded as `Unknown database platform`.
 | `engine_edition` | int | `SERVERPROPERTY('EngineEdition')` — identifies the platform family |
 | `major_version` | int | `SERVERPROPERTY('ProductMajorVersion')` — used to resolve on-prem SQL Server year |
 | `edition` | string | `SERVERPROPERTY('Edition')` — fallback label when version is unrecognised |
-| `identifier_collation` *(optional)* | string | Collation of the `sys.schemas` names. Together with `identifier_comparison_style`, it decides whether identifiers that differ only in case are kept apart. |
-| `identifier_comparison_style` *(optional)* | int | `COLLATIONPROPERTY(..., 'ComparisonStyle')` of that collation. |
+| `identifier_case_sensitive` *(optional)* | int | `1` keeps identifiers that differ only in case separate. `0` treats them as equal. |
+| `identifier_collation` *(optional, legacy)* | string | Collation of the names in `sys.schemas`. |
+| `identifier_comparison_style` *(optional, legacy)* | int | Comparison style of that collation; an even number means case-sensitive. |
+
+The bundled query compares the built-in `dbo` schema (ID 1) with `N'DBO'`
+using the catalog's own comparison rules. Schema preview and model import
+both use the flag. If it is missing or differs from `0` and `1`, they fall
+back to the legacy column pair from custom queries. Without valid metadata,
+identifiers are case-insensitive.
 
 **`engine_edition` mapping:**
 
@@ -175,7 +199,8 @@ unusable, the platform is recorded as `Unknown database platform`.
 | 9 | Azure SQL Edge |
 | 11 | Fabric Data Warehouse |
 | 12 | SQL Database in Fabric |
-| any other value | Resolved from `major_version` to an on-prem SQL Server year (2000-2025); an unrecognised version falls back to `edition`, then to unknown |
+| any other number | Resolved from `major_version` to an on-prem SQL Server year (2000-2025); an unrecognised version falls back to `edition`, then to unknown |
+| empty or not a number | Unknown |
 
 ### `columns` — table column metadata (Phase 2)
 
@@ -194,13 +219,15 @@ Column metadata for tables, views, table-valued functions and external tables.
 | `is_nullable` | bit/bool | Allows NULL |
 | `is_identity` | bit/bool | Identity column |
 | `is_computed` | bit/bool | Computed column |
+| `default_expression` *(optional)* | string/null | SQL expression from the column's default constraint; `(definition not available)` for a bound default object or an unreadable definition; null when the column has no default. |
+| `computed_expression` *(optional)* | string/null | Formula of a computed column; `(definition not available)` for an unreadable definition; null when the column is not computed. Synapse Dedicated Pool, Fabric Data Warehouse and an unidentified platform receive the query without the lines marked `-- not sent to warehouses`. |
 | `pk_ordinal` *(optional)* | int/null | Primary key ordinal (1-based). NULL for non-PK columns. Not validated. |
 
 ### `constraints` — table constraints (Phase 2, optional)
 
 Returns FK, UQ, and CK constraint metadata via `UNION ALL`, distinguished by
-`constraint_type`. The query is executed, but its result is not currently used,
-so constraints are not shown for a live database.
+`constraint_type`. Used to populate foreign keys and unique/check column
+indicators for tables and external tables.
 
 CK rows are column-level only (`parent_column_id != 0`); table-level CHECK constraints are not returned.
 
@@ -216,6 +243,22 @@ CK rows are column-level only (`parent_column_id != 0`); table-level CHECK const
 | `ref_table` | string/null | Referenced table (FK only) |
 | `ref_column` | string/null | Referenced column (FK only) |
 | `on_delete` | string/null | Referential action (FK only): `NO_ACTION`, `CASCADE`, `SET_NULL`, `SET_DEFAULT` |
+
+### `unique-indexes` — unique keys of tables (after Phase 2, optional)
+
+One row per key column of an enforced unique key other than the primary key: a unique index
+on a table (a unique constraint's own index included), not disabled, not hypothetical, without
+included columns. Not sent to Synapse Dedicated Pool or Fabric Data
+Warehouse. It feeds only the unique keys of a table, not the per-column unique indicator.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `schema_name` | string | Table schema |
+| `table_name` | string | Table name |
+| `index_name` | string | Index name; rows of one index share it |
+| `column_name` | string | Key column name |
+| `column_ordinal` | int | Key order (`key_ordinal`) |
+| `filter_definition` *(optional)* | string/null | Predicate of a filtered index. Its key holds only for the rows the predicate selects; a custom query without this column must leave filtered indexes out. |
 
 ### `dependencies` — object-level references (Phase 2)
 
@@ -238,22 +281,37 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 ## What you can customise
 
 - **WHERE filters** — restrict to specific schemas, object types, or naming patterns.
-- **JOINs** — add joins; extra result columns are ignored.
-- **Platform-specific syntax** — adapt queries for vendor dialects (Synapse `LABEL`, Fabric workarounds for unsupported DMVs, etc.).
+- **Catalog JOINs** — join additional allowlisted read-only `sys.*` catalog views; extra result columns are ignored.
+- **Partial overrides** — include only the catalog queries you want to override; omitted queries keep the bundled definitions.
 
 ## What must stay fixed
 
-- **`version`** — must match the shipped YAML. A missing or different version
-  triggers a warning and the built-in queries are used. After an upgrade, run **Data
-  Lineage: Create DMV Queries** and re-apply your edits to the new file.
-- **Query names** — the import uses `schema-preview`, `nodes`, `columns` and
-  `dependencies`; a file without them warns and the import can fail.
-  `all-objects`, `constraints` and `platform-info` are optional for import;
-  table statistics need `platform-info`.
+- **`version`** — must match the shipped YAML. With a missing or different version
+  a warning is shown and the built-in queries are used; generate a new file and
+  adjust it, as described [below](#in-vs-code).
+- **Query names and phases** — only the known catalog query names
+  (`schema-preview`, `all-objects`, `platform-info`, `data-sources`, `nodes`,
+  `columns`, `constraints`, `dependencies`, `unique-indexes`) are accepted, with
+  no duplicates and matching execution phases.
+- **Read-only `sys.*` catalog SQL** — every query is validated before a database
+  session opens. Only a single `SELECT` or non-recursive `WITH ... SELECT`
+  statement (plus an optional leading `SET TEXTSIZE <n>;` on `nodes`) reading
+  allowlisted `sys.*` catalog views and declared CTEs is permitted. Writes,
+  business-table reads, multi-statement batches, `EXEC`, `OPENROWSET`,
+  variables, and cross-database references are rejected with a safe notice that
+  omits draft and SQL text, leaving the built-in queries in use.
+- **Functions** — only `COALESCE`, `RTRIM`, `COUNT`, `MAX`, `CAST`, `TYPE_NAME`,
+  `SERVERPROPERTY`, `OBJECTPROPERTY`, `COL_NAME`, and `OBJECT_NAME` and
+  `OBJECT_SCHEMA_NAME` with one argument. Any other function call, user-defined
+  ones included, and `TOP` with parentheses is refused.
 - **Column names** — the columns listed above need to be in the result set.
 - **Column semantics** — `type_code` returns `sys.objects.type` codes (or `ET` for external tables).
 - **`{{SCHEMAS}}` placeholder** — use it in Phase 2 SQL to apply the wizard's
   schema selection. Without it the query runs as written and returns what its SQL selects.
+
+A file with the `platform-info` query of 1.2.6 or earlier is refused. Remove that
+entry (the built-in query then applies), or create a new file and move your
+changes over ([in VS Code](#in-vs-code)).
 
 ## Known limitations
 
@@ -267,3 +325,25 @@ Column-level dependency data differs for schema-bound and non-schema-bound objec
 
 - Built-in YAML: [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml)
 - Microsoft DMV catalogue: <https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/system-dynamic-management-views>
+
+## In VS Code
+
+Use a [saved database connection](../SECURITY.md#connections). Sessions report the application name `Data Lineage Viz` and set `ApplicationIntent=ReadOnly`. This is a routing hint for availability groups and read scale-out. It does not block writes, so use a login with read permissions only.
+
+1. Open the **Command Palette** (`Ctrl+Shift+P`) and run **Data Lineage: Create DMV Queries**. This copies the built-in YAML into your workspace as `dmvQueries.yaml`; an existing file that differs is first renamed to `dmvQueries.yaml.<YYYYMMDD-HHmmss>.bak`.
+2. Set `dataLineageViz.dmvQueriesFile` to `dmvQueries.yaml` in VS Code Settings (`Ctrl+,`, search "dataLineageViz").
+3. Edit the SQL, for example add WHERE filters or adjust `sys.*` catalog JOINs.
+4. The file is read and validated before opening a database session at the start of each import step, so a valid edit applies to the next import. If the file is missing, unreadable, invalid YAML, or contains a disallowed query or non-catalog SQL, the draft is rejected with a safe warning (omitting draft and SQL text) and the built-in queries remain in use.
+
+In a workspace that is not trusted, a workspace value of `dataLineageViz.dmvQueriesFile` is ignored until the workspace is trusted.
+
+### Check the import log
+
+Queries are logged to the **Data Lineage Viz** Output channel under `[DB]` during import.
+
+1. `View → Output → Data Lineage Viz`.
+2. Set the channel log level to **Debug** (gear icon → Set Log Level → Debug). Phase milestones are at INFO. The SQL is at DEBUG.
+3. Open the wizard and run an import.
+4. Each query is logged as `[DB] Executing <name> (step/total) — SQL: <first 300 chars>`.
+
+The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). Validated custom catalog SQL is sent as written.

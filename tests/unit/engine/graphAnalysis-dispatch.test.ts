@@ -49,6 +49,7 @@ describe('runAnalysis — dispatch', () => {
     const result = runAnalysis(new Graph({ type: 'directed', multi: false }), type, CONFIG);
     expect(result.type).toBe(type);
     expect(result.groups).toEqual([]);
+    expect(result.summary).toBe('No nodes in graph');
   });
 
   it('finds the island, the hub, the orphan and the cycle each under its own type', () => {
@@ -59,6 +60,21 @@ describe('runAnalysis — dispatch', () => {
     expect(runAnalysis(graph, 'hubs', CONFIG).groups.map(group => group.id)).toContain('hub-H');
     expect(nodesOf('orphans')).toEqual(['O']);
     expect(nodesOf('cycles')).toEqual(['C1', 'C2']);
+  });
+
+  it.each(['cycles', 'longest-path'] as const)('handles a deep dependency chain in %s', (type) => {
+    const graph = new Graph({ type: 'directed' });
+    const ids = Array.from({ length: 10_000 }, (_, i) => String(i));
+    for (const id of ids) graph.addNode(id, { name: id });
+    for (let i = 1; i < ids.length; i++) graph.addEdge(ids[i - 1], ids[i]);
+
+    const report = runAnalysis(graph, type, CONFIG);
+    expect(report.groups.map(group => group.nodeIds)).toEqual(type === 'cycles' ? [] : [ids]);
+
+    // A back edge at the deep end joins just the last two objects.
+    graph.addEdge(ids[9999], ids[9998]);
+    const cyclic = runAnalysis(graph, type, CONFIG);
+    expect(cyclic.groups.map(group => group.nodeIds)).toEqual(type === 'cycles' ? [[ids[9999], ids[9998]]] : [ids]);
   });
 
   it('caps islandMaxSize at maxNodes — the tighter of the two bounds wins', () => {

@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { extractExternalRefs } from '../helpers/bodyNames';
+import { PARSE_RULES } from '../helpers/testUtils';
+import { LOADS, expected, lineageOf, load, tables } from '../helpers/loadPaths';
+
+// SQL Server 2025, Azure SQL and Fabric Warehouse, 27 December. Names like w2 and z are
+// real objects, so a misplaced clause boundary also fails on an extra read.
+const joined = 'FROM dbo.A a JOIN dbo.B b ON a.id=b.id';
+const nested = (select: string, output: string) =>
+  `INSERT dbo.H SELECT ${select} FROM (UPDATE dbo.A SET v=99 OUTPUT ${output}) d`;
+const both = 'a>p, b>p, p>a';
+const archive = 'a>p, p>a, p>h';
+const writes = 'p>a, p>h';
+const cases: [string, string][] = [
+  [`WITH c AS (SELECT a.v AS 'val', b.k ${joined}) UPDATE c SET val=9`, both],
+  [`WITH c AS (SELECT 'val'=b.k, a.v ${joined}) UPDATE c SET val=9`, 'a>p, b>p, p>b'],
+  [`UPDATE c SET val=9 FROM (SELECT a.v N'val', b.k ${joined}) c`, both],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=COALESCE(k,1), v=9`, both],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=k=9`, 'a>p, b>p, p>b'],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, 'a>p, b>p'],
+  ["UPDATE dbo.A SET v.WRITE(N'new',0,NULL) OUTPUT inserted.v INTO dbo.H", writes],
+  ['UPDATE dbo.A SET v+=1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['UPDATE dbo.A WITH (ROWLOCK) SET v=v+1 OUTPUT (inserted.v) INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=v+1 OUTPUT inserted.v+0 AS changed INTO dbo.H', archive],
+  ['UPDATE dbo.A WITH (TABLOCK) SET v=99 OUTPUT inserted.id INTO dbo.H', archive],
+  ['UPDATE dbo.A WITH (ROWLOCK) SET v=99 OUTPUT inserted.v AS changed INTO dbo.H', writes],
+  ['UPDATE dbo.A SET v+=1 OUTPUT 0 AS changed INTO dbo.H', writes],
+  ['UPDATE dbo.A SET [output]=99 OUTPUT inserted.[output] INTO dbo.H', writes],
+  ['UPDATE dbo.A SET output=99 OUTPUT inserted.output INTO dbo.H', writes],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=v=v+1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=v=99 OUTPUT inserted.v INTO dbo.H', writes],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=v+=1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=v OUTPUT inserted.v INTO dbo.H', archive],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=1 OUTPUT inserted.id INTO dbo.H', archive],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=v OUTPUT 0 INTO dbo.H', writes],
+  [`DECLARE @p int; WITH c AS (SELECT a.v,b.k ${joined}) UPDATE c SET @p=v+=1`, both],
+  ['DECLARE @p int; UPDATE dbo.A SET @p=1, v=99 OUTPUT inserted.v INTO dbo.H', writes],
+  [nested("d.[pr'ev]", "deleted.v AS N'pr''ev'"), archive],
+  [nested('d.curr', "deleted.v AS N'prev', inserted.v AS N'curr'"), writes],
+  [`UPDATE q SET v=9 FROM (((SELECT d.v FROM (((SELECT (((a.v))) AS v,b.id ${joined}))) d))) q`, both],
+  [`WITH c AS (SELECT ALL TOP (1) a.v,b.k ${joined}) UPDATE c SET v=99`, both],
+  [`WITH c AS (SELECT TOP (2) PERCENT WITH TIES a.v ${joined} ORDER BY a.v) UPDATE c SET v=42`, both],
+  [`WITH c AS (SELECT a.v,b.id ${joined}) INSERT c VALUES (1,2)`, 'a>p, b>p'],
+  [`WITH c AS (SELECT (a.v + 1) AS n, b.k ${joined}) UPDATE c SET k=1`, 'a>p, b>p, p>b'],
+  [`WITH c AS (SELECT a.v + 1 AS v ${joined}) UPDATE c SET v=1`, 'a>p, b>p'],
+  ['SELECT {fn EXTRACT(hour FROM getdate())}', ''],
+  [`SELECT * FROM "STRING_SPLIT"('x,y',',')`, ''],
+  ['WITH A AS (SELECT 0 AS v) SELECT TOP 1 PERCENT WITH TIES (v) FROM A ORDER BY v', ''],
+  [`SELECT * FROM dbo.A CROSS APPLY CHANGETABLE(CASE WHEN VERSION = v THEN 1 ELSE 0 END) t`, 'a>p, changetable>p'],
+  ['SELECT * FROM CHANGETABLE(CHANGES dbo.A,0) c', 'a>p'],
+  ['MERGE dbo.A t USING dbo.B usingä ON t.id=usingä.id WHEN MATCHED THEN UPDATE SET v=usingä.k;', 'b>p, p>a'],
+  ['UPDATE dbo.A SET [int]=CAST(99 AS int) OUTPUT inserted.[int] INTO dbo.H', writes],
+  ['UPDATE dbo.A SET year=DATEPART(year,@d) OUTPUT inserted.year INTO dbo.H', writes],
+  ['UPDATE dbo.A SET year=DATEPART(year,[year]) OUTPUT inserted.year INTO dbo.H', archive],
+  [`UPDATE q SET v=99 FROM (SELECT d.k AS v FROM (SELECT a.v,b.k ${joined}) d) q`, 'a>p, b>p, p>b'],
+  [`UPDATE q SET v=99 FROM (SELECT d.k AS v FROM (SELECT b.v,a.k ${joined}) d) q`, both],
+  ['WITH C AS (SELECT id FROM dbo.A) SELECT TOP (1) (SELECT id FROM C) AS v FROM C', 'a>p'],
+  ['WITH C AS (SELECT id FROM dbo.A) SELECT TOP 1 (SELECT id FROM C) AS v FROM C', 'a>p'],
+  ['WITH C AS (SELECT * FROM dbo.A) UPDATE C SET v=99 FROM dbo.C AS q', 'a>p, c>p, p>c'],
+  ['WITH C AS (SELECT * FROM dbo.A) UPDATE C SET v=99 FROM dbo.B AS C', 'a>p, b>p, p>b'],
+  ['UPDATE\u0085dbo.A SET v=1', 'p>a'],
+  ['UPDATE dbo.A\u2060B SET v=1', 'p>a\u2060b'],
+  ['UPDATE [@] SET v=1 FROM dbo.A [@]', 'a>p, p>a'],
+  ['SELECT * FROM [@]', '@>p'],
+  ['UPDATE a SET v=42 FROM dbo.B AS ſet JOIN dbo.A a ON a.id=ſet.id', both],
+  ['UPDATE ＿x SET v=b.v FROM dbo.A ＿x JOIN dbo.B b ON b.id=＿x.id', both],
+  ['WITH c AS (SELECT using .v FROM dbo.A AS using JOIN dbo.B b ON using.id=b.id) UPDATE c SET v=1', both],
+  ['WITH c AS (SELECT [ ].v FROM dbo.A AS [ ] JOIN dbo.B b ON [ ].id=b.id) UPDATE c SET v=1', both],
+  ['WITH c AS (SELECT dbo.A.v FROM .A JOIN dbo.B b ON A.id=b.id) UPDATE c SET v=1', both],
+  [`WITH c AS (SELECT (a.v) AS v ${joined}) UPDATE c SET v=1`, both],
+  [`WITH c AS (SELECT a.v ${joined}) INSERT c VALUES (1)`, both],
+  [`UPDATE q SET v=9 FROM (SELECT d.v FROM (SELECT a.v, b.id ${joined}) d) q`, both],
+  [`UPDATE q SET v=9 FROM (SELECT d.v FROM (SELECT b.v, a.id ${joined}) d) q`, 'a>p, b>p, p>b'],
+  ['WITH c AS (SELECT a.v FROM dbo.A a JOIN dbo.B PIVOT(MAX(v) FOR k IN([1])) b ON a.id=b.id) UPDATE c SET v=1', both],
+  ['UPDATE contained SET v=d.v FROM dbo.B FOR SYSTEM_TIME CONTAINED IN (@lo,@hi) d JOIN dbo.A contained ON d.id=contained.id', both],
+  ['MERGE dbo.B t USING.A a ON 1=0 WHEN NOT MATCHED THEN INSERT(v) VALUES(a.v);', 'a>p, p>b'],
+  ['WITH oj AS (SELECT * FROM dbo.A) UPDATE x SET v=1 FROM (oj x JOIN dbo.B b ON x.id=b.id)', both],
+  ['SELECT * FROM {oj dbo.A a LEFT JOIN dbo.B b ON a.id=b.id}', 'a>p, b>p'],
+  ['SELECT 1 AS TRIM (SELECT * FROM A)', 'a>p'],
+  ['WITH A AS (SELECT 0 AS v) SELECT v FROM A WHERE v=0 (SELECT * FROM A)', 'a>p'],
+  ['WITH A AS (SELECT 0 AS v) (SELECT v FROM A) SELECT * FROM A', 'a>p'],
+  ['WITH A AS (SELECT 0 AS v) SELECT v FROM A WHERE v=@v (SELECT * FROM A)', 'a>p'],
+  ['WITH A AS (SELECT 0 AS v) SELECT v FROM A WHERE v IS NULL (SELECT * FROM A)', 'a>p'],
+  ['UPDATE dbo.A SET v=COALESCE(v,0)+1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['WITH A AS (SELECT 0 AS v) SELECT v FROM A WHERE v IN (SELECT v FROM A)', ''],
+  ['WITH A AS (SELECT 0 AS v) SELECT TOP 1. WITH TIES (v) FROM A ORDER BY v', ''],
+  ['WITH A AS (SELECT 0 AS v) SELECT v AS ıf FROM A', ''],
+  ['SELECT SUM(v) OVER w2 FROM dbo.A WINDOW[w]AS(ORDER BY id), w2 AS (ORDER BY v)', 'a>p'],
+  ['SELECT * FROM dbo.A AS window, dbo.B', 'a>p, b>p'],
+  ['SELECT {fn EXTRACT(YEAR FROM z)} FROM dbo.A', 'a>p'],
+  ["SELECT value FROM [STRING_SPLIT]('x,y',',')", ''],
+  ['SELECT * FROM REGEXP_MATCHES(1)', 'regexp_matches>p'],
+  ["SELECT * FROM dbo.A CROSS APPLY PREDICT(DATA AT TIME ZONE 'UTC') t", 'a>p, predict>p'],
+  ['SELECT Own.dbo.Bump(Own.v) FROM dbo.A AS Own', 'a>p, bump>p'],
+  ['SELECT a.g.AsTextZM() FROM dbo.A a', 'a>p'],
+  ["SELECT a.g.value('.','int') FROM dbo.A a", 'a>p'],
+  ["INSERT dbo.H(v) (SELECT d.prev FROM (UPDATE dbo.A SET v=42 OUTPUT deleted.v AS prev) d)", archive],
+  [nested('d.prev', "deleted.v AS 'prev'"), archive],
+  [nested('d.v', 'deleted.v WHERE output=1'), archive],
+  [nested("d.prev.value('.','int')", 'deleted.v AS prev'), archive],
+  [nested('d.[*]', 'deleted.v AS oldv, 7 AS [*]'), writes],
+  [nested('@batch', 'deleted.*'), writes],
+  [nested('NULL prev', 'deleted.v AS prev'), writes],
+  [nested("DATALENGTH(N'a' COLLATE DATABASE_DEFAULT)", 'deleted.*'), writes],
+  [nested('CAST(7 AS varchar(max))', 'deleted.v AS [max]'), writes],
+  [nested("JSON_VALUE(@j,'$.v' RETURNING int)", 'deleted.v AS [returning]'), writes],
+  [nested("d.curr AT TIME ZONE 'UTC'", 'deleted.v AS zone, inserted.v AS curr'), writes],
+  ['UPDATE dbo.A SET v=v+1 OUTPUT inserted.v INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=99 OUTPUT inserted.id INTO dbo.H', archive],
+  ['UPDATE dbo.A SET v=99 OUTPUT inserted.v INTO dbo.H WHERE v=1', writes],
+  ['SELECT * FROM dbo.A explain INSERT dbo.B SELECT v FROM dbo.A', 'a>p, p>b'],
+  ['EXPLAIN WITH_RECOMMENDATIONS INSERT dbo.H SELECT v FROM dbo.A', 'a>p'],
+  ['EXPLAIN INSERT dbo.H SELECT v FROM dbo.A; INSERT dbo.B VALUES(1)', 'a>p, p>b'],
+  ['EXPLAIN UPDATE dbo.A SET v=1; EXPLAIN DELETE FROM dbo.B', 'b>p'],
+  ['EXPLAIN CREATE TABLE dbo.H AS SELECT v FROM dbo.A', 'a>p'],
+];
+
+describe.each(LOADS)('T-SQL context (%s)', path => {
+  it.each(cases)('%s', async (sql, links) => {
+    const model = await load(path, { database: 'Own', objects: [
+      ...tables('dbo.A dbo.B dbo.C dbo.H dbo.A\u2060B dbo.W2 dbo.Z dbo.[@] dbo.STRING_SPLIT dbo.AT'),
+      { name: 'dbo.Bump', type: 'function' }, { name: 'dbo.PREDICT', type: 'function' },
+      { name: 'dbo.REGEXP_MATCHES', type: 'function' }, { name: 'dbo.CHANGETABLE', type: 'function' },
+      { name: 'dbo.P', type: 'procedure', sql },
+    ] });
+    expect(lineageOf(model)).toEqual(expected(links));
+  });
+});
+
+// Damaged procedure text may end inside the path or its options.
+it.each([
+  ["SELECT * FROM OPENROWSET(BULK @path, FORMAT='CSV') t", []],
+  ["BULK INSERT dbo.A FROM 'a.csv' WITH (", ['a.csv']],
+  ["BULK INSERT dbo.A FROM 'a.csv' WITH (DATA_SOURCE=)", ['a.csv']],
+] as const)('only literal file paths survive incomplete SQL: %s', (sql, paths) => {
+  expect(extractExternalRefs(PARSE_RULES, sql).map(file => file.url)).toEqual(paths);
+});

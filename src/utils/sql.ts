@@ -11,17 +11,15 @@ export function schemaKey(name: string, identifierCaseSensitive = false): string
 const DELIMITED_PART = /\[(?:[^\]]|\]\])*\]|"(?:""|[^"])*"|[\[\]"]/g;
 
 /**
- * Removes SQL-standard delimiters (`[]`, `""`) from an identifier, unescaping only the enclosing
- * delimiter's doubled form (`]]` in brackets, `""` in double quotes): `[dbo].[a]]b]` becomes
- * `dbo.a]b`.
- *
- * The single owner of identifier-text normalization; an escaped `]` survives as one literal
- * character, so a name containing `]` round-trips.
+ * Removes `[]` or `""` delimiters, unescaping only the enclosing form (`]]`, `""`): `[dbo].[a]]b]`
+ * becomes `dbo.a]b`. Escaped `]` stays one character, so a name containing `]` round-trips. SQL
+ * Server compares names without their trailing blanks, so those go too; a tab or a line
+ * break stays part of the name.
  */
 export function stripBrackets(name: string): string {
   return name.replace(DELIMITED_PART, part => {
     if (part.length < 2) return '';
-    const inner = part.slice(1, -1);
+    const inner = part.slice(1, -1).replace(/(?<! ) +$/, '');
     return part.startsWith('[') ? inner.replace(/\]\]/g, ']') : inner.replace(/""/g, '"');
   });
 }
@@ -35,12 +33,8 @@ export function quoteIdentifier(name: string): string {
 }
 
 /**
- * Canonical comparison form of a SQL **column** name: delimiters stripped ({@link stripBrackets}),
- * then case-folded, so a model-emitted `[ListPrice]` matches a DDL `ListPrice`. The single
- * normalizer for column-name equality in the column-trace path.
- *
- * Use this, not `normalizeName`, for a bare column: `normalizeName` is node-shaped
- * (`[schema].[object]`) and would read a dotted column as a qualified object.
+ * Comparison key of a SQL **column** name: delimiters stripped, then case-folded, so `[ListPrice]`
+ * matches DDL `ListPrice`. Not `normalizeName`, which would read a dotted column as an object.
  *
  * @param identifierCaseSensitive - Checked catalog policy; absent/false retains CI equality.
  * @returns Delimiter-free key, preserving casing only for a checked CS catalog.
@@ -52,9 +46,9 @@ export function normalizeColName(name: string, identifierCaseSensitive = false):
 }
 
 /**
- * Splits a qualified SQL name into parts (Database, Schema, Object). Dots inside bracketed `[]` or
- * quoted `""` identifiers are not separators, and a doubled `]` (T-SQL's escape) does not close the
- * name.
+ * Splits a qualified SQL name, retaining the omitted database in `server..schema.object`.
+ * Dots inside bracketed or quoted identifiers are not separators. A doubled `]` does not close
+ * the name.
  *
  * @example
  * ```typescript
@@ -79,12 +73,12 @@ export function splitSqlName(name: string): string[] {
       inQuote = !inQuote; current += ch;
     }
     else if (ch === '.' && !inBracket && !inQuote) {
-      if (current) { parts.push(current); current = ''; }
+      if (current || parts.length) { parts.push(current); current = ''; }
     }
     else { current += ch; }
   }
   if (current) parts.push(current);
-  return parts;
+  return parts.length === 4 || !name.includes('..') ? parts : parts.filter(Boolean);
 }
 
 /** Escapes special characters in a string for safe interpolation into HTML. */
@@ -97,16 +91,25 @@ const SCHEMA_PLACEHOLDER = '{{SCHEMAS}}';
 
 /**
  * Expands a `{{SCHEMAS}}` placeholder in a SQL template into a comma-separated list of Unicode
- * `N'…'` schema-name literals, so a name outside the server code page keeps its characters: `IN
- * ({{SCHEMAS}})` becomes `IN (N'dbo', N'Sales')`.
+ * `N'…'` schema-name literals, so a name outside the server code page keeps its characters:
+ * `IN ({{SCHEMAS}})` becomes `IN (N'dbo', N'Sales')`.
  *
  * Safe for string-literal contexts only (`IN (…)`, `= '…'`); embedded `'` is escaped to `''`. Not
  * safe as a SQL identifier: never interpolate into `[schema]`/`"schema"`; an identifier context
  * needs a dedicated helper that validates against `sys.schemas` or bracket-escapes.
  */
+function sqlStringLiteral(value: string): string {
+  return value.split(/([\x00-\x08\x0b\x0c\x0e-\x1f\x7f])/g)
+    .filter((part, i) => part.length > 0 || i === 0)
+    .map((part) => (/^[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]$/.test(part)
+      ? `CHAR(${part.charCodeAt(0)})`
+      : `N'${part.replace(/'/g, "''")}'`))
+    .join(' + ');
+}
+
 export function expandSchemaPlaceholder(sql: string, schemas: string[]): string {
   if (!sql.includes(SCHEMA_PLACEHOLDER)) return sql;
-  const list = schemas.map(s => `N'${s.replace(/'/g, "''")}'`).join(', ');
+  const list = schemas.map(sqlStringLiteral).join(', ');
   return sql.replace(/\{\{SCHEMAS\}\}/g, () => list);
 }
 
@@ -131,8 +134,7 @@ export function compileExclusionPattern(pattern: string): RegExp {
 }
 
 /**
- * Compiles exclusion patterns into one node predicate matching a node's `schema.name` or
- * `fullName`; the single matcher for every exclusion-pattern consumer.
+ * Compiles exclusion patterns into one predicate over a node's `schema.name` or `fullName`.
  *
  * @param onInvalidPattern - Called for each pattern that does not compile; that pattern is skipped.
  * @returns The predicate, or `null` when no pattern compiles.
@@ -140,7 +142,7 @@ export function compileExclusionPattern(pattern: string): RegExp {
 export function compileExclusionMatcher(
   patterns: readonly string[],
   onInvalidPattern?: (pattern: string, err: unknown) => void,
-): ((node: { schema: string; name: string; fullName: string }) => boolean) | null {
+): ((node: { schema: string; name: string; fullName: string; externalType?: string }) => boolean) | null {
   const regexes: RegExp[] = [];
   for (const pattern of patterns) {
     try {
@@ -151,7 +153,8 @@ export function compileExclusionMatcher(
   }
   if (regexes.length === 0) return null;
   return (node) => {
-    const name = `${node.schema}.${node.name}`;
+    // The schema of another database is no local one: a pattern for it starts behind the period.
+    const name = `${node.externalType === 'db' ? `.${node.schema}` : node.schema}.${node.name}`;
     return regexes.some((r) => r.test(name) || r.test(node.fullName));
   };
 }
@@ -171,4 +174,9 @@ export function normalizeBodyScript(raw: string): string {
     .filter(line => line.trim().length > 0)
     .map(line => line.trimEnd().replace(/\t/g, '  '))
     .join('\n');
+}
+
+/** Lowercase base type name without length/precision ('varchar(max)' -\> 'varchar'). */
+export function extractBaseType(typeStr: string): string {
+  return typeStr.replace(/\(.*$/, '').trim().toLowerCase();
 }

@@ -4,7 +4,7 @@ This guide takes you from a fresh clone to a running extension, a green test
 run and a first change. Concepts are in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 Files you can edit without touching TypeScript:
 [`PARSE_RULES.md`](PARSE_RULES.md), [`DMV_QUERIES.md`](DMV_QUERIES.md) and
-[`AI_PROMPTS.md`](AI_PROMPTS.md). Contribution rules:
+[`AI_PROMPTS.md`](AI_PROMPTS.md). Bug reports and forking:
 [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ## Prerequisites
@@ -12,13 +12,13 @@ Files you can edit without touching TypeScript:
 | Tool | Requirement | Declared in |
 |------|-------------|-------------|
 | [Git](https://git-scm.com/) | any recent version | |
-| [Node.js](https://nodejs.org/) | `>=20` | `engines.node` in [`package.json`](../package.json) |
+| [Node.js](https://nodejs.org/) | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` | `engines.node` in [`package.json`](../package.json) |
 | npm | `>=10` | `engines.npm` in [`package.json`](../package.json) |
 | [VS Code](https://code.visualstudio.com/) | `^1.101.0` | `engines.vscode` in [`package.json`](../package.json) |
 
 The CI workflow runs on Node 22. No database, model provider or credentials
-are needed to build, run or test. A VS Code chat model provider such as GitHub
-Copilot is only needed to try `@lineage`.
+are needed to build, run or test. A model (one VS Code provides, or your own
+endpoint) is only needed to try the AI.
 
 ## Clone and install
 
@@ -33,9 +33,10 @@ says. Run it again after any pull that changes `package.json` or
 `package-lock.json`, and to replace a stale or copied `node_modules` folder.
 
 LangChain's transitive `langsmith` dependency is replaced by an inert local
-stub (`stubs/langsmith/`) through npm `overrides`. If the bundle fails with
-`Could not resolve "langsmith"`, run `node scripts/repair-langsmith-stub.mjs`.
-`postinstall` runs it as well.
+stub (`stubs/langsmith/`): `package.json` lists it as `file:./stubs/langsmith`
+and `overrides.langsmith` is `$langsmith`, so a plain `npm ci` links the stub.
+
+`postinstall` runs `patch-package` for the two patches in `patches/`. Remove `@langchain+openai+1.8.6.patch` once a stable `@langchain/openai` release carries langchainjs PR #12403; the `graphology-components` patch still needs `patch-package`.
 
 ## Build
 
@@ -45,7 +46,7 @@ stub (`stubs/langsmith/`) through npm `overrides`. If the bundle fails with
 | `npm run build:ext` | esbuild bundles the extension host into `out/`. |
 | `npm run build:webview` | Vite builds the React webview into `dist/`. |
 | `npm run watch` | Rebuilds the extension bundle on every save. It does not rebuild the webview. |
-| `npm run typecheck` | `tsc --noEmit` for `src/`. |
+| `npm run typecheck` | `tsc --noEmit` for `src/`, then for the core alone (`tsconfig.core.json`). |
 
 Run `npm run build:webview` after any React or CSS change.
 
@@ -66,30 +67,28 @@ bundles in `out/`. After a change to host code, restart the host
 (<kbd>Ctrl+Shift+F5</kbd>, <kbd>Cmd+Shift+F5</kbd> on macOS). After a webview change, rebuild it and reload the
 Extension Development Host window.
 
-To debug the webview, run **Developer: Open Webview Developer Tools** in the
+To debug the webview, run **Developer: Toggle Developer Tools** in the
 Extension Development Host.
 
 ## Project layout
 
 | Path | Owns |
 |------|------|
-| [`src/extension.ts`](../src/extension.ts), [`src/extensionRuntime.ts`](../src/extensionRuntime.ts) | Activation. `extension.ts` loads the runtime bundle; `extensionRuntime.ts` sets up providers and commands. |
-| [`src/commands.ts`](../src/commands.ts), [`src/sidebarProvider.ts`](../src/sidebarProvider.ts) | Command palette entries and the Quick Actions sidebar. |
-| [`src/panelProvider.ts`](../src/panelProvider.ts) | Creates the lineage webview panel and routes its messages. |
-| [`src/bridge/`](../src/bridge/) | Host-side message handlers for the webview and detail panel. |
-| [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, regex SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
+| [`src/host-vscode/`](../src/host-vscode/) | The VS Code host adapter is the only code that imports `vscode`. It owns activation (`extension.ts` loads the runtime bundle and `extensionRuntime.ts` sets up providers and commands), the Quick Actions sidebar, the webview panel and its theme mapping, the VS Code language-model lane, database sign-in, connection wizards and the connection store. |
+| [`src/bridge/`](../src/bridge/) | Host-free message handling for the webview and detail panel: handlers by feature in `handlers/`, one connector per metadata source in `connectors/` (DACPAC, live database), one dispatcher (`dispatch.ts`), and the ports the host implements (`host.ts`). |
+| [`src/engine/`](../src/engine/) | DACPAC and live-database ingestion, SQL parser, graph builder, graph analysis, table statistics, connection manager, project store. |
 | [`src/engine/graphBuilder.ts`](../src/engine/graphBuilder.ts) | Turns the database model into the directed graph the webview draws and analyses. |
 | [`src/engine/shared/`](../src/engine/shared/) | Code shared by the host, the webview and `src/ai/`: the Zod message contract (`bridgeContract.ts`), model schemas, SQL helpers. |
-| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver, sign-in and connection settings. |
+| [`src/engine/db/`](../src/engine/db/) | Database sessions on the built-in `tedious` driver, connection settings and connection error classification. |
 | [`src/components/`](../src/components/), [`src/hooks/`](../src/hooks/), [`src/contexts/`](../src/contexts/) | The React webview: graph canvas (React Flow), toolbar, filters, side panels. |
 | [`src/detail/`](../src/detail/) | The detail panel with the Monaco SQL viewer. |
-| [`src/ai/`](../src/ai/) | The `@lineage` chat participant, agent graph, exploration state machine, tools, prompts and session memory. |
+| [`src/ai/`](../src/ai/) | The AI agent graph, exploration state machine, tools, prompts and session memory. |
 | [`src/export/`](../src/export/) | draw.io export. |
 | [`src/utils/`](../src/utils/) | Logging, notifications, redaction, layout worker, helpers. |
-| [`src/index.tsx`](../src/index.tsx), [`src/index.html`](../src/index.html) | Webview entry points. |
+| [`src/host-vscode/webview/index.tsx`](../src/host-vscode/webview/index.tsx), [`src/webview/`](../src/webview/) | Webview entry points: `index.tsx` picks the VS Code adapter and calls the shared bootstrap `mountWebview`. |
 | [`assets/`](../assets/) | `defaultParseRules.yaml`, `dmvQueries.yaml`, `aiOutputTemplates.yaml` and the demo `.dacpac`. |
 | [`tests/`](../tests/) | `unit/`, `integration/`, `scale/`, plus `fixtures/`, `harness/`, `stubs/` and `tools/`. |
-| [`scripts/`](../scripts/) | Install and code-generation scripts. |
+| [`scripts/`](../scripts/) | Third-party notices, the isolated search worker build for single-file Node bundles, and the core package build (`core-chat-build.mjs`, `prepare-core-package.mjs`). |
 
 ## How the parts fit together
 
@@ -107,9 +106,9 @@ flowchart LR
     subgraph LIVE[Live database: catalog queries]
         SRV[(Database*)] -->|Phase 1| CAT[Schema preview,<br/>platform-info]
         CAT --> SEL[Schema selection]
-        SEL --> DDL[Phase 2: object catalog, nodes,<br/>columns, constraints, dependencies]
+        SEL --> DDL[Phase 2: platform-info, object catalog, data sources,<br/>nodes, columns, constraints, dependencies, unique indexes]
     end
-    DX --> PARSE[[Regex parser]]
+    DX --> PARSE[[SQL parser]]
     DDL --> PARSE
     PARSE --> DM[Database model<br/>shared schema]
     DM --> GB[Graph builder] --> G[Directed object graph]
@@ -123,21 +122,29 @@ Synapse Dedicated SQL Pool. Query availability per platform:
 [`DMV_QUERIES.md`](DMV_QUERIES.md).
 
 Both paths produce the same database model. The parser does not know the
-source: both use the same preprocessing, YAML extraction rules, normalization
+source: both use the same statement reader, custom parse rules, normalization
 and edge-direction logic. The model records its source (`dacpac` or
 `database`). Read that field instead of guessing the source from the platform
 label.
 
+Each path has its own connector in
+[`src/bridge/connectors/`](../src/bridge/connectors/). A connector only reads its
+source; cancelling, the object limit and installing the model are shared
+(`lifecycle.ts`). Neither connector imports the other.
+
 - **DACPAC:** [`src/engine/dacpacExtractor.ts`](../src/engine/dacpacExtractor.ts)
   reads `model.xml` from the ZIP archive, derives the platform label from its
-  DSP, and keeps the lightweight catalog of all objects.
-- **Live database:** [`src/engine/dmvExtractor.ts`](../src/engine/dmvExtractor.ts)
+  DSP, and keeps the lightweight catalog of all objects. The
+  [database name](PARSE_RULES.md#database-name-of-a-dacpac) comes from
+  `DacMetadata.xml`.
+- **Live database:** [`src/engine/databaseImport.ts`](../src/engine/databaseImport.ts)
   runs the queries in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml)
-  through [`src/engine/connectionManager.ts`](../src/engine/connectionManager.ts).
+  through [`src/engine/connectionManager.ts`](../src/engine/connectionManager.ts)
+  and passes the results to [`src/engine/dmvExtractor.ts`](../src/engine/dmvExtractor.ts).
   Platform detection finishes before the model for the selected schemas is
   built.
-- **Connections:** [`src/engine/db/`](../src/engine/db/). The built-in
-  `tedious` driver opens the connection. Saved connections live in the
+- **Connections:** [`src/engine/db/`](../src/engine/db/) and the VS Code side in
+  [`src/host-vscode/`](../src/host-vscode/). The built-in `tedious` driver opens the connection. Saved connections live in the
   `dataLineageViz.database.connections` setting; passwords go to VS Code
   `SecretStorage`. See [`../SECURITY.md`](../SECURITY.md#connections).
 - **Saved projects:** [`src/engine/projectStore.ts`](../src/engine/projectStore.ts).
@@ -149,18 +156,22 @@ label.
 
 ```mermaid
 flowchart LR
-    IN[Raw SQL body] --> C1[Mask comments, strings<br/>and bracketed identifiers]
-    C1 --> C2[Syntax normalization]
-    C2 --> PRE[Optional YAML preprocessing rules]
-    PRE --> RE[YAML extraction rules]
-    RE --> SUP[Metadata suppression<br/>system schemas, XML and CLR methods]
-    SUP --> CAP[Normalized captures<br/>object refs + edge direction]
+    IN[Raw SQL body] --> C1[Blank comments]
+    C1 --> C2[Tokens]
+    C2 --> ST[Statements]
+    ST --> RD[Names per statement<br/>and parenthesis]
+    RD --> RE[Custom parse rules on the raw SQL<br/>add or replace names]
+    RE --> CAP[Object refs + edge direction]
+    CAP --> SUP[Metadata suppression<br/>system schemas, XML and CLR methods]
 ```
 
-Extraction regexes are in
-[`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml).
-[`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) runs the
-built-in passes, the rules and dependency resolution. Metadata suppression is
+The reading is in [`src/engine/shared/`](../src/engine/shared/):
+`sqlTokens.ts` (tokens), `sqlStatements.ts` (where a statement starts and ends)
+and `sqlReader.ts` (what each statement reads, writes and calls).
+[`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) applies the
+[custom parse rules](PARSE_RULES.md);
+[`src/engine/modelBuilder.ts`](../src/engine/modelBuilder.ts) looks each name up
+in the catalog. The lists for metadata suppression are
 in [`src/engine/shared/sqlMetadata.ts`](../src/engine/shared/sqlMetadata.ts).
 
 ## Host and webview boundary
@@ -179,94 +190,128 @@ test. Webview errors are sent to the host as an `error` message and logged
 there.
 
 `src/engine/` must not import from `src/components/`; `npm run gate` checks
-this. Engine code reaches the webview log through a callback the webview
-entry point installs, not through `window`.
+this. Engine code reports diagnostics through the `GraphDiagnostics` parameter
+passed to each graph build (from `useHostDiagnostics` in the webview), not
+through `window`.
 
-## The AI participant
+## The AI
 
-What `@lineage` may and may not do:
+What the AI may and may not do:
 [`ARCHITECTURE.md`](ARCHITECTURE.md#architectural-boundaries). Entry points:
 
 | File or folder | Role |
 |----------------|------|
-| [`src/ai/participant/lineageParticipant.ts`](../src/ai/participant/lineageParticipant.ts) | Adapts VS Code chat requests, history, cancellation and buttons. |
+| [`src/ai/model/providerModelPort.ts`](../src/ai/model/providerModelPort.ts) | The model port over the LangChain chat models in `src/ai/providers/` (`ChatOpenAI` for Azure AI Foundry, OpenAI and other OpenAI-compatible endpoints; `ChatAnthropic` for Anthropic) and `VscodeLmChatModel` in `src/host-vscode/vscodeLmTransport.ts`. |
 | [`src/ai/agent/graph.ts`](../src/ai/agent/graph.ts) | Phases, retries and the final answer. |
 | [`src/ai/sm/smBase.ts`](../src/ai/sm/smBase.ts) | Hop-by-hop exploration: which object is read next, validation, stop conditions. |
 | [`src/ai/tools/`](../src/ai/tools/) | The tool registry and handlers. |
 | [`src/ai/prompting/`](../src/ai/prompting/) | Prompt builders. Output templates are in `assets/aiOutputTemplates.yaml`. |
 | [`src/ai/session/`](../src/ai/session/) | Per-chat memory and saved AI runs. |
+| [`src/bridge/chatHandlers.ts`](../src/bridge/chatHandlers.ts), [`src/engine/shared/chatContract.ts`](../src/engine/shared/chatContract.ts) | Chat panel host (model selection, turns, approval, follow-ups) and its Zod message contract. |
+| [`src/components/chat/`](../src/components/chat/) | Chat panel webview (assistant-ui), docked by `src/components/ChatDock.tsx`. |
+| [`src/ai/runtime/lineageRuntime.ts`](../src/ai/runtime/lineageRuntime.ts) | Runs one chat turn on the agent graph and emits its events. |
+| [`src/ai/runtime/turnCheckpoint.ts`](../src/ai/runtime/turnCheckpoint.ts) | Optional transfer of a paused turn between workers using LangGraph’s default `MemorySaver`. |
 
 Prompts and templates: [`AI_PROMPTS.md`](AI_PROMPTS.md).
 
-Tool names, descriptions and input schemas are defined once in
-`src/ai/tools/toolDefs.ts`. After you change them, run
-`npm run generate:tool-manifest` to update the copy in
-`package.json`; `npm run gate` fails if it is out of date.
+The AI tools' names, descriptions, Zod input schemas and wiring are defined once in `toolDefs.ts`, `toolSchemas.ts` and `toolProvider.ts` (read-tool logic in `tools.ts`); the registry is `src/ai/tools/registry.ts` and the rejection text `src/ai/support/toolErrorEnvelope.ts`. The chat's stage policy (`toolPolicy.ts`) serves trace and path in discover and completed, and the graph preview in discover when a visual render is requested. The graph preview takes the `present_result` view fields (highlight groups, sections, notes, layout) from the same schemas and builds the view with the same renderer (`orderAndAssemble`, `buildPreviewMetadata`).
+
+### Forwarding workbench state to browser chat
+
+Import `ChatInputSchema` and `createChat` from `data-lineage-viz-core/chat`. Route each
+workbench event to the chat handle for the same model and session, even before the
+chat view opens.
+
+```ts
+const input = ChatInputSchema.safeParse(message);
+if (input.success) return chat.receive(input.data);
+```
+
+The schema accepts chat actions, `filter-changed` and `render-state`. The handle
+updates the filter, graph mode, render limit and rendered snapshot. Keep other
+events, including `view-render-result` preview acknowledgements, on their existing
+host routes. Dispose the handle when changing accounts or models.
+
+### Transferring a paused turn
+
+VS Code runs turns in process. For a segmented turn, call
+`await exportPausedCheckpoint(saver, threadId, checkpointId)` only after
+`runSegment` returns `paused`. The bytes contain messages and tool data.
+Keep them private and bind them to the authorized session and revision.
+
+Authenticate the bytes **before** calling
+`await importPausedCheckpoint(bytes, threadId)` with the expected thread ID.
+The native serializer restores message classes. Pass the returned
+`checkpointer` and `resume: { checkpointId, claim }` to the next segment.
+Include a decision only for a pending approval. Each import creates an
+independent saver, so the caller must atomically claim the revision once
+and reject cancelled or stale turns.
 
 ## Test
 
-Unit tests use [Vitest](https://vitest.dev/) with a stub for the VS Code API.
-No VS Code window opens.
+Run `npm run test:core` after `npm ci`. [Vitest](https://vitest.dev/) stubs the VS Code API, so no window opens.
 
 | Command | Covers |
 |---------|--------|
 | `npm test` | All unit tests in `tests/unit/`. |
 | `npm run test:core` | Parser, engine and webview tests. |
-| `npm run test:parser` | SQL parser, DACPAC and DMV extraction. Run it after any parse-rule change. |
+| `npm run test:parser` | SQL parser, DACPAC and DMV extraction. Run it after any parser change. |
 | `npm run test:bfs` | Graph engine tests (`tests/unit/engine`). |
-| `npm run test:runtime` | `@lineage` runtime, tools and security tests (`tests/unit/ai-core`). |
+| `npm run test:runtime` | AI runtime, tools and security tests (`tests/unit/ai-core`). |
 | `npm run coverage:core` | `test:core` with the coverage floors. |
 | `npm run typecheck:tests` | Type-checks the unit tests. |
 | `npm run test:scale` | Layout of a 1,500-node graph. |
 | `npm run gate` | The full pre-push check, described below. |
 
-`npm run gate` runs both type checks, lint, the tool-manifest and
-template-version checks, the layer-direction check, core coverage, the runtime
-tests, the build, and the package-content and LangSmith-absence checks. Run it
-before you push. CI runs it on pull requests.
+`npm run gate` runs the product, unit and harness type checks, lint, knip, the
+template-version check, the test-tooling and repository checks, core coverage,
+the runtime tests, the build and integration type check, the core package build, and the
+package-content, LangSmith-absence and third-party-notices checks. Run it before you push; CI runs it
+too.
 
-Optional checks run only when you start them:
+### Optional smoke tests
 
-| Command | Needs |
-|---------|-------|
-| `npm run test:edh` | A real VS Code host, downloaded on first run (needs network and a display). Runs the `bare-environment`, `kill-switch` and `tools` lanes. `npm run test:bare-environment` and `npm run test:tools` run one lane each. |
-| `npm run test:ai:smoke` | The VS Code host plus a model provider configured in `.env`. |
-| `npm run test:ai:headless` | A model provider configured in `.env`. |
-| `npm run test:db:smoke` | A disposable database configured in `.env`. |
-| `npm run test:gui:host`, `npm run test:gui:smoke` | Playwright against an isolated VS Code window. |
+| Command | Setup and scope |
+|---------|-----------------|
+| `npm run test:edh` | Runs `bare-environment` and `kill-switch` in VS Code. Requires a display and a first-run download. Append `-- --label bare-environment` to run only the first test suite. |
+| `npm run test:ai:headless` | Configure a model provider in `.env`. Append `-- --help` for prompt and follow-up options. |
+| `npm run test:db:smoke` | Configure a disposable demo database in `.env`. |
+| `npm run test:gui:host` | Run `npm run build` first. Leave the isolated VS Code host running and start `npm run test:gui:smoke` in a second terminal. Playwright opens the demo and checks that the graph appears. |
 
 Copy [`.env.example`](../.env.example) to `.env` for the optional settings.
-`.env` is ignored by git. Use a disposable demo database only.
+Git ignores `.env`.
 
-A green parser run does not prove the output is unchanged if the SQL you
-changed has no test case. Add a focused case in `tests/unit/parser/`, then
-review the resulting dependency edges against the SQL.
+`npm run test:bfs` compares every object and link of the three shipped databases
+with `tests/fixtures/lineage/` and shows each changed line. SQL that none of them
+holds is not covered: add a focused case in `tests/unit/parser/`, then review the
+resulting dependency edges against the SQL.
 
 ## Lint and package
 
 | Command | What it does |
 |---------|--------------|
-| `npm run lint` | ESLint; checks TSDoc comment syntax. |
+| `npm run lint` | ESLint; checks TSDoc comment syntax, comment line length and layer import boundaries. |
 | `npm run package` | Builds and writes a `.vsix` file with the local `@vscode/vsce`. |
 
 Packaging uses `--no-dependencies` because every production dependency is
 bundled first. Pass the same flag if you call `vsce package` or `vsce publish`
 yourself. To try the result: **Extensions: Install from VSIX...**
 
-To keep a file out of the VSIX, edit three places, because `vsce` ignores
-`.gitignore`: [`.gitignore`](../.gitignore),
-[`.vscodeignore`](../.vscodeignore) and the `forbidden` list in
-[`tests/tools/assert-package-contents.mjs`](../tests/tools/assert-package-contents.mjs).
+The VSIX holds only what the `files` allowlist in [`package.json`](../package.json)
+names, because `vsce` ignores `.gitignore`. To ship another file, add it there;
+[`tests/tools/assert-package-contents.mjs`](../tests/tools/assert-package-contents.mjs)
+lists the paths a widened glob must not admit.
 
 ## Common changes
 
-### Add or change a parse rule
+### Change how SQL is read
 
-1. Read [`PARSE_RULES.md`](PARSE_RULES.md) for the rule fields and categories.
-2. Edit [`assets/defaultParseRules.yaml`](../assets/defaultParseRules.yaml). To
-   try a rule first, run **Data Lineage: Create Parse Rules** and set
-   `dataLineageViz.parseRulesFile` to the copy.
-3. Add a test case in `tests/unit/parser/` and run `npm run test:parser`.
+1. Add the failing case to `tests/unit/parser/`.
+2. Change the reader in [`src/engine/shared/`](../src/engine/shared/), not the
+   rule file: [parse rules](PARSE_RULES.md) are for a user's own needs.
+3. Run `npm run test:parser` and `npm run test:bfs`. After an intended change
+   of the stored lineage, run `npm run test:bfs -- -u` and check every changed
+   line against the SQL.
 4. Load a model in the Extension Development Host, set the **Data Lineage
    Viz** Output channel to **Debug**, and compare the `Parsed <schema.name>`
    lines with the SQL.
@@ -278,41 +323,81 @@ To keep a file out of the VSIX, edit three places, because `vsce` ignores
 2. Edit [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). To try a change
    first, run **Data Lineage: Create DMV Queries** and set
    `dataLineageViz.dmvQueriesFile`.
-3. Update `DMV_QUERIES.md` in the same pull request when the SQL sent to a
-   database changes.
+3. Update `DMV_QUERIES.md` in the same change when the SQL sent to a database
+   changes.
 4. Run `npm run test:parser`; it includes the DMV extraction tests.
 
 ### Change the AI output templates
 
-See [`AI_PROMPTS.md`](AI_PROMPTS.md). After a change to
-`assets/aiOutputTemplates.yaml`, run `npm run gate`; it checks the template
-schema version.
+Edit [`assets/aiOutputTemplates.yaml`](../assets/aiOutputTemplates.yaml) for
+shipped wording. See [`AI_PROMPTS.md`](AI_PROMPTS.md) for workspace overlays.
+After editing `definitions`, regenerate the bundled fallback from the repository root.
+
+```sh
+node tests/tools/assert-template-schema-version.mjs --write-definitions
+```
+
+Include the generated `src/ai/prompting/outputDefinitions.generated.json` in
+the change. `npm run gate` checks the generated fallback and the template schema version.
+When a template or field is moved, merged, removed, renamed or retyped, raise `schemaVersion`
+in the YAML and `AI_TEMPLATE_SCHEMA_VERSION` in `src/ai/session/types.ts` together and add a
+`CHANGELOG.md` line telling users to re-create their file. Adding a key or rewording a text
+needs no new version. Give each new or edited entry a one-line comment: what it is about and
+what a user can set.
 
 ### Add a setting or command
 
 Declare it under `contributes` in [`package.json`](../package.json) and
-register a command in [`src/commands.ts`](../src/commands.ts). A unit test
+register a command in [`src/host-vscode/commands.ts`](../src/host-vscode/commands.ts). A unit test
 (`tests/unit/engine/settings-manifest.test.ts`) checks setting defaults
 against the code constants.
-
-## Coding conventions
-
-- TypeScript is strict. Avoid `any` at module boundaries.
-- Validate every message between host and webview, and every tool call, with
-  Zod.
-- Log with [`src/utils/log.ts`](../src/utils/log.ts) and a category tag such
-  as `[AI]` or `[Parse]`. Show errors and warnings to the user with the
-  helpers in [`src/utils/notifications.ts`](../src/utils/notifications.ts);
-  they log the detail first and remove credentials with `redactSecrets`.
-- Put database, schema and object names in debug log lines only. Info lines
-  carry counts and timing.
-- Document exported contracts with short TSDoc (`/** */`) that says why, not
-  what the types already say. Do not use `{Type}` braces. Do not leave
-  commented-out code.
-- Keep SQL extraction regexes in the YAML rules, not in TypeScript.
-- Start each test file with one to three lines that say what it checks.
 
 ## Troubleshooting
 
 User-facing problems: [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md). Trace
 logging and state dumps for AI work: [`../SECURITY.md`](../SECURITY.md).
+
+## Embedding detail and wizard views
+
+`DetailApp` renders the selected object's header and a single **Close detail panel** button
+for SQL, table and column views. Handle the existing `close-detail` message on the panel's
+transport to dismiss it.
+
+Set these inherited CSS properties on the element containing a `WizardPanel` or
+`SchemaSelector`. They also apply when using the composed catalog onboarding flow.
+
+| Property | Default | Effect |
+| --- | --- | --- |
+| `--ln-wizard-max-width` | `28rem` | Maximum panel width within its container |
+| `--ln-wizard-logo-display` | `flex` | Set to `none` to hide the logo and reclaim its entire row |
+| `--ln-wizard-logo-width` | `auto` | Width of the wizard logo image |
+| `--ln-wizard-logo-max-height` | `2.5rem` | Maximum height of the wizard logo image |
+| `--ln-wizard-font-size` | `0.75rem` | Primary font size for wizard labels, inputs, the empty-schema banner, and navigation links |
+| `--ln-font-size-xs` | `10px` | Compact font size for secondary metadata such as counts and bulk action links |
+| `--ln-schema-list-height` | `13rem` | Height of the scrollable list, including its padding |
+
+Pass `fillHeight` to `CatalogOnboarding` or `WizardPanel` to give the schema list the space
+remaining after the navigation, status, controls and footer. Place `SchemaSelector` directly
+in the panel body when assembling a custom wizard. In this mode the list flexes as its
+siblings change size. Otherwise it uses `--ln-schema-list-height`.
+
+For example, widen the panel, resize the logo in short panes, and hide it in very short panes.
+The pane must have a height supplied by the host layout for size queries.
+
+```css
+.catalog-pane {
+  container: catalog / size;
+  --ln-wizard-max-width: 46rem;
+}
+@container catalog (max-height: 48rem) {
+  .catalog-mount {
+    --ln-wizard-logo-width: auto;
+    --ln-wizard-logo-max-height: 1.75rem;
+  }
+}
+@container catalog (max-height: 40rem) {
+  .catalog-mount { --ln-wizard-logo-display: none; }
+}
+```
+
+Here `.catalog-mount` is the host's mount element inside `.catalog-pane`.

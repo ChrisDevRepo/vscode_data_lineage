@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sensitiveTraceReason } from '../../../src/ai/providers/traceSecurity';
 import {
-  systemPromptHash,
   type GenerationRecord,
-  type ProviderRawRecord,
 } from '../../../src/ai/observability/wireLog';
 
 /**
@@ -33,7 +31,7 @@ const REDACTED_VALUES: ReadonlyArray<readonly [string, string]> = [
   ['long mixed-class base64 blob', 'cert=MIIBqjCCARMCFDq3Kp7XvR9zLmN4oPqW2sTb0YcHMA0GCSqGSIb3DQEBCwUAMBQx7Kd9'],
 ];
 
-const RETAINED_VALUES: ReadonlyArray<readonly [string, string]> = [
+const RETAINED_VALUES: ReadonlyArray<readonly [string, unknown]> = [
   ['plain object identifier', '[dbo].[FactInternetSales]'],
   ['three-part name', 'AdventureWorksDW.dbo.DimCustomer'],
   ['column reference', 'FactResellerSales.SalesOrderNumber'],
@@ -45,6 +43,14 @@ const RETAINED_VALUES: ReadonlyArray<readonly [string, string]> = [
   ['long POSIX path', '/home/DataEngineer42/projects/LineageWarehouse/Reports/Monthly/RegionSummary/Output2024'],
   ['long lowercase identifier run', 'factinternetsalesreasonbridgetablewithaverylongdescriptivename'],
   ['short base64-looking token', 'YWJjZGVmZ2g='],
+  ['wire record with a system hash', { type: 'wire-request', systemHash: '9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0' }],
+  ['ordinary lineage payload', {
+    tool: 'lineage_get_object_detail',
+    objects: [
+      { id: '[dbo].[FactInternetSales]', type: 'TABLE', columns: ['SalesOrderNumber', 'OrderDateKey'] },
+      { id: '[dbo].[vSalesByRegion]', type: 'VIEW', definition: 'SELECT * FROM dbo.FactInternetSales' },
+    ],
+  }],
 ];
 
 describe('trace security redaction', () => {
@@ -68,26 +74,16 @@ describe('trace security redaction', () => {
     expect(sensitiveTraceReason({ requestHeaders: {} })).toBe('forbidden_key');
   });
 
-  it('leaves an ordinary lineage payload untouched', () => {
-    expect(sensitiveTraceReason({
-      tool: 'lineage_get_object_detail',
-      objects: [
-        { id: '[dbo].[FactInternetSales]', type: 'TABLE', columns: ['SalesOrderNumber', 'OrderDateKey'] },
-        { id: '[dbo].[vSalesByRegion]', type: 'VIEW', definition: 'SELECT * FROM dbo.FactInternetSales' },
-      ],
-    })).toBeUndefined();
-  });
-
   /**
    * The trace records added for the headless live-provider lane, held against the same guard.
    *
    * @remarks
    * These records exist to be read after a bad run — pasted into an issue, diffed across lanes — so
-   * the question is not whether the emitter happens to omit credentials today but whether the record
-   * SHAPE has anywhere to put one. The guard is the oracle for that: a header-bearing field is
-   * refused by key before its value is ever inspected.
+   * the question is not whether the emitter happens to omit credentials today but whether the
+   * record SHAPE has anywhere to put one. The guard is the oracle for that: a header-bearing field
+   * is refused by key before its value is ever inspected.
    */
-  describe('generation and provider-raw record surface', () => {
+  describe('generation record surface', () => {
     const generation: GenerationRecord = {
       type: 'generation',
       requestId: 'request-1',
@@ -98,41 +94,17 @@ describe('trace security redaction', () => {
       latencyMs: 4210,
       usage: { inputTokens: 12_000, outputTokens: 480, totalTokens: 12_480 },
     };
-    const providerRaw: ProviderRawRecord = {
-      type: 'provider-raw',
-      requestId: 'request-1',
-      generation: 3,
-      direction: 'request',
-      url: 'https://api.fireworks.ai/inference/v1/chat/completions',
-      method: 'POST',
-      status: 200,
-      body: { model: 'deepseek/deepseek-chat', messages: [{ role: 'system', content: 'Trace lineage.' }] },
-    };
 
-    it('retains a complete generation record, clear-text model id included', () => {
+    it('retains a complete record and refuses it once a header-bearing field is introduced', () => {
       expect(sensitiveTraceReason(generation)).toBeUndefined();
-    });
-
-    it('retains a provider-raw body record — bodies are captured, headers are not', () => {
-      expect(sensitiveTraceReason(providerRaw)).toBeUndefined();
-    });
-
-    it('refuses the same record the moment a header-bearing field is introduced', () => {
-      expect(sensitiveTraceReason({ ...providerRaw, headers: {} })).toBe('forbidden_key');
-      expect(sensitiveTraceReason({ ...providerRaw, requestHeaders: {} })).toBe('forbidden_key');
-      expect(sensitiveTraceReason({ ...providerRaw, authorization: 'Bearer redacted-shape' }))
+      expect(sensitiveTraceReason({ ...generation, headers: {} })).toBe('forbidden_key');
+      expect(sensitiveTraceReason({ ...generation, requestHeaders: {} })).toBe('forbidden_key');
+      expect(sensitiveTraceReason({ ...generation, authorization: 'Bearer redacted-shape' }))
         .toBe('forbidden_key');
       expect(sensitiveTraceReason({
-        ...providerRaw,
+        ...generation,
         body: { authorization: 'Bearer sk1F9mQpZ2xLbTnR4vHc0eWaYdJgKuS7' },
       })).toBe('forbidden_key');
-    });
-
-    it('keeps the non-verbose system hash inert', () => {
-      const hash = systemPromptHash('You are the lineage analyst. Trace [ai].[FactSalesReport].');
-      expect(hash).toMatch(/^[0-9a-f]{64}$/);
-      expect(sensitiveTraceReason(hash)).toBeUndefined();
-      expect(sensitiveTraceReason({ type: 'wire-request', systemHash: hash })).toBeUndefined();
     });
   });
 

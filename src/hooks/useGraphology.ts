@@ -2,35 +2,40 @@ import { useState, useCallback } from 'react';
 import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { DatabaseModel, FilterState, ExtensionConfig, DEFAULT_CONFIG, type CustomNodeData } from '../engine/types';
-import { buildGraph, buildGraphNoLayout, getGraphMetrics, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
-import { refuseOverObjectLimit } from '../utils/objectLimitGuard';
-import { filterBySchemas, applyExclusionFilter, applyIsolationFilter, applyAllowlistFilter, externalRefAdmits } from '../engine/modelFilters';
+import { buildGraph, buildGraphNoLayout, hasCachedLayout, layoutCacheKey, objectLayoutInputForGraph, seedLayoutCache } from '../engine/graphBuilder';
+import { useHostDiagnostics } from './useHostDiagnostics';
+import { filterBySchemas } from '../engine/modelFilters';
+import { visibleModel } from '../engine/shared/modelFilters';
+import { serializeFilter } from '../engine/projectStore';
 import { createSchemaColorMap, getSchemaColorFromMap } from '../utils/schemaColors';
 import { createLayoutWorkerClient } from '../utils/layoutWorkerClient';
 import LayoutWorker from '../utils/layout.worker?worker&inline';
 import { errorMessage } from '../utils/errorMessage';
 
-const logPrewarmSkipped = (reason: string): void => {
-  window.vscode?.postMessage({ type: 'log', text: `[Filter] Layout prewarm skipped (${reason})`, level: 'debug' });
-};
-
-const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker(), logPrewarmSkipped);
+const layoutWorker = createLayoutWorkerClient(() => new LayoutWorker());
 
 /**
- * Lays out the Object View graph in a worker and seeds the layout cache, so the later Schema View →
- * Object View switch finds its positions without running Dagre on the UI thread. Without a usable
- * worker the switch lays out on the main thread.
+ * Lays out the Object View graph in a worker and seeds the layout cache, so the Schema View →
+ * Object View switch does not run Dagre on the UI thread. Without a worker, the switch lays out
+ * on the main thread.
  */
-function prewarmObjectLayout(graph: Graph, config: ExtensionConfig): void {
+function prewarmObjectLayout(
+  graph: Graph,
+  config: ExtensionConfig,
+  webLog: ReturnType<typeof useHostDiagnostics>['webLog'],
+): void {
   if (typeof Worker === 'undefined') return;
   const input = objectLayoutInputForGraph(graph, config);
   const key = layoutCacheKey(input);
   if (hasCachedLayout(input, key)) return;
-  layoutWorker.runDagre(input)?.then(
+  const logPrewarmSkipped = (reason: string): void => {
+    webLog('Filter', 'debug', `Layout prewarm skipped (${reason})`);
+  };
+  layoutWorker.runDagre(input).then(
     (positions) => {
       if (!seedLayoutCache(input, positions, key)) logPrewarmSkipped('incomplete layout');
     },
-    (e: unknown) => logPrewarmSkipped(e instanceof Error ? e.message : String(e)),
+    (e: unknown) => logPrewarmSkipped(errorMessage(e)),
   );
 }
 
@@ -42,73 +47,55 @@ interface UseGraphologyReturn {
   flowEdges: FlowEdge[];
   /** The underlying graphology instance for structural analysis. */
   graph: Graph | null;
-  /** High-level metrics derived from the current graph (degree, depth, etc.). */
-  metrics: ReturnType<typeof getGraphMetrics> | null;
-  /** When > 0, indicates the render limit was exceeded; contains the actual node count. */
+  /** Object count when the render limit was exceeded; 0 otherwise. */
   renderLimitHit: number;
   /** Total number of nodes remaining after all filters are applied. */
   filteredCount: number;
   /** Unique schema names found in the filtered node set, used for the legend. */
   renderedSchemas: string[];
   /**
-   * Rebuilds the graph from the model for the current filter and configuration. Returns the node
-   * count, or `-1` when the schema selection's object count exceeds `dataLineageViz.maxNodes`:
-   * nothing is built and the prior render state stays.
+   * Rebuilds the graph for the current filter and config. Returns the node count, or `-1` when the
+   * schema selection exceeds `maxNodes`; nothing is built and the prior render state stays.
    *
-   * @param skipLayout - Skip the full Dagre layout because the caller renders Schema View.
-   * @param annotatedNodeIds - Ids with an AI badge or footnote, so Dagre reserves their band
-   *   (`AI_BADGE_BAND`/`AI_NOTE_BAND` in `graphBuilder.ts`).
+   * @param skipLayout - Skip the Dagre layout because the caller renders Schema View.
+   * @param annotatedNodeIds - Ids with an AI badge or footnote; Dagre reserves a band for them.
    */
   buildFromModel: (model: DatabaseModel, filter: FilterState, config?: ExtensionConfig, skipLayout?: boolean, annotatedNodeIds?: readonly string[]) => number;
   /**
-   * Runs the maxNodes admission check `buildFromModel` starts with, without building: returns
-   * `true` and posts the refusal warning when the build would be refused, so a caller that defers
-   * the build or vets a candidate schema selection learns of it synchronously. Only the filter's
-   * schema selection decides.
+   * Runs the maxNodes check `buildFromModel` starts with, without building. Returns `true` and
+   * posts the refusal warning when the build would be refused. Only the schema selection decides.
    */
   refusesBuild: (model: DatabaseModel, filter: Pick<FilterState, 'schemas'>, config?: ExtensionConfig) => boolean;
 }
 
 /**
- * Manages graph filtering, render limits, layout and React Flow projection. Filters run in schema,
- * type, exclusion, isolation, then allowlist order; object layout is skipped for Schema View and
+ * Graph filtering, render limits, layout and React Flow projection. The user filter is {@link
+ * visibleModel}, which the AI's visible count shares. Object layout is skipped for Schema View and
  * withheld when the render limit is exceeded.
  */
-export function useGraphology(): UseGraphologyReturn {
+export function useGraphology(settingName?: (key: string) => string): UseGraphologyReturn {
+  const { webLog, refuseOverObjectLimit, graphDiagnostics } = useHostDiagnostics(settingName);
   const [flowNodes, setFlowNodes] = useState<FlowNode<CustomNodeData>[]>([]);
   const [flowEdges, setFlowEdges] = useState<FlowEdge[]>([]);
   const [graph, setGraph] = useState<Graph | null>(null);
-  const [metrics, setMetrics] = useState<ReturnType<typeof getGraphMetrics> | null>(null);
   const [renderLimitHit, setRenderLimitHit] = useState(0);
   const [filteredCount, setFilteredCount] = useState(0);
   const [renderedSchemas, setRenderedSchemas] = useState<string[]>([]);
 
   const refusesBuild = useCallback((model: DatabaseModel, filter: Pick<FilterState, 'schemas'>, config: ExtensionConfig = DEFAULT_CONFIG): boolean =>
-    refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, []);
+    refuseOverObjectLimit(filterBySchemas(model, filter.schemas), config.maxNodes, 'Filter') !== null, [refuseOverObjectLimit]);
 
   const buildFromModel = useCallback((model: DatabaseModel, filter: FilterState, config: ExtensionConfig = DEFAULT_CONFIG, skipLayout = false, annotatedNodeIds?: readonly string[]): number => {
-    const log = (text: string, level: 'info' | 'debug' = 'debug') => window.vscode?.postMessage({ type: 'log', text, level });
     const filtered = filterBySchemas(model, filter.schemas);
     if (refuseOverObjectLimit(filtered, config.maxNodes, 'Filter') !== null) return -1;
 
-    const externalAdmits = externalRefAdmits(filter.showExternalRefs, filter.externalRefTypes);
-    const fusedNodes = filtered.nodes.filter((n) => filter.types.has(n.type) && externalAdmits(n));
-    const fusedNodeIds = new Set(fusedNodes.map((n) => n.id));
-    const fusedEdges = filtered.edges.filter((e) => fusedNodeIds.has(e.source) && fusedNodeIds.has(e.target));
+    const visible = visibleModel(model, serializeFilter(filter), (pattern, err) => webLog('Filter', 'debug', `Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`));
 
-    const exclusionFiltered = applyExclusionFilter(
-      { ...filtered, nodes: fusedNodes, edges: fusedEdges },
-      filter.exclusionPatterns,
-      (pattern, err) => log(`[Filter] Skipping invalid exclusion pattern "${pattern}": ${errorMessage(err)}`, 'debug'),
-    );
-    const isolationFiltered = applyIsolationFilter(exclusionFiltered, filter.hideIsolated);
-    const allowlistFiltered = applyAllowlistFilter(isolationFiltered, filter.allowlistNodeIds);
-
-    const count = allowlistFiltered.nodes.length;
+    const count = visible.nodes.length;
     setFilteredCount(count);
 
     const schemas = [...new Set(
-      allowlistFiltered.nodes.map(n => n.schema)
+      visible.nodes.map(n => n.schema)
     )].filter(s => !!s && s.trim().length > 0).sort();
     const schemaColorMap = createSchemaColorMap(schemas, undefined, model.identifierCaseSensitive);
     setRenderedSchemas(schemas);
@@ -125,13 +112,16 @@ export function useGraphology(): UseGraphologyReturn {
         };
       });
 
-    if (count > config.renderLimit) {
-      log(`[Filter] Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`, 'info');
-      const result = buildGraphNoLayout(allowlistFiltered, config);
+    const commit = (result: Pick<ReturnType<typeof buildGraph>, 'flowNodes' | 'flowEdges' | 'graph'>) => {
       setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
       setFlowEdges(result.flowEdges);
       setGraph(result.graph);
-      setMetrics(getGraphMetrics(result.graph));
+    };
+
+    if (count > config.renderLimit) {
+      webLog('Filter', 'warn', `Graph too large to display (${count} objects exceed render limit of ${config.renderLimit})`);
+      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
+      commit(result);
       setRenderLimitHit(count);
       return count;
     }
@@ -139,44 +129,30 @@ export function useGraphology(): UseGraphologyReturn {
     setRenderLimitHit(0);
 
     if (skipLayout) {
-      const result = buildGraphNoLayout(allowlistFiltered, config);
-      setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
-      setFlowEdges(result.flowEdges);
-      setGraph(result.graph);
-      setMetrics(getGraphMetrics(result.graph));
-      log(`[Filter] Schema View - ${count} nodes (layout skipped)`, 'info');
-      prewarmObjectLayout(result.graph, config);
+      const result = buildGraphNoLayout(visible, config, graphDiagnostics);
+      commit(result);
+      webLog('Filter', 'info', `Schema View - ${count} nodes (layout skipped)`);
+      prewarmObjectLayout(result.graph, config, webLog);
       return count;
     }
 
     const t0 = performance.now();
     let result: ReturnType<typeof buildGraph>;
-    let layoutFailed = false;
     try {
-      result = buildGraph(allowlistFiltered, config, annotatedNodeIds);
+      result = buildGraph(visible, config, annotatedNodeIds, graphDiagnostics);
     } catch (e) {
-      layoutFailed = true;
-      log(`[Filter] Layout failed (${e instanceof Error ? e.message : String(e)}) — rendering without positions`, 'info');
-      try {
-        result = buildGraphNoLayout(allowlistFiltered, config);
-      } catch (e2) {
-        log(`[Filter] Graph build completely failed — ${e2 instanceof Error ? e2.message : String(e2)}`, 'info');
-        setFlowNodes([]);
-        setFlowEdges([]);
-        setGraph(null);
-        setMetrics(null);
-        return count;
-      }
+      // The layout already told the user; render nothing rather than nodes at invented positions.
+      webLog('Filter', 'error', 'Graph build failed');
+      webLog('Filter', 'debug', `Graph build failed — ${errorMessage(e)}`);
+      setFlowNodes([]);
+      setFlowEdges([]);
+      setGraph(null);
+      return count;
     }
-    setFlowNodes(withSchemaColors(result.flowNodes as FlowNode<CustomNodeData>[]));
-    setFlowEdges(result.flowEdges);
-    setGraph(result.graph);
-    setMetrics(getGraphMetrics(result.graph));
-    if (!layoutFailed) {
-      log(`[Filter] Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`, 'info');
-    }
+    commit(result);
+    webLog('Filter', 'info', `Graph built — ${count} nodes (${Math.round(performance.now() - t0)}ms)`);
     return count;
-  }, []);
+  }, [refuseOverObjectLimit, webLog, graphDiagnostics]);
 
-  return { flowNodes, flowEdges, graph, metrics, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild };
+  return { flowNodes, flowEdges, graph, renderLimitHit, filteredCount, renderedSchemas, buildFromModel, refusesBuild };
 }

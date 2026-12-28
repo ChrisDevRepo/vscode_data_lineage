@@ -1,24 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
-import Editor, { loader } from '@monaco-editor/react';
+import Editor, { loader, type BeforeMount } from '@monaco-editor/react';
 import * as monacoEditor from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/sql/register';
 import 'monaco-editor/features/folding/register';
 import type * as Monaco from 'monaco-editor';
+import { DetailHeader } from '../components/DetailHeader';
 import type { LineageNode } from '../engine/types';
-import { getMonacoTheme } from './monacoTheme';
+import { getMonacoTheme, sqlThemes } from './monacoTheme';
+import { onThemeKindChange } from '../utils/themeKind';
 
 /** Configures the React loader with the core editor and SQL tokenizer only. */
 loader.config({ monaco: monacoEditor });
+
+/** Runs in Monaco's BeforeMount hook, when the theme service is available. */
+const defineSqlThemes: BeforeMount = ({ editor }) => {
+  for (const theme of Object.values(sqlThemes)) {
+    editor.defineTheme(`ln-sql-${theme.base}`, theme);
+  }
+};
 
 interface MonacoSqlViewProps {
   /** The SQL lineage node containing the DDL script to display. */
   node: LineageNode;
   /** An optional search query for highlighting specific terms within the script. */
   findQuery?: string;
+  onClose: () => void;
 }
 
-/** Renders read-only SQL with VS Code theme synchronization and search decorations. */
-export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
+/** Renders read-only SQL with theme synchronization and search decorations. */
+export function MonacoSqlView({ node, findQuery, onClose }: MonacoSqlViewProps) {
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const decorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const contentListenerRef = useRef<Monaco.IDisposable | null>(null);
@@ -26,11 +36,7 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
   const [monacoTheme, setMonacoTheme] = useState(getMonacoTheme);
   findQueryRef.current = findQuery;
 
-  useEffect(() => {
-    const observer = new MutationObserver(() => setMonacoTheme(getMonacoTheme()));
-    observer.observe(document.body, { attributes: true, attributeFilter: ['data-vscode-theme-kind'] });
-    return () => observer.disconnect();
-  }, []);
+  useEffect(() => onThemeKindChange(() => setMonacoTheme(getMonacoTheme())), []);
 
   /** Highlights the search `query` inline in editor `ed`. */
   function applyHighlights(ed: Monaco.editor.IStandaloneCodeEditor, query: string | undefined) {
@@ -43,8 +49,7 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
     }
     const model = ed.getModel();
     if (!model) return;
-    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const matches = model.findMatches(escaped, true, true, false, null, false);
+    const matches = model.findMatches(query, true, false, false, null, false);
     decorationsRef.current.set(
       matches.map(m => ({
         range: m.range,
@@ -71,45 +76,35 @@ export function MonacoSqlView({ node, findQuery }: MonacoSqlViewProps) {
     };
   }, []);
 
-  /** Callback invoked when the Monaco editor instance has mounted successfully. */
+  /** Stores the editor instance and attaches its content listener. */
   function handleEditorMount(ed: Monaco.editor.IStandaloneCodeEditor) {
     editorRef.current = ed;
     contentListenerRef.current?.dispose();
     contentListenerRef.current = ed.onDidChangeModelContent(() => {
       applyHighlights(ed, findQueryRef.current);
     });
-    applyHighlights(ed, findQuery);
+    applyHighlights(ed, findQueryRef.current);
   }
 
   const sql = node.bodyScript ?? `-- No SQL body available for ${node.fullName}`;
 
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--ln-bg)' }}>
-      <div
-        style={{
-          padding: '6px 12px',
-          background: 'var(--ln-sidebar-header-bg)',
-          borderBottom: '1px solid var(--ln-border)',
-          fontSize: 12,
-          fontWeight: 600,
-          color: 'var(--ln-fg)',
-          flexShrink: 0,
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-        }}
-      >
-        {node.fullName}
-        <span style={{ fontWeight: 400, color: 'var(--ln-fg-muted)', marginLeft: 8 }}>
-          {node.type.toUpperCase()}
-        </span>
-      </div>
+      <DetailHeader onClose={onClose}>
+        <div className="truncate" style={{ fontSize: 12, fontWeight: 600, color: 'var(--ln-fg)' }}>
+          {node.fullName}
+          <span style={{ fontWeight: 400, color: 'var(--ln-fg-muted)', marginLeft: 8 }}>
+            {node.type.toUpperCase()}
+          </span>
+        </div>
+      </DetailHeader>
 
       <div style={{ flex: 1, minHeight: 0 }}>
         <Editor
+          beforeMount={defineSqlThemes}
           language="sql"
           value={sql}
-          theme={monacoTheme}
+          theme={`ln-sql-${monacoTheme}`}
           options={{
             readOnly: true,
             minimap: { enabled: false },

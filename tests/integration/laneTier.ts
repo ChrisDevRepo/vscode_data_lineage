@@ -7,16 +7,14 @@
  * therefore states its tier itself, in its own output, rather than leaving it to a doc a reader of
  * the log may never open.
  *
- * `none` means no model provider is installed; `fixture` means a test provider returns fixed
- * responses through the public VS Code language-model API. Neither tier performs inference.
+ * `none` means no model provider is installed, so the lane performs no inference.
  */
 
 /** Model involvement of one deterministic EDH lane. */
-export type ModelTier = 'none' | 'fixture';
+export type ModelTier = 'none';
 
 const TIER_LINE: Record<ModelTier, string> = {
   none: 'MODEL: none — no provider is registered in this host. Nothing here infers.',
-  fixture: 'MODEL: fixture — fixed responses through the VS Code API. No inference or provider network call.',
 };
 
 /**

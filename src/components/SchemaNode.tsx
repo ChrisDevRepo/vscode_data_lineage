@@ -63,7 +63,6 @@ export const SchemaNode = memo(function SchemaNode({ data, selected }: NodeProps
     <>
       {clusterToolbar}
       <div
-        className={isExpandedSchemaViewCluster ? 'ln-schema-cluster' : undefined}
         role={canExpand ? 'button' : undefined}
         tabIndex={canExpand ? 0 : undefined}
         aria-label={canExpand ? `Expand schema ${d.schemaName}` : `Schema ${d.schemaName}`}

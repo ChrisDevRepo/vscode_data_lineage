@@ -1,4 +1,5 @@
-// Exit-status contract between gate steps and the gate summary.
+// Exit-status contract between gate steps and the gate summary, and how the gate runs its test steps.
+import { fileURLToPath } from 'node:url';
 
 /**
  * Exit status a gate step uses when it could not run its comparison and reports SKIP.
@@ -20,6 +21,21 @@ export function isCi(env = process.env) {
   const value = (env.CI ?? '').trim().toLowerCase();
   return value !== '' && value !== 'false' && value !== '0';
 }
+
+/** Arguments the gate adds to its Vitest steps: a focused or skipped test fails the step. */
+export const UNIT_TEST_ARGS = [
+  '--allowOnly=false', '--reporter=default',
+  `--reporter=${fileURLToPath(import.meta.resolve('./refuse-skips-reporter.mjs'))}`,
+  // Naming a reporter replaces Vitest's own list, which adds the workflow annotations.
+  ...(process.env.GITHUB_ACTIONS === 'true' ? ['--reporter=github-actions'] : []),
+];
+
+/** Arguments the gate runs its `node --test` steps with: a skipped or todo test fails the step. */
+export const NODE_TEST_ARGS = [
+  '--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
+  `--test-reporter=${import.meta.resolve('./refuse-skips-node-reporter.mjs')}`,
+  '--test-reporter-destination=stdout',
+];
 
 /**
  * Classifies a finished gate step by its exit status.

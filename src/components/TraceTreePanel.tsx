@@ -4,7 +4,7 @@ import type { TraceTree, TraceTreeGroup, TraceTreeLevel, TraceTreeSide } from '.
 import type { ObjectType } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { SidePanel } from './SidePanel';
-import { TRACE_ICON } from './TracedFilterBanner';
+import { TraceIcon } from './ui/TraceIcon';
 import { Tooltip } from './ui/Tooltip';
 
 /** Display metadata for one tree row, resolved from the canvas node lists. @internal */
@@ -16,8 +16,8 @@ export interface TraceTreeNodeMeta {
   /** Canvas object type; drives the type symbol. */
   type?: ObjectType;
   /**
-   * The node's canvas colour (resolved schema colour, or the external colour), which tints the type
-   * symbol. The caller resolves it so a row matches its canvas node and the legend.
+   * Canvas color (schema or external), tinting the type symbol. The caller resolves it so the row
+   * matches its canvas node and the legend.
    */
   color?: string;
 }
@@ -28,7 +28,7 @@ function typeIcon(type?: ObjectType): string {
 }
 
 export interface TraceTreePanelProps {
-  /** L0-anchored trace projection from the adapter, over the pre-route scope. */
+  /** Trace projection anchored at L0, over the pre-route scope. */
   tree: TraceTree;
   /** Display name of the trace origin. */
   originName: string;
@@ -57,8 +57,12 @@ export interface TraceTreePanelProps {
   onResetTrace: () => void;
   /** Loads one level from the given grow candidates. */
   onGrowLevel: (candidateIds: string[]) => void;
-  /** Whether the current trace mode allows scope edits; level growth honors it. */
-  canGrow: boolean;
+  /** Removes the given outermost level from its side of the trace. */
+  onShrinkLevel: (nodeIds: string[]) => void;
+  /** Nodes eligible under the outer filters, or undefined when those filters are bypassed. */
+  growableNodeIds?: ReadonlySet<string>;
+  /** Whether the current trace mode allows level edits. */
+  levelEditsEnabled: boolean;
 }
 
 type RowKind = 'side' | 'level' | 'leaf';
@@ -73,8 +77,8 @@ interface PanelRow {
   /** Trace node behind a leaf row. */
   nodeId?: string;
   name: string;
-  /** Schema-qualified name for the truncation tooltip; leaves only. */
-  fullName?: string;
+  /** Schema name; leaves only. */
+  schema?: string;
   /** Canvas type symbol (■ ● ▲ ◆ ⬡); leaves only. */
   typeIcon?: string;
   /** Right-aligned member count on side and level rows. */
@@ -83,8 +87,8 @@ interface PanelRow {
   level?: number;
   /** Schema color, consumed by CSS as --ln-tree-schema; tints the leaf type symbol. */
   schemaColor?: string;
-  /** One more level on this side; side rows only. */
-  nextIds?: string[];
+  /** Level edits are available only on the two directed sides. */
+  levelEdits?: { side: 'up' | 'down'; nextIds: string[]; outerIds: string[] };
   children?: PanelRow[];
 }
 
@@ -94,7 +98,9 @@ interface PanelContext {
   onToggleCheck: (id: string) => void;
   onStageIds: ReadonlySet<string> | null;
   onGrowLevel: (candidateIds: string[]) => void;
-  growsEnabled: boolean;
+  onShrinkLevel: TraceTreePanelProps['onShrinkLevel'];
+  growableNodeIds?: ReadonlySet<string>;
+  levelEditsEnabled: boolean;
 }
 
 const PanelRowContext = createContext<PanelContext>({
@@ -102,11 +108,12 @@ const PanelRowContext = createContext<PanelContext>({
   onToggleCheck: () => {},
   onStageIds: null,
   onGrowLevel: () => {},
-  growsEnabled: true,
+  onShrinkLevel: () => {},
+  levelEditsEnabled: true,
 });
 
 /** Navigator card width in px; the canvas fit padding and the legend offset derive from it. */
-export const TRACE_NAVIGATOR_WIDTH = 280;
+export const TRACE_NAVIGATOR_WIDTH = 300;
 const ROW_HEIGHT = 22;
 const TREE_INDENT = 8;
 /** Hop levels open on first render; deeper levels start collapsed. */
@@ -137,37 +144,65 @@ const PlusIcon = (
   </svg>
 );
 
-/** Side header: fixed section label with the +1 level action; never collapses. */
-function SideRow({ row }: { row: PanelRow }) {
-  const { onGrowLevel, growsEnabled } = useContext(PanelRowContext);
-  const next = row.nextIds ?? [];
-  const direction = row.side === 'up' ? 'upstream' : 'downstream';
-  const canGrow = growsEnabled && next.length > 0;
-  const hint = !growsEnabled
+const MinusIcon = (
+  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+    <path strokeLinecap="round" d="M4.5 12h15" />
+  </svg>
+);
+
+function LevelActions({ edits }: { edits: NonNullable<PanelRow['levelEdits']> }) {
+  const { onGrowLevel, onShrinkLevel, growableNodeIds, levelEditsEnabled } = useContext(PanelRowContext);
+  const { side, nextIds, outerIds } = edits;
+  const eligible = growableNodeIds ? nextIds.filter((id) => growableNodeIds.has(id)) : nextIds;
+  const direction = side === 'up' ? 'upstream' : 'downstream';
+  const growHint = !levelEditsEnabled
     ? 'Show all to load more levels'
-    : next.length > 0
-      ? `Load one more ${direction} level (+${next.length} node${next.length === 1 ? '' : 's'})`
-      : `No further ${direction} level`;
+    : eligible.length > 0
+      ? `Load one more ${direction} level (+${eligible.length} node${eligible.length === 1 ? '' : 's'})`
+      : nextIds.length > 0
+        ? `${side === 'up' ? 'Upstream' : 'Downstream'} neighbors are outside the filters`
+        : `No further ${direction} level`;
+  const shrinkHint = !levelEditsEnabled
+    ? 'Show all to remove levels'
+    : outerIds.length > 0
+      ? `Remove one ${direction} level (−${outerIds.length} node${outerIds.length === 1 ? '' : 's'})`
+      : `No ${direction} level to remove`;
+  const actions = [
+    { kind: 'shrink', hint: shrinkHint, ids: outerIds, icon: MinusIcon, run: () => onShrinkLevel(outerIds) },
+    { kind: 'grow', hint: growHint, ids: eligible, icon: PlusIcon, run: () => onGrowLevel(eligible) },
+  ];
+  return (
+    <span className="ln-tree-level-actions">
+      {actions.map(({ kind, hint, ids, icon, run }) => (
+        <Tooltip key={kind} content={hint}>
+          <button
+            type="button"
+            aria-label={hint}
+            disabled={!levelEditsEnabled || ids.length === 0}
+            className={`ln-btn-icon ln-tree-${kind} w-5 h-5 flex items-center justify-center rounded-sm`}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              run();
+            }}
+          >
+            {icon}
+          </button>
+        </Tooltip>
+      ))}
+    </span>
+  );
+}
+
+/** Fixed section label with level edits for the two directed sides. */
+function SideRow({ row }: { row: PanelRow }) {
   return (
     <>
       <span className="ln-tree-section">{row.name}</span>
       <span className="ln-tree-count">{row.count}</span>
-      {row.nextIds ? (
-        <Tooltip content={hint} asChild>
-          <button
-            type="button"
-            aria-label={hint}
-            disabled={!canGrow}
-            className="ln-btn-icon ln-tree-grow w-5 h-5 flex items-center justify-center rounded-sm"
-            onClick={(event) => {
-              event.stopPropagation();
-              onGrowLevel(next);
-            }}
-          >
-            {PlusIcon}
-          </button>
-        </Tooltip>
-      ) : null}
+      {row.levelEdits ? <LevelActions edits={row.levelEdits} /> : null}
     </>
   );
 }
@@ -203,8 +238,11 @@ function LeafRow({ row }: { row: PanelRow }) {
         }}
       >
         <span className="ln-tree-type" aria-hidden="true">{row.typeIcon}</span>
-        <Tooltip content={row.fullName} asChild>
-          <span className="ln-tree-name">{row.name}</span>
+        <Tooltip content={row.schema ? `${row.schema}.${row.name}` : row.name} asChild>
+          <span className="ln-tree-object">
+            <span className="ln-tree-name">{row.name}</span>
+            {row.schema ? <span className="ln-tree-schema">{row.schema}</span> : null}
+          </span>
         </Tooltip>
       </span>
     </>
@@ -213,7 +251,7 @@ function LeafRow({ row }: { row: PanelRow }) {
 
 /**
  * Row body inside the widget's `treeitem`, which owns role, selection, expansion and activation;
- * adds the section label, route checkbox and +1 level action.
+ * adds the section label, route checkbox and level actions.
  */
 const TraceTreeRow = memo(function TraceTreeRow({ node, style }: NodeRendererProps<PanelRow>) {
   const { onStageIds } = useContext(PanelRowContext);
@@ -242,10 +280,7 @@ const TraceTreeRow = memo(function TraceTreeRow({ node, style }: NodeRendererPro
 });
 
 function toPanelRows(tree: TraceTree, resolveNode: (id: string) => TraceTreeNodeMeta | undefined): PanelRow[] {
-  /**
-   * Leaves of a group sorted by schema then name; schemaless nodes read as External like the
-   * legend.
-   */
+  /** Leaves sorted by schema, then name; schemaless nodes sort as External, as in the legend. */
   const leaves = (group: TraceTreeGroup): PanelRow[] => group.nodeIds
     .map((nodeId) => {
       const meta = resolveNode(nodeId);
@@ -255,7 +290,7 @@ function toPanelRows(tree: TraceTree, resolveNode: (id: string) => TraceTreeNode
         side: group.side,
         nodeId,
         name: meta?.name ?? nodeId,
-        fullName: meta?.detail ? `${meta.detail}.${meta.name}` : meta?.name ?? nodeId,
+        schema: meta?.detail,
         typeIcon: typeIcon(meta?.type),
         schemaColor: meta?.color,
       };
@@ -269,7 +304,7 @@ function toPanelRows(tree: TraceTree, resolveNode: (id: string) => TraceTreeNode
     side: sideKey,
     name,
     count: total,
-    nextIds,
+    levelEdits: { side: sideKey, nextIds, outerIds: levels.at(-1)?.nodeIds ?? [] },
     children: levels.map((level) => ({
       id: `${sideId}-L${level.depth}`,
       kind: 'level' as const,
@@ -301,7 +336,7 @@ function countVisibleRows(rows: PanelRow[], isOpen: (id: string) => boolean): nu
   return rows.reduce((total, row) => total + 1 + (row.children && isOpen(row.id) ? countVisibleRows(row.children, isOpen) : 0), 0);
 }
 
-/** Leaf rows in display order, the find and selection index of the tree. */
+/** Leaf rows in display order; the find index. */
 function leafRows(rows: PanelRow[]): PanelRow[] {
   return rows.flatMap((row) => (row.children ? leafRows(row.children) : [row]));
 }
@@ -328,11 +363,14 @@ export const TraceTreePanel = memo(function TraceTreePanel({
   editCounts,
   onResetTrace,
   onGrowLevel,
-  canGrow,
+  onShrinkLevel,
+  growableNodeIds,
+  levelEditsEnabled,
 }: TraceTreePanelProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const treeRef = useRef<TreeApi<PanelRow> | undefined>(undefined);
-  /** Level rows the user or the first open already decided; a later grow must not reopen them. */
+  /** Level rows already decided by the user or the initial open state; a later grow must not reopen
+  * them. */
   const openDecisions = useRef(new Set<string>());
   const focusIndexRef = useRef<number | null>(null);
   const [viewportHeight, setViewportHeight] = useState(320);
@@ -411,9 +449,11 @@ export const TraceTreePanel = memo(function TraceTreePanel({
       onToggleCheck: toggleCheck,
       onStageIds,
       onGrowLevel,
-      growsEnabled: canGrow,
+      onShrinkLevel,
+      growableNodeIds,
+      levelEditsEnabled,
     }),
-    [checkedIds, toggleCheck, onStageIds, onGrowLevel, canGrow],
+    [checkedIds, toggleCheck, onStageIds, onGrowLevel, onShrinkLevel, growableNodeIds, levelEditsEnabled],
   );
 
   useEffect(() => {
@@ -452,7 +492,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
   }, [selectedNodeId, leaves]);
 
   /**
-   * Keeps keyboard focus in the list when a trim removes the focused row: the row now at its index
+   * Keeps keyboard focus in the list when a trim removes the focused row; the row at the same index
    * takes it.
    */
   useEffect(() => {
@@ -492,9 +532,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
       <div className="ln-trace-tree-collapsed" data-testid="trace-tree-collapsed">
         <Tooltip content="Show trace navigator" placement="right" asChild>
           <button type="button" aria-label="Show trace navigator" onClick={onToggleCollapse} className="ln-btn-icon w-7 h-7 flex items-center justify-center rounded-sm">
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d={TRACE_ICON} />
-            </svg>
+            <TraceIcon strokeWidth={1.5} />
           </button>
         </Tooltip>
       </div>
@@ -532,7 +570,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
             </button>
           </Tooltip>
         )}
-        className="ln-trace-tree"
+        className="ln-trace-tree nopan nowheel"
         style={{ width: TRACE_NAVIGATOR_WIDTH }}
         closeLabel="Hide trace navigator"
         onClose={onToggleCollapse}
