@@ -203,7 +203,7 @@ export function canPruneTraceNode(
  * Previews the minus choices on one trace side. A neighbor on a route between the origin and the
  * clicked node (or the origin itself), or whose removal would take the clicked node, offers the
  * clicked node, whether one route or several; any other neighbor offers itself. Each choice uses
- * the shared graph cut.
+ * the shared graph cut. An origin or clicked node the graph lacks offers no choice.
  */
 export function traceSidePruneChoices(
   graph: Graph,
@@ -213,6 +213,7 @@ export function traceSidePruneChoices(
   visibleNeighborIds: readonly string[],
   sides: ReadonlyArray<RemovalSide>,
 ): ReadonlyMap<string, TracePruneCheck> {
+  if (!graph.hasNode(originNodeId) || !graph.hasNode(nodeId)) return new Map();
   const toOrigin = new Set([originNodeId]);
   for (const leg of sides) {
     const fromOrigin = directedScopeReachable(graph, originNodeId, leg, visibleNodeIds, new Set([nodeId]));

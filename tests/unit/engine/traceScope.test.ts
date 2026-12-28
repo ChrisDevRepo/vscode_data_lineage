@@ -5,9 +5,10 @@ import {
   canPruneTraceNode,
   collectScopeEdgeIds,
   isManualTraceScopeEdit,
+  traceSidePruneChoices,
   unionConnectingPaths,
 } from '../../../src/engine/traceScope';
-import { analyzeRemoval, bfsReachable } from '../../../src/engine/graphGuards';
+import { analyzeRemoval, bfsReachable, directedScopeReachable } from '../../../src/engine/graphGuards';
 import { findShortestPathOrdered } from '../../../src/engine/shared/lineageTrace';
 import type { DatabaseModel, LineageEdge, LineageNode, TraceState } from '../../../src/engine/types';
 import { describe, expect, it } from 'vitest';
@@ -76,6 +77,19 @@ describe("Trace Scope Safety Tests", () => {
     ['scope A+B reaches both only', [], undefined, new Set(['A', 'B']), ['A', 'B']],
   ])("bfsReachable: %s", (_name, removed, candidate, scope, expected) => {
     expect(bfsReachable(chain(), 'A', new Set(removed), candidate, scope)).toEqual(new Set(expected));
+  });
+
+  it('directedScopeReachable: a start the graph lacks reaches nothing', () => {
+    const scope = new Set(['A', 'B', 'C', 'missing']);
+    expect(directedScopeReachable(chain(), 'missing', 'downstream', scope, new Set())).toEqual(new Set());
+  });
+
+  it.each([
+    ['origin', 'missing', 'B'],
+    ['clicked node', 'A', 'missing'],
+  ])('traceSidePruneChoices offers nothing when the graph lacks the %s', (_name, origin, node) => {
+    const visible = new Set(['A', 'B', 'C', 'missing']);
+    expect(traceSidePruneChoices(chain(), origin, visible, node, ['C'], ['upstream', 'downstream'])).toEqual(new Map());
   });
 
   it.each([

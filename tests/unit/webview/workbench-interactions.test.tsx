@@ -57,26 +57,38 @@ async function mountWorkbench(embedded: boolean) {
       return () => { listeners.delete(handler); };
     },
   };
-  await act(async () => root.render(embedded ? (
+  const renderModel = (current: typeof model) => act(async () => root.render(embedded ? (
     <LoadedWorkbench host={host} sessionKey={sessionKey} sourceId={sourceId} revision={revision}
-      sourceName="Project" model={model} config={DEFAULT_CONFIG} profiles={[]} />
+      sourceName="Project" model={current} config={DEFAULT_CONFIG} profiles={[]} />
   ) : (
     <HostContext.Provider value={host}>
       <GraphWorkbench desktop={{
-        model, config: DEFAULT_CONFIG, projectId: sourceId, filterProfiles: [],
+        model: current, config: DEFAULT_CONFIG, projectId: sourceId, filterProfiles: [],
         active: true, hidden: false, isLoadPending: false, onInitialGraphReady: vi.fn(),
         onConfigChange: vi.fn(), onSaveProfiles: vi.fn(), onDeleteProfile: vi.fn(),
         onBack: vi.fn(), onReloadSource: vi.fn(),
       }} />
     </HostContext.Provider>
   )));
+  await renderModel(model);
   return {
+    renderModel,
     messages: () => post.mock.calls.map(([message]) => message),
     receive: (message: unknown) => { for (const listener of listeners) listener(message); },
   };
 }
 
 describe('workbench interactions', () => {
+  it('ends a trace when the desktop replaces the loaded model', async () => {
+    const host = await mountWorkbench(false);
+    await act(async () => canvas.props!.onToggleIsolated());
+    await act(async () => canvas.props!.onStartTraceImmediate(ids[0]));
+    expect(canvas.props!.trace.selectedNodeId).toBe(ids[0]);
+    await host.renderModel(modelOf({ nodes: [model.nodes[1]], edges: [] }));
+    expect(canvas.props!.trace.selectedNodeId).toBeNull();
+    expect(canvas.props!.isModeLocked).toBe(false);
+  });
+
   it.each([false, true])('saves a trace without activating it (embedded: %s)', async (embedded) => {
     const host = await mountWorkbench(embedded);
     await act(async () => canvas.props!.onToggleIsolated());

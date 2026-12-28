@@ -8,7 +8,7 @@
  */
 
 import Graph from 'graphology';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   analyzeCycles,
   analyzeExternalRefs,
@@ -247,6 +247,39 @@ describe('analyzeLongestPath', () => {
     const group = analyzeLongestPath(graph, 2).groups[0];
     expect(group.nodeIds).toEqual(['A1', 'A2', 'L1', 'L2', 'L3']);
     expect(group.meta?.depth).toBe(4);
+  });
+
+  it('finds the best entry on a source ring with an exit in linear walks', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `N${i}`);
+    const edges: [string, string][] = ids.map((id, i) => [id, ids[(i + 1) % ids.length]]);
+    const graph = makeGraph([...ids, 'exit'].map(id => ({ id })), [...edges, [ids[0], 'exit']]);
+    const expansions = vi.spyOn(graph, 'forEachOutboundNeighbor');
+    expect(analyzeLongestPath(graph, 2).groups[0].nodeIds).toEqual([...ids.slice(1), ids[0], 'exit']);
+    expect(expansions.mock.calls.length).toBeLessThanOrEqual(5 * ids.length);
+  });
+
+  it('bounds source walks on a large bidirectional hub', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `N${i}`);
+    const edges: [string, string][] = ids.slice(1).flatMap(id => [[ids[0], id], [id, ids[0]]] as [string, string][]);
+    const graph = makeGraph(ids.map(id => ({ id })), edges);
+    const expansions = vi.spyOn(graph, 'forEachOutboundNeighbor');
+    const group = analyzeLongestPath(graph, 2).groups[0];
+    expect(group.nodeIds).toHaveLength(3);
+    expect(group.nodeIds[1]).toBe(ids[0]);
+    expect(expansions.mock.calls.length).toBeLessThanOrEqual(5 * ids.length);
+  });
+
+  it('expands a large source cycle a bounded number of times, not once per member', () => {
+    const ids = Array.from({ length: 200 }, (_, i) => `N${i}`);
+    const ring = makeGraph(ids.map(id => ({ id })), ids.map((id, i) => [id, ids[(i + 1) % ids.length]]));
+    const expansions = vi.spyOn(ring, 'forEachOutboundNeighbor');
+
+    const group = analyzeLongestPath(ring, 2).groups[0];
+
+    expect(group.meta?.depth).toBe(ids.length - 1);
+    expect(new Set(group.nodeIds).size).toBe(ids.length);
+    group.nodeIds.slice(1).forEach((id, i) => expect(ring.hasEdge(group.nodeIds[i], id)).toBe(true));
+    expect(expansions.mock.calls.length).toBeLessThanOrEqual(3 * ids.length);
   });
 });
 

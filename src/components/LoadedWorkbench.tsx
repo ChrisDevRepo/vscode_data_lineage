@@ -458,11 +458,6 @@ export function GraphWorkbench({
     rebuild(trimmed, f, config, initialGraphMode === 'full', initialGraphMode);
   }, [config, rebuild]);
 
-  const targetModel = loaded?.model ?? desktop?.model;
-  useEffect(() => {
-    if (targetModel && targetModel !== model) installModel(targetModel);
-  }, [targetModel, model, installModel]);
-
   // A finished build sets `graph`, also with nothing to draw; a running or failed one leaves none.
   useEffect(() => {
     if (!desktop || !model || model !== desktop.model || !graph) return;
@@ -516,6 +511,13 @@ export function GraphWorkbench({
     setAnalysisMode(null);
     endTrace();
   }, [clearPendingAiPreviewSave, endTrace]);
+
+  const targetModel = loaded?.model ?? desktop?.model;
+  useEffect(() => {
+    if (!targetModel || targetModel === model) return;
+    if (model) resetScopedModes();
+    installModel(targetModel);
+  }, [targetModel, model, installModel, resetScopedModes]);
 
   /** Re-runs the load behind the current graph so a reload-class setting takes effect. */
   const reloadSourceRef = useRef<() => void>(() => {});

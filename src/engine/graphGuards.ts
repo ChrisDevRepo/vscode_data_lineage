@@ -57,6 +57,7 @@ export function directedScopeReachable(
   scope: ReadonlySet<string>,
   removed: ReadonlySet<string>,
 ): Set<string> {
+  if (!graph.hasNode(startId)) return new Set();
   const found = new Set<string>();
   bfsFromNode(graph, startId, id => {
     if (!scope.has(id) || removed.has(id)) return true;
@@ -79,6 +80,8 @@ export interface RemovalContext {
   visited: ReadonlySet<string>;
   /** Explicit permitted legs; a zero-depth side must be omitted by its caller. */
   sides: ReadonlyArray<RemovalSide>;
+  /** What one leg may pass through when it is less than `scope`; a leg left out walks `scope`. */
+  legScopes?: Partial<Record<RemovalSide, ReadonlySet<string>>>;
 }
 
 /** Directed support and the open nodes removed by one atomic pruning proposal. */
@@ -113,8 +116,9 @@ export function analyzeRemoval(graph: Graph, context: RemovalContext): RemovalAn
   const before = new Set<string>([originId]);
   const after = new Set<string>([originId]);
   for (const side of new Set(sides)) {
-    for (const id of directedScopeReachable(graph, originId, side, scope, removedBefore)) before.add(id);
-    for (const id of directedScopeReachable(graph, originId, side, scope, removedAfter)) after.add(id);
+    const leg = context.legScopes?.[side] ?? scope;
+    for (const id of directedScopeReachable(graph, originId, side, leg, removedBefore)) before.add(id);
+    for (const id of directedScopeReachable(graph, originId, side, leg, removedAfter)) after.add(id);
   }
   const cutIds = [...before].filter(id => !after.has(id) && !removedAfter.has(id) && !visited.has(id));
   return { before, after, cutIds };

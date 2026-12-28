@@ -1673,12 +1673,26 @@ export class NavigationEngine {
     return { rules: rules.filter(rule => rule.count > 0), named };
   }
 
-  /** Applies the shared graph removal policy with this session's scope, visited nodes and legs. */
+  /**
+   * Applies the shared graph removal policy with this session's scope, visited nodes and legs.
+   * A leg passes only the nodes inside its own depth border, as the agenda does.
+   */
   private removalSupport(removedBefore: ReadonlySet<string>, removedAfter: ReadonlySet<string>): RemovalAnalysis {
+    const sides = this.allowedNoteSides();
+    const scope = [...this.scopeNodeIds];
+    const legScopes = Object.fromEntries(sides.map(side =>
+      [side, new Set(scope.filter(id => this.sidesInsideBorder(id, sides).includes(side)))]));
     return analyzeRemoval(this.graph, {
       originId: this.originNodeId ?? '', scope: this.scopeNodeIds, removedBefore, removedAfter,
-      visited: this.visited, currentNodeId: this.currentFocusNodeId ?? undefined, sides: this.allowedNoteSides(),
+      visited: this.visited, currentNodeId: this.currentFocusNodeId ?? undefined, sides, legScopes,
     });
+  }
+
+  /** The `allowed` sides whose depth border holds `nodeId`; the origin is on all of them. */
+  private sidesInsideBorder(nodeId: string, allowed: ReadonlyArray<'upstream' | 'downstream'>): ReadonlyArray<'upstream' | 'downstream'> {
+    return nodeId === this.originNodeId
+      ? allowed
+      : allowed.filter(side => (this.directedDepthsFor(nodeId)?.[side] ?? NaN) <= this.depthLimits[side]);
   }
 
   /**
@@ -2769,11 +2783,8 @@ export class NavigationEngine {
    */
   private noteWalk(nodeId: string, allowed: ReadonlyArray<'upstream' | 'downstream'>, reversed: boolean): string[] {
     if (!this.graph.hasNode(nodeId)) return [];
-    const sidesOf = (id: string) => (id === this.originNodeId
-      ? allowed
-      : allowed.filter(side => (this.directedDepthsFor(id)?.[side] ?? NaN) <= this.depthLimits[side]));
     const out = new Set<string>();
-    for (const side of sidesOf(nodeId)) {
+    for (const side of this.sidesInsideBorder(nodeId, allowed)) {
       const followsInNeighbors = reversed ? side === 'downstream' : side === 'upstream';
       const step = (id: string) => (followsInNeighbors ? this.graph.inNeighbors(id) : this.graph.outNeighbors(id));
       const carriers = new Set<string>();
@@ -2787,7 +2798,7 @@ export class NavigationEngine {
         if (queued || id === this.originNodeId || SCRIPT_TYPES.has(node.type)) {
           const unfinished = queued
             || (this.scopeNodeIds.has(id) && !this.visited.has(id) && !this.removedSet.has(id));
-          if (unfinished && sidesOf(id).includes(side)) out.add(id);
+          if (unfinished && this.sidesInsideBorder(id, allowed).includes(side)) out.add(id);
           continue;
         }
         if (carriers.has(id) || this.removedSet.has(id)) continue;

@@ -193,29 +193,13 @@ function walkComponent(graph: Graph, members: readonly string[], entry: string, 
   return bidirectional(graph, entry, exit) ?? [entry];
 }
 
-/**
- * Distances from `entry` to every member (`dist`) and the walk to the farthest one (`tail`). One
- * BFS plus one search, linear in the component. Ties keep the first member in `members` order.
- */
-function walkFromEntry(graph: Graph, members: readonly string[], entry: string): { dist: Map<string, number>; tail: string[] } {
-  if (members.length === 1) return { dist: new Map([[entry, 0]]), tail: [entry] };
-  const memberIds = new Set(members);
-  const dist = new Map<string, number>();
+/** Calls `visit` with the distance from `entry` to each member; the walk stays inside the SCC. */
+function walkMembers(graph: Graph, members: ReadonlySet<string>, entry: string, visit: (member: string, depth: number) => void): void {
+  if (members.size === 1) return visit(entry, 0);
   bfsFromNode(graph, entry, (node, _attributes, depth) => {
-    if (!memberIds.has(node)) return true;
-    dist.set(node, depth);
+    if (!members.has(node)) return true;
+    visit(node, depth);
   }, { mode: 'outbound' });
-  let exit = entry;
-  let best = 0;
-  for (const member of members) {
-    if (member === entry) continue;
-    const memberDist = dist.get(member);
-    if (memberDist !== undefined && memberDist > best) {
-      best = memberDist;
-      exit = member;
-    }
-  }
-  return { dist, tail: walkComponent(graph, members, entry, exit) };
 }
 
 /** One `(component, realized entry node)` state of the chain DP. */
@@ -225,55 +209,84 @@ interface ChainState {
   entry: string;
 }
 
-/** The best chain reachable from one {@link ChainState}, valued in real node counts. */
-interface ChainValue {
-  /** Real objects on the chain from this state to its far end, this component's own included. */
-  nodes: number;
+/** The path of one {@link ChainState} inside its component. */
+interface ChainStep {
   /** Node ids this component contributes, in chain order. */
   segment: string[];
   /** Where the chain continues, or `null` when it ends inside this component. */
   next: ChainState | null;
 }
 
+/** Real objects on the longest chain from each `(component, entry)` state, its own included. */
+type ChainLengths = Map<number, Map<string, number>>;
+
 /**
- * Longest chain from every `(component, entry)` state, in real node counts. Counting one hop per
- * component would undercount branches through multi-node SCCs. Successors resolve first (reverse
- * Kahn order), which is exact because the condensation is acyclic.
+ * Longest chain length from every `(component, entry)` state, in real node counts. Counting one
+ * hop per component would undercount branches through multi-node SCCs. Successors resolve first
+ * (reverse Kahn order), which is exact because the condensation is acyclic. A root is solved only
+ * as far as its first best entry, the one its chain starts at.
  */
-function solveChains(graph: Graph, condensation: Condensation, order: readonly number[]): Map<number, Map<string, ChainValue>> {
-  const { components, successors, entriesOf } = condensation;
-  const best = new Map<number, Map<string, ChainValue>>();
+function solveChains(graph: Graph, condensation: Condensation, order: readonly number[]): ChainLengths {
+  const { components, successors, inDegree, entriesOf } = condensation;
+  const best: ChainLengths = new Map();
 
   for (let i = order.length - 1; i >= 0; i--) {
     const component = order[i];
-    const members = components[component];
-    const byEntry = new Map<string, ChainValue>();
-    for (const entry of entriesOf[component]) {
-      const { dist, tail } = walkFromEntry(graph, members, entry);
-      let nodes = tail.length;
-      let exit: string | null = null;
-      let next: ChainState | null = null;
-      for (const [to, pairs] of successors.get(component) ?? []) {
-        const nextBest = best.get(to);
-        if (!nextBest) continue;
-        for (const [edgeTail, edgeHead] of pairs) {
-          const hop = dist.get(edgeTail);
-          if (hop === undefined) continue;
-          const nextValue = nextBest.get(edgeHead);
-          if (!nextValue) continue;
-          const candidate = hop + 1 + nextValue.nodes;
-          if (candidate > nodes) {
-            nodes = candidate;
-            exit = edgeTail;
-            next = { component: to, entry: edgeHead };
-          }
-        }
+    const members = new Set(components[component]);
+    const beyond = new Map<string, number>();
+    let longestBeyond = 0;
+    for (const [to, pairs] of successors.get(component) ?? []) {
+      for (const [edgeTail, edgeHead] of pairs) {
+        const nodes = best.get(to)!.get(edgeHead)!;
+        if (nodes > (beyond.get(edgeTail) ?? 0)) beyond.set(edgeTail, nodes);
+        longestBeyond = Math.max(longestBeyond, nodes);
       }
-      byEntry.set(entry, {
-        nodes,
-        segment: exit === null ? tail : walkComponent(graph, members, entry, exit),
-        next,
+    }
+    if (inDegree[component] === 0 && beyond.size === 1 && members.size > 1) {
+      // One inbound walk gives every distance to the only exit. If that path beats even
+      // a chain visiting the entire component, the best entry must use the exit.
+      const exit = beyond.keys().next().value!;
+      const lengths = new Map<string, number>();
+      let longest = 0;
+      bfsFromNode(graph, exit, (member, _attributes, depth) => {
+        if (!members.has(member)) return true;
+        const nodes = depth + 1 + longestBeyond;
+        lengths.set(member, nodes);
+        longest = Math.max(longest, nodes);
+      }, { mode: 'inbound' });
+      if (longest > members.size) {
+        const winner = entriesOf[component].find(entry => lengths.get(entry) === longest)!;
+        best.set(component, new Map([[winner, longest]]));
+        continue;
+      }
+    }
+    const lengthFrom = (entry: string) => {
+      let nodes = 0;
+      walkMembers(graph, members, entry, (member, depth) => {
+        nodes = Math.max(nodes, depth + 1 + (beyond.get(member) ?? 0));
       });
+      return nodes;
+    };
+    const byEntry = new Map<string, number>();
+    const bound = new Map<string, number>();
+    let longest = 0;
+    for (const entry of entriesOf[component]) {
+      if ((bound.get(entry) ?? Infinity) <= longest) continue;
+      const nodes = lengthFrom(entry);
+      byEntry.set(entry, nodes);
+      if (inDegree[component] !== 0) continue;
+      longest = Math.max(longest, nodes);
+      if (longest === members.size + longestBeyond) break;
+      if (bound.size === 0) {
+        // Every member can reach every exit via a pivot. Distance to the pivot plus its best
+        // continuation bounds the entry's result. A busy pivot gives tight bounds on hubs.
+        const pivot = components[component].reduce((a, b) => graph.inDegree(a) >= graph.inDegree(b) ? a : b);
+        const length = pivot === entry ? nodes : lengthFrom(pivot);
+        bfsFromNode(graph, pivot, (node, _attributes, depth) => {
+          if (!members.has(node)) return true;
+          bound.set(node, depth + length);
+        }, { mode: 'inbound' });
+      }
     }
     best.set(component, byEntry);
   }
@@ -281,14 +294,52 @@ function solveChains(graph: Graph, condensation: Condensation, order: readonly n
   return best;
 }
 
-/** Expands the chain a state won into an ordered list of real node ids. */
-function expandChain(best: Map<number, Map<string, ChainValue>>, root: ChainState): string[] {
+/**
+ * Path of one state: to the first bridge that gives its length, else to the farthest member. Ties
+ * keep the first member in `members` order and the first bridge in edge order.
+ */
+function chainStep(graph: Graph, condensation: Condensation, best: ChainLengths, { component, entry }: ChainState): ChainStep {
+  const members = condensation.components[component];
+  const dist = new Map<string, number>();
+  walkMembers(graph, new Set(members), entry, (member, depth) => dist.set(member, depth));
+  let exit = entry;
+  let farthest = 0;
+  for (const member of members) {
+    if (dist.get(member)! > farthest) {
+      farthest = dist.get(member)!;
+      exit = member;
+    }
+  }
+  let nodes = farthest + 1;
+  let next: ChainState | null = null;
+  for (const [to, pairs] of condensation.successors.get(component) ?? []) {
+    for (const [edgeTail, edgeHead] of pairs) {
+      const candidate = dist.get(edgeTail)! + 1 + best.get(to)!.get(edgeHead)!;
+      if (candidate > nodes) {
+        nodes = candidate;
+        exit = edgeTail;
+        next = { component: to, entry: edgeHead };
+      }
+    }
+  }
+  return { segment: walkComponent(graph, members, entry, exit), next };
+}
+
+/**
+ * Expands the chain a state won into an ordered list of real node ids. `steps` is shared between
+ * chains; an entry node belongs to one component, so its id names the state.
+ */
+function expandChain(graph: Graph, condensation: Condensation, best: ChainLengths, steps: Map<string, ChainStep>, root: ChainState): string[] {
   const chain: string[] = [];
   let state: ChainState | null = root;
   while (state !== null) {
-    const value: ChainValue = best.get(state.component)!.get(state.entry)!;
-    chain.push(...value.segment);
-    state = value.next;
+    let step: ChainStep | undefined = steps.get(state.entry);
+    if (!step) {
+      step = chainStep(graph, condensation, best, state);
+      steps.set(state.entry, step);
+    }
+    chain.push(...step.segment);
+    state = step.next;
   }
   return chain;
 }
@@ -316,18 +367,19 @@ export function analyzeLongestPath(graph: Graph, minNodes = 5, maxChains: number
   const best = solveChains(graph, condensation, order);
   const roots = order.filter((component) => inDegree[component] === 0);
   const expandedChains: string[][] = [];
+  const steps = new Map<string, ChainStep>();
   for (const root of roots) {
     const byEntry = best.get(root);
     if (!byEntry) continue;
     let winner: string | null = null;
     let bestNodes = -1;
-    for (const [entry, value] of byEntry) {
-      if (value.nodes > bestNodes) {
-        bestNodes = value.nodes;
+    for (const [entry, nodes] of byEntry) {
+      if (nodes > bestNodes) {
+        bestNodes = nodes;
         winner = entry;
       }
     }
-    if (winner) expandedChains.push(expandChain(best, { component: root, entry: winner }));
+    if (winner) expandedChains.push(expandChain(graph, condensation, best, steps, { component: root, entry: winner }));
   }
   expandedChains.sort((a, b) => b.length - a.length);
 

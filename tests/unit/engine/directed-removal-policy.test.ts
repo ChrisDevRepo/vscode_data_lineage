@@ -111,6 +111,24 @@ describe('shared directed removal policy', () => {
 });
 
 describe('neighbor prune votes', () => {
+  it.each(['view', 'table'] as const)('cuts what only the pruned object led to, not kept by a route past a leg border (%s)', (type) => {
+    // O→P→N→X→O, upstream 1 = {X}, downstream 2 = {P, N}: N←X←O is upstream depth 2.
+    const { model, graph } = buildModel({ origin: 'dbo.o', nodes: [...'opnx'].map(n => ({ id: `dbo.${n}`, type: n === 'n' ? type : 'view', columns: [] })),
+      edges: ['op', 'pn', 'nx', 'xo'].map(([s, t]) => ({ source: `dbo.${s}`, target: `dbo.${t}`, type: 'body' })) });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    engine.init({ origin: 'dbo.o', question: 'q', analysisMode: 'bb', direction: 'bidirectional',
+      depthIntent: { upstream: { levels: 1, exactness: 'exact' }, downstream: { levels: 2, exactness: 'exact' } } });
+    const hops: string[] = [];
+    for (let focus = engine.getHopContext().focus_node; focus; focus = engine.getHopContext().focus_node) {
+      hops.push(String(focus.id));
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }],
+        ...(focus.id === 'dbo.o' && { prune_neighbors: [{ id: 'dbo.p' }] }) })).toMatchObject({ ok: true });
+    }
+    expect(hops).toEqual(['dbo.o', 'dbo.x']);
+    expect([...engine.toJSON().removedSet].sort()).toEqual(['dbo.n', 'dbo.p']);
+    expect(engine.getResult().fullNodes.map(node => node.id).sort()).toEqual(['dbo.o', 'dbo.x']);
+  });
+
   it('resolves at the end of the walk when the other sender lies behind the voted object', () => {
     // `c` and `d` feed each other: `d` sends to `c`, yet is never dispatched while `c` waits.
     const { model, graph } = buildModel({ origin: 'dbo.a', nodes: [...'abcd'].map(n => ({ id: `dbo.${n}`, type: 'view', columns: [] })),
