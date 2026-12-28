@@ -136,6 +136,12 @@ function createPurifier(keepSectionIds: boolean, links: RegExp): DOMPurifyInstan
 /** The sanitizers, created on first use: with or without section ids, with or without web links. */
 const purifiers: Record<string, DOMPurifyInstance> = {};
 
+/** The description for a Markdown viewer that would load its images and run its HTML. */
+export function withoutEmbeds(description: string): string {
+  return marked.lexer(description).map(token => (token.type === 'code' && token.codeBlockStyle !== 'indented' ? token.raw
+    : token.raw.replaceAll('![', '&#33;[').replace(/<(?!\/?small>)(?=[a-z/!?])/gi, '&lt;'))).join('');
+}
+
 /**
  * Renders an engine-assembled AI description to sanitized HTML. Math uses `$…$` and `$$…$$`,
  * with surrounding-character guards that exclude prose amounts. Unparseable expressions display

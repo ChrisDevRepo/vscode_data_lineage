@@ -1,4 +1,5 @@
 import { redactCredentialLiterals } from '../../utils/redact';
+import { ModelPortError } from '../model/modelPort';
 
 const FORBIDDEN_KEY = /(?:^|_)(?:authorization|api_?key|subscription_?key|credential|password|secret|private_?key|(?:request|response)_?headers?|headers?|endpoint|base_?url|uri|access_?token|refresh_?token|auth_?token|id_?token|session_?token|set_?cookie|cookie)$/i;
 const SECRET_ENV_KEY = /(?:^|_)(?:api|api_?key|secret|password|token|credential)$/i;
@@ -86,7 +87,7 @@ export function runtimeSecurityFromEnvironment(
           && (name === 'LANGCHAIN_TRACING' || value.toLowerCase() === 'true');
       });
       if (enabled.length > 0) {
-        throw new Error(
+        throw new ModelPortError('invalid_request',
           `External LangChain tracing is not supported by Data Lineage; unset ${enabled.join(', ')}.`,
         );
       }

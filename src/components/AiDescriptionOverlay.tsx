@@ -5,7 +5,7 @@ import 'katex/dist/katex.min.css';
 import { Tooltip } from './ui/Tooltip';
 import { useMenuDropdown } from '../hooks/useDropdown';
 import { useHost } from '../contexts/HostContext';
-import { AI_SECTION_ID_PREFIX, renderAiMarkdown } from './markdown/renderAiMarkdown';
+import { AI_SECTION_ID_PREFIX, renderAiMarkdown, withoutEmbeds } from './markdown/renderAiMarkdown';
 import { useMarkdownLinks } from './markdown/useMarkdownLinks';
 import { useSqlColorizing } from './markdown/useSqlColorizing';
 import { ShortcutContext } from '../hooks/useKeyboardShortcut';
@@ -167,7 +167,7 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
   }
 
   function handleReport() {
-    host.post({ type: 'ai-report', markdown: description });
+    host.post({ type: 'ai-report', markdown: withoutEmbeds(description) });
   }
 
   function handleSectionChip(n: number) {

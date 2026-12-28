@@ -62,7 +62,7 @@ describe('AgentRuntime LangSmith egress boundary', () => {
     });
 
     await expect(runtime.run('SECRET-PROMPT-MUST-STAY-LOCAL')).resolves.toBe('error');
-    expect(runtime.lastFailureDetail?.turnStop).toMatchObject({ source: 'internal', diagnostic: {
+    expect(runtime.lastFailureDetail?.turnStop).toMatchObject({ source: 'internal', detail: expect.stringContaining('unset LANG'), diagnostic: {
       message: expect.stringContaining('External LangChain tracing is not supported by Data Lineage'),
     } });
 

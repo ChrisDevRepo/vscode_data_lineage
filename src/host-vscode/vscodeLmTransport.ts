@@ -84,13 +84,15 @@ function isCopilotAuto(model: { readonly vendor: string; readonly id: string }):
 }
 
 /**
- * Vendors declared in `contributes.languageModelChatProviders` by installed extensions. `vscode.lm`
- * has no vendor listing, and VS Code requires the declaration for every registered provider.
+ * Vendors declared in `contributes.languageModelChatProviders` (`languageModels` before VS Code
+ * 1.104) by installed extensions. `vscode.lm` has no vendor listing, and VS Code requires the
+ * declaration for every registered provider.
  */
 function declaredVendors(): string[] {
   const vendors = vscode.extensions.all.flatMap((extension) => {
-    const providers: unknown = isRecord(extension.packageJSON) && isRecord(extension.packageJSON.contributes) ? extension.packageJSON.contributes.languageModelChatProviders : undefined;
-    return Array.isArray(providers) ? providers.flatMap((provider: unknown) => (isRecord(provider) && typeof provider.vendor === 'string' ? [provider.vendor] : [])) : [];
+    const contributes: unknown = isRecord(extension.packageJSON) ? extension.packageJSON.contributes : undefined;
+    const providers: unknown[] = isRecord(contributes) ? [contributes.languageModelChatProviders, contributes.languageModels].flat() : [];
+    return providers.flatMap((provider) => (isRecord(provider) && typeof provider.vendor === 'string' ? [provider.vendor] : []));
   });
   return [...new Set(vendors)].filter((vendor) => vendor !== AGENT_HOST_VENDOR);
 }
