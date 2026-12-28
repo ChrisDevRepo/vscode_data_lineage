@@ -75,7 +75,7 @@ function HoverBadge({ label, count, widthClass, children }: {
           <div
             ref={refs.setFloating}
             style={floatingStyles}
-            className={`z-50 ${widthClass} rounded-sm shadow-lg py-1.5 px-2 text-xs ln-popover`}
+            className={`z-50 ${widthClass} rounded-sm shadow-lg py-1.5 px-2 text-xs max-h-[50vh] overflow-y-auto ln-popover`}
             {...getFloatingProps()}
           >
             {children}

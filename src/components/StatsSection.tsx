@@ -190,10 +190,9 @@ function StatsResults({ stats, mode }: {
   }, []);
 
   const toggleAll = useCallback(() => {
-    const next = !expandedAll;
-    setExpandedAll(next);
-    if (next) setExpandedCols(new Set());
-  }, [expandedAll]);
+    setExpandedAll(prev => !prev);
+    setExpandedCols(new Set());
+  }, []);
 
   const { profiled, skipped } = useMemo(() => {
     const p: IndexedCol[] = [];

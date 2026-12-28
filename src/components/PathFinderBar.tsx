@@ -133,7 +133,7 @@ export const PathFinderBar = memo(function PathFinderBar({
           )}
         </div>
 
-        {pathResult && pathResult.found && (
+        {pathResult?.found && !noConnection && (
           <span className="text-xs ln-text-muted shrink-0">
             <span className="font-bold">{pathResult.nodeCount} nodes · {pathResult.edgeCount} edges</span>
           </span>
