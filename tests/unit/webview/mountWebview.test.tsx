@@ -6,6 +6,7 @@
 import { act, useContext } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LoadedWorkbench } from '../../../src/components/LoadedWorkbench';
 import { mountWebview } from '../../../src/webview/mountWebview';
 import { HostContext, useHost } from '../../../src/contexts/HostContext';
 import { ShortcutContext } from '../../../src/hooks/useKeyboardShortcut';
@@ -62,8 +63,7 @@ afterEach(() => {
 });
 
 describe('mountWebview', () => {
-  it('gives a directly mounted workbench the shared theme scope', async () => {
-    const { LoadedWorkbench } = await import('../../../src/components/LoadedWorkbench');
+  it('gives a directly mounted workbench the shared theme scope', () => {
     const model = { nodes: [], edges: [], schemas: [], neighborIndex: {}, catalog: {} };
     const html = renderToString(<LoadedWorkbench host={transport()} sessionKey="viewer" sourceId="source"
       revision="1" sourceName="Orders" model={model} config={DEFAULT_CONFIG} />);
