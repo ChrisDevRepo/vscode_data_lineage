@@ -37,7 +37,7 @@ const PREFIXED_CREDENTIALS: readonly RegExp[] = [
 ];
 
 /** Looser provider keys (`api-`, `sk_`). Too loose for the trace refusal: redactSecrets only. */
-const PREFIXED_KEY_LOOSE = /\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi;
+const PREFIXED_KEY_LOOSE = /('(?:\w+\.)+(?:sk|key|api)[-_][A-Za-z0-9]{8,}')|\b(?:sk|key|api)[-_][A-Za-z0-9]{8,}\b/gi;
 
 /** Compiled once: {@link redactSecrets} runs on every bridge log line. */
 const KEY_EQUALS_VALUE = new RegExp(String.raw`\b(${SECRET_KEY})\s*=\s*${NOT_REDACTED_YET}${SECRET_VALUE}`, 'gi');
@@ -80,8 +80,13 @@ export function redactCredentialLiterals(text: string): string {
  * line up to the next `;`, error text included.
  */
 export function redactSecrets(text: string): string {
+  return redactFilePathSecrets(text).replace(PREFIXED_KEY_LOOSE, (_match, sqlName: string | undefined) => sqlName ?? '[token removed]');
+}
+
+/** Path components can be ordinary identifiers like api_customers. Strong literals and explicitly
+ * labelled secrets still need redaction before an external path is stored in the model. */
+export function redactFilePathSecrets(text: string): string {
   return redactCredentialLiterals(redactUrlUserinfo(text))
-    .replace(PREFIXED_KEY_LOOSE, '[token removed]')
     .replace(/(\bAuthorization["']?\s*:\s*["']?Basic\s+)[\w+/=-]{8,}/gi, '$1[token removed]')
     .replace(COOKIE_HEADER, '$1: [removed]')
     .replace(KEY_EQUALS_VALUE, '$1=[removed]')

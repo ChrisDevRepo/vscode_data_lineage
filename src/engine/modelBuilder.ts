@@ -21,7 +21,7 @@ import {
 import { parseSqlBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
 import { quoteIdentifier, stripBrackets, schemaKey } from '../utils/sql';
 import { sanitizeForLog, type Logger } from '../utils/log';
-import { redactSecrets } from '../utils/redact';
+import { redactFilePathSecrets, redactSecrets } from '../utils/redact';
 import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
 import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
 import type { NameUse } from './shared/sqlReader';
@@ -595,13 +595,13 @@ function azureContainer({ protocol, username, host }: URL): boolean {
 const AZURE_STORAGE_CONTAINER_PREFIX = /^((?:abfs|abfss|wasb|wasbs):\/\/[^/?#\s:@]+@)/i;
 
 /** Applies secret redaction to a URL piece, decoding percent-escapes when that exposes a secret. */
-function redactUrlText(text: string): string {
-  const direct = redactSecrets(text);
+function redactUrlText(text: string, redact = redactSecrets): string {
+  const direct = redact(text);
   if (direct !== text) return direct;
   try {
     const decoded = decodeURIComponent(text);
     if (decoded !== text) {
-      const redacted = redactSecrets(decoded);
+      const redacted = redact(decoded);
       if (redacted !== decoded) return redacted;
     }
   } catch {
@@ -628,7 +628,7 @@ function redactFragment(hash: string): string {
  * Strips URL userinfo (keeping Azure `container@account` when there is no password) and redacts
  * secrets in query, path and fragment before storage.
  */
-function sanitizeExternalUrl(url: string): string {
+function sanitizeExternalUrl(url: string, redactPath = redactFilePathSecrets): string {
   if (URL.canParse(url)) {
     const parsed = new URL(url);
     const keepContainer = parsed.password === '' && (AZURE_STORAGE_SCHEMES.has(parsed.protocol) || azureContainer(parsed));
@@ -651,17 +651,17 @@ function sanitizeExternalUrl(url: string): string {
     const serialized = parsed.toString();
     const tail = parsed.pathname + parsed.search + parsed.hash;
     const authority = serialized.slice(0, serialized.length - tail.length);
-    const safePath = parsed.pathname.split('/').map(redactUrlText).join('/');
+    const safePath = parsed.pathname.split('/').map(segment => redactUrlText(segment, redactPath)).join('/');
     const safeHash = parsed.hash ? redactFragment(parsed.hash) : '';
     const safe = `${authority}${safePath}${parsed.search}${safeHash}`;
     // With nothing cut, the text stays as the SQL writes it, not as the URL type spells it.
-    return safe === new URL(url).toString() && redactSecrets(url) === url ? url : safe;
+    return safe === new URL(url).toString() && redactPath(url) === url ? url : safe;
   }
   const containerMatch = AZURE_STORAGE_CONTAINER_PREFIX.exec(url);
   if (containerMatch) {
-    return containerMatch[1] + redactSecrets(url.slice(containerMatch[1].length));
+    return containerMatch[1] + redactPath(url.slice(containerMatch[1].length));
   }
-  return redactSecrets(url);
+  return redactPath(url);
 }
 
 /** Extracts the last path segment of a URL, capped at `maxLen` characters. */
@@ -677,14 +677,20 @@ function lastUrlSegment(url: string, maxLen = 40): string {
  * is checked afterwards by {@link checkObjectLimit} in `modelFilters.ts`.
  */
 function linkFile(module: LineageNode, { url }: ExternalRef, ctx: LinkContext): void {
-  const safeUrl = sanitizeExternalUrl(url), id = externalFileId(safeUrl);
+  const safeUrl = sanitizeExternalUrl(url);
+  // A folder may look like a credential assignment (token=daily). Preserve its identity only in
+  // the file hash. Userinfo, query and fragment credentials must never distinguish files.
+  const path = URL.canParse(url) ? new URL(url).pathname : url.split(/[?#]/, 1)[0].replace(/^\w+:\/\/[^/]+/, '');
+  const hiddenPath = path.split('/').some(segment => redactUrlText(segment, redactFilePathSecrets) !== segment);
+  const id = externalFileId(hiddenPath ? JSON.stringify([safeUrl, path]) : safeUrl);
   const file: LineageNode = ctx.nodes.get(id) ?? {
     id, schema: '', name: lastUrlSegment(safeUrl), fullName: id, type: 'external',
     externalType: 'file', externalUrl: safeUrl,
   };
   ctx.nodes.set(id, file);
-  if (safeUrl !== url) {
-    const aliases = [externalFileId(url), legacyExternalFileId(url)];
+  const oldUrl = sanitizeExternalUrl(url, redactSecrets);
+  if (safeUrl !== url || oldUrl !== safeUrl) {
+    const aliases = [externalFileId(url), legacyExternalFileId(url), externalFileId(oldUrl), legacyExternalFileId(oldUrl)].filter(alias => alias !== id);
     file.externalFileIdAliases = [...new Set([...file.externalFileIdAliases ?? [], ...aliases])];
   }
   addEdge(ctx, id, module.id);

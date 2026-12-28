@@ -106,6 +106,11 @@ describe('Logger redaction', () => {
   });
 
   it('redacts escaped quotes, URL passwords containing @, and Cookie headers', () => {
+    for (const message of [
+      "Invalid object name 'dbo.api_customers'.",
+      "Could not find stored procedure 'dbo.api_customers'.",
+      "Cannot find the object 'dbo.api_customers', because it does not exist.",
+    ]) expect(redactSecrets(message)).toBe(message);
     expect(redactSecrets('password: "abc\\"def123"')).toBe('password: [removed]');
     expect(redactSecrets("client_secret: 'it\\'sMySecret'")).toBe('client_secret: [removed]');
     const urlOut = redactSecrets('https://user:p@ssw0rd123@db.example.com/path');
