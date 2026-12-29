@@ -49,7 +49,7 @@ const required = [
   'images/logo.png',
   'THIRD_PARTY_NOTICES.md',
   ...bundles,
-  ...listTree('dist').filter((file) => !/\.(?:map|ttf)$/iu.test(file)),
+  ...listTree('dist').filter((file) => !/\.map$|KaTeX_[^/]*\.ttf$/iu.test(file)),
   ...listTree('assets'),
 ];
 
@@ -61,7 +61,7 @@ const forbidden = [
   { pattern: /^(?:components\.json|knip\.jsonc|\.vscode-test[^/]*\.mjs|tsconfig[^/]*\.json|(?:eslint|esbuild|vite|vitest)\.config\.[mc]?[jt]s)$/u, label: 'development configuration' },
   { pattern: /^(?:\.env(?:\..*)?|[^/]*\.dacpac)$/iu, label: 'environment file or root-level dacpac' },
   { pattern: /(?:^|\/)(?:[^/]*internal[^/]*|debug[^/]*\.txt|evidence)(?:\/|$)/iu, label: 'debug dump, evidence or internal-named path' },
-  { pattern: /\.(?:map|ttf|tmp|log|vsix)$/iu, label: 'source map, TTF font, scratch, log or .vsix file' },
+  { pattern: /\.(?:map|tmp|log|vsix)$|KaTeX_[^/]*\.ttf$/iu, label: 'source map, KaTeX TTF font, scratch, log or .vsix file' },
 ];
 
 const missing = required.filter((file) => !files.includes(file));

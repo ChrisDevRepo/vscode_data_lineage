@@ -11,6 +11,9 @@ licenses under which it was received are set out in full below.
 [microsoft/vscode](https://github.com/microsoft/vscode)
 (`src/vs/workbench/contrib/markdown/common/markedKatexExtension.ts`), itself derived from
 [marked-katex-extension](https://github.com/UziTech/marked-katex-extension).
+`src/host-vscode/modelLineage.ts` is adapted from
+`src/vs/workbench/contrib/chat/browser/widget/input/modelPicker/modelPickerLineage.ts` of the same
+repository.
 
 ```
 MIT License
@@ -35,6 +38,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## Codicons — CC BY 4.0
+
+The icon font `codicon.ttf` comes unmodified with `monaco-editor`:
+[microsoft/vscode-codicons](https://github.com/microsoft/vscode-codicons), copyright Microsoft
+Corporation, licensed under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/legalcode).
 
 ---
 

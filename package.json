@@ -71,6 +71,7 @@
     "out/regexSearch.worker.js",
     "dist/index.html",
     "dist/assets/*.{js,css,woff,woff2}",
+    "dist/assets/codicon.ttf",
     "assets/*.{yaml,dacpac}",
     "images/icon.{png,svg}",
     "images/logo.png",

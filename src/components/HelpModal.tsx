@@ -135,7 +135,7 @@ function TabOverview({ content, bookmarksEnabled, drawioExport, detailEnabled }:
             icon="m11.25 11.25.041-.02a.75.75 0 0 1 1.063.852l-.708 2.836a.75.75 0 0 0 1.063.853l.041-.021M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-3.75h.008v.008H12V8.25Z"
             title="Node Details"
             desc={"Right-click an object and choose Show Details for connections and unresolved references." +
-              (detailEnabled ? " Use Show DDL or Show Table Details to inspect available SQL or columns." : "")}
+              (detailEnabled ? " Use Show DDL or Show Table Details to inspect available SQL or columns. Press Ctrl+F (⌘F on a Mac) in the SQL to search in it." : "")}
           />
           {drawioExport && (
             <FeatureCard

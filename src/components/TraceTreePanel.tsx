@@ -5,6 +5,7 @@ import type { ObjectType } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
 import { SidePanel } from './SidePanel';
 import { TraceIcon } from './ui/TraceIcon';
+import { FindIcon } from './ui/FindIcon';
 import { Tooltip } from './ui/Tooltip';
 
 /** Display metadata for one tree row, resolved from the canvas node lists. @internal */
@@ -129,12 +130,6 @@ const ExpandAllIcon = (
 const CollapseAllIcon = (
   <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
     <path strokeLinecap="round" strokeLinejoin="round" d="M8 5l4 4 4-4M8 19l4-4 4 4" />
-  </svg>
-);
-
-const FindIcon = (
-  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
-    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.2-5.2M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z" />
   </svg>
 );
 
@@ -584,7 +579,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
                 className="ln-btn-icon w-5 h-5 flex items-center justify-center rounded-sm"
                 onClick={() => (findOpen ? closeFind() : setFindOpen(true))}
               >
-                {FindIcon}
+                <FindIcon />
               </button>
             </Tooltip>
             <Tooltip content="Expand all" asChild>

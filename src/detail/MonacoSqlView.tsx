@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import Editor, { loader, type BeforeMount } from '@monaco-editor/react';
 import * as monacoEditor from 'monaco-editor/editor/editor.api';
 import 'monaco-editor/languages/definitions/sql/register';
+import 'monaco-editor/features/codicon/register';
+import 'monaco-editor/features/find/register';
 import 'monaco-editor/features/folding/register';
 import type * as Monaco from 'monaco-editor';
 import { DetailHeader } from '../components/DetailHeader';
+import { FindIcon } from '../components/ui/FindIcon';
+import { Tooltip } from '../components/ui/Tooltip';
 import type { LineageNode } from '../engine/types';
 import { getMonacoTheme, sqlThemes } from './monacoTheme';
 import { onThemeKindChange } from '../utils/themeKind';
 
-/** Configures the React loader with the core editor and SQL tokenizer only. */
+/** Configures the React loader with the core editor and the features imported above. */
 loader.config({ monaco: monacoEditor });
 
 /** Runs in Monaco's BeforeMount hook, when the theme service is available. */
@@ -57,6 +61,8 @@ export function MonacoSqlView({ node, findQuery, onClose }: MonacoSqlViewProps) 
       }))
     );
     if (matches.length > 0) {
+      // The find box opens with the selected text, so it walks these hits.
+      ed.setSelection(matches[0].range);
       ed.revealRangeInCenterIfOutsideViewport(matches[0].range);
     }
   }
@@ -86,6 +92,11 @@ export function MonacoSqlView({ node, findQuery, onClose }: MonacoSqlViewProps) 
     applyHighlights(ed, findQueryRef.current);
   }
 
+  function openFind() {
+    editorRef.current?.focus();
+    editorRef.current?.trigger('header', 'actions.find', null);
+  }
+
   const sql = node.bodyScript ?? `-- No SQL body available for ${node.fullName}`;
 
   return (
@@ -97,6 +108,13 @@ export function MonacoSqlView({ node, findQuery, onClose }: MonacoSqlViewProps) 
             {node.type.toUpperCase()}
           </span>
         </div>
+        <Tooltip content="Search in the SQL (⌘/Ctrl+F)" asChild>
+          <button type="button" onClick={openFind} aria-label="Search in the SQL"
+            className="opacity-60 hover:opacity-100 cursor-pointer shrink-0 ml-auto"
+            style={{ color: 'var(--ln-fg)', background: 'none', border: 'none', padding: 0 }}>
+            <FindIcon />
+          </button>
+        </Tooltip>
       </DetailHeader>
 
       <div style={{ flex: 1, minHeight: 0 }}>
@@ -107,6 +125,8 @@ export function MonacoSqlView({ node, findQuery, onClose }: MonacoSqlViewProps) 
           theme={`ln-sql-${monacoTheme}`}
           options={{
             readOnly: true,
+            // A text area has the focus, so the graph's single-key shortcuts leave its keys alone.
+            editContext: false,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             wordWrap: 'off',

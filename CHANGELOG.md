@@ -5,6 +5,7 @@
 ### Added
 - AI chat panel in the graph view: use your GitHub Copilot subscription there. It replaces `@lineage` and the `#lineage` tools, which are removed because Microsoft deprecated chat participants.
 - Your own AI models by API key: Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint. The setting `dataLineageViz.ai.provider` switches between Copilot and your own models.
+- Search in the SQL text of an object: <kbd>Ctrl</kbd>+<kbd>F</kbd> or the search button.
 
 ### Changed
 - Improved SQL parsing and redesigned custom parse rules (see `docs/PARSE_RULES.md`).
@@ -14,7 +15,7 @@
 ### Fixed
 - Lineage: optimized engine for more precise lineage results.
 - AI analysis: column traces, questions mixed up between chats or projects.
-- Database: import checks, paused Azure SQL databases.
+- Database: import checks, paused Azure SQL databases, connecting again after a failed sign-in. Errors show the original text and who sent it.
 - GUI: bookmarks, loading and cancelling, contrast, accessibility.
 
 ### Dependencies
