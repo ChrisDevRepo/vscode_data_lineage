@@ -401,7 +401,9 @@ function capabilitiesOf(
 }
 
 async function listAnthropic(credential: ApiKeyCredential, url: string | undefined, signal: AbortSignal | undefined): Promise<readonly ListedModel[]> {
-  const client = anthropicClient(credential.apiKey, { baseURL: withoutTrailingSlash(url ?? ANTHROPIC_BASE_URL) });
+  const client = anthropicClient(
+    credential.apiKey, keyedOptions(credential, withoutTrailingSlash(url ?? ANTHROPIC_BASE_URL)),
+  );
   const models: ListedModel[] = [];
   for await (const model of client.models.list({ limit: 1000 }, { signal })) {
     const maxOutputTokens = positiveInt(model.max_tokens);
@@ -419,7 +421,7 @@ async function listOpenAi(credential: ApiKeyCredential, url: string | undefined,
   const client = new OpenAI({
     ...NO_REDIRECT,
     apiKey: credential.apiKey,
-    baseURL: withoutTrailingSlash(url ?? OPENAI_BASE_URL),
+    ...keyedOptions(credential, withoutTrailingSlash(url ?? OPENAI_BASE_URL)),
     organization: null,
     project: null,
   });

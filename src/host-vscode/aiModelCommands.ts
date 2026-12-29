@@ -167,7 +167,9 @@ async function loadListing(state: WizardState, logger: Logger): Promise<readonly
   if (!listModels) return undefined;
   try {
     const listed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Loading models…' }, async () => (
-      listModels({ kind: 'api-key', apiKey: state.key! }, state.url || undefined, { logger })
+      listModels(
+        { kind: 'api-key', apiKey: state.key!, fetch: modelFetch }, state.url || undefined, { logger },
+      )
     ));
     if (listed) logger.info(`Listed ${lane} models: ${listed.length}`);
     return listed;

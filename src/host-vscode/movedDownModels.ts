@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { KeyValueStore } from '../ports';
 import type { Logger } from '../utils/log';
 import { errorMessage } from '../utils/errorMessage';
+import { modelFetch } from './modelFetch';
 
 /** `chatParticipantRegistry` in VS Code's `product.json`. */
 const CHAT_CONTROL_URL = 'https://main.vscode-cdn.net/extensions/chat.json';
@@ -19,8 +20,13 @@ const ChatControlSchema = z.object({ models: z.object({ free: PlanSchema, paid: 
 const SavedSchema = z.array(z.string()).catch([]);
 
 async function download(): Promise<string[]> {
-  const reply = await fetch(CHAT_CONTROL_URL, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
-  if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+  const reply = await modelFetch(CHAT_CONTROL_URL, {
+    signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error',
+  });
+  if (!reply.ok) {
+    await reply.body?.cancel();
+    throw new Error(`HTTP ${reply.status}`);
+  }
   const { models: { free, paid } } = ChatControlSchema.parse(await reply.json());
   const listed = [free, paid].flatMap((plan) => Object.entries(plan ?? {}));
   return [...new Set(listed.flatMap(([id, { demoted }]) => (demoted ? [id] : [])))].sort();
