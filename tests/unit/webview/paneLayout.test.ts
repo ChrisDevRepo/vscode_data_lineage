@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  STRIP_WIDTH, closePane, layoutPanes, openPane, resizePane, touchPane,
+  closePane, layoutPanes, openPane, resizePane, touchPane,
   type DockState, type PaneId, type ReportPosition,
 } from '../../../src/ui/paneLayout';
 
@@ -15,7 +15,7 @@ const shown = (state: DockState) => Object.keys(layoutPanes(state)).sort();
 const graphWidth = (state: DockState) => {
   const { chat, report, host } = layoutPanes(state);
   const side = state.position === 'bottom' ? undefined : report;
-  return state.width - STRIP_WIDTH - [chat, side, host].reduce((sum, box) => sum + (box?.size ?? 0), 0);
+  return state.width - [chat, side, host].reduce((sum, box) => sum + (box?.size ?? 0), 0);
 };
 
 describe('pane layout', () => {

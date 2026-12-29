@@ -32,8 +32,14 @@ interface ReloadBoundaryProps {
   children: ReactNode;
   /** Shown while the one reload is on its way. */
   recovering: ReactNode;
+  /** Stays on the area while the error is shown, such as the tabs that open the panes. */
+  overlay?: ReactNode;
   resetKey?: string;
   context?: Record<string, unknown>;
+}
+
+function withOverlay(notice: ReactNode, overlay: ReactNode): ReactNode {
+  return overlay ? <div className="relative flex-1 min-h-0 flex flex-col">{notice}{overlay}</div> : notice;
 }
 
 /**
@@ -41,7 +47,7 @@ interface ReloadBoundaryProps {
  * error stays on screen with its message instead of looping. The error always reaches the host
  * through the ErrorBoundary report.
  */
-export function ReloadBoundary({ children, recovering, resetKey, context }: ReloadBoundaryProps) {
+export function ReloadBoundary({ children, recovering, overlay, resetKey, context }: ReloadBoundaryProps) {
   const host = useHost();
   const scheduled = useRef(false);
   const scheduledForKey = useRef<string | undefined>(undefined);
@@ -80,11 +86,11 @@ export function ReloadBoundary({ children, recovering, resetKey, context }: Relo
         // A refused reload leaves this page alive; the error then replaces the notice.
         stallTimer.current = setTimeout(() => setStalled(true), RELOAD_DELAY_MS + RELOAD_STALL_MS);
       }}
-      fallback={({ error }) => (host.actions?.reload && !stalled && (scheduled.current || !reloadSpent(host)) ? recovering : (
+      fallback={({ error }) => withOverlay(host.actions?.reload && !stalled && (scheduled.current || !reloadSpent(host)) ? recovering : (
         <div className="px-4 py-3 text-xs" role="alert" style={{ color: 'var(--ln-fg-description)' }}>
           The view hit an error it could not recover from: {error?.message ?? 'unknown error'}
         </div>
-      ))}
+      ), overlay)}
     >
       {children}
     </ErrorBoundary>

@@ -86,7 +86,7 @@ import { normalizeColName, schemaKey } from '../utils/sql';
 import { computedColumns } from '../engine/shared/columnFacts';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
 import type { AiReportSection } from './AiDescriptionOverlay';
-import { PaneRegion } from './PaneRegion';
+import { PaneRegion, PaneTabs } from './PaneRegion';
 import { usePaneDock } from '../contexts/PaneDockContext';
 import type { ReportAction } from '../ports';
 import { subscribeMainView } from '../contexts/mainViewFrames';
@@ -1956,6 +1956,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       <ReloadBoundary
         resetKey={`${graphErrorResetKey ?? ''}|col:${columnViewActive}`}
         context={graphErrorContext}
+        overlay={<PaneTabs />}
         recovering={
           <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--ln-fg-muted)' }}>
             The graph view hit an error and is reloading…

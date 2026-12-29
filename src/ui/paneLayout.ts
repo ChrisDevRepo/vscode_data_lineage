@@ -9,9 +9,6 @@ export type PaneId = 'chat' | 'report' | 'host';
 /** Which edge of the canvas the report is docked against. */
 export type ReportPosition = 'right' | 'left' | 'bottom';
 
-/** Width of the tab strip at the right edge (px). */
-export const STRIP_WIDTH = 36;
-
 /** The least the graph keeps (px); in an area below twice this size it keeps half. */
 const GRAPH_MIN = 360;
 const MAX_SHARE = 0.75;
@@ -25,7 +22,7 @@ export interface PaneSizes {
 }
 
 export interface DockState {
-  /** Width of the dock, strip included. */
+  /** Width of the dock: the graph and the panes beside it. */
   width: number;
   /** Height of the area the graph shares with a report docked at the bottom. */
   height: number;
@@ -99,7 +96,7 @@ export function layoutPanes(state: DockState): PaneBoxes {
   const below = state.position === 'bottom';
   const beside = state.open.filter(pane => !(below && pane === 'report'));
   return {
-    ...fitPanes(beside, state, state.width, STRIP_WIDTH + Math.ceil(Math.min(GRAPH_MIN, state.width / 2))),
+    ...fitPanes(beside, state, state.width, Math.ceil(Math.min(GRAPH_MIN, state.width / 2))),
     ...(below && state.open.includes('report') ? fitPanes(['report'], state, state.height, 0) : {}),
   };
 }

@@ -24,8 +24,8 @@ export interface ChatDockProps {
 }
 
 /**
- * The graph with its panes and their tab strip at the right edge. The chat stands beside the whole
- * workbench; the report and the host's pane stand in its `PaneRegion`. The chat stays mounted while
+ * The graph with its panes. The chat stands beside the whole workbench; the report, the host's pane
+ * and the tabs of all panes stand in its `PaneRegion`. The chat stays mounted while
  * collapsed to receive updates.
  */
 export function ChatDock({ enabled, unavailableReason, paneKey, hostPane, children }: ChatDockProps) {
@@ -65,9 +65,10 @@ export function ChatDock({ enabled, unavailableReason, paneKey, hostPane, childr
     });
   }
 
+  const strip = tabs.length > 0 && <PaneStrip tabs={tabs} onToggle={dock.setPaneOpen} tabRef={tabRef} />;
   return (
     <PaneDockContext.Provider value={dock}>
-      <PaneFramesContext.Provider value={frames}>
+      <PaneFramesContext.Provider value={{ ...frames, tabs: strip }}>
         <div ref={ref} className="ln-chat-dock-host">
           <div className="ln-chat-dock-main">{children}</div>
           {chatMounted && (
@@ -77,7 +78,6 @@ export function ChatDock({ enabled, unavailableReason, paneKey, hostPane, childr
                 : <p className="ln-chat-dock-off" role="status">{unavailableReason ?? CHAT_UNAVAILABLE}</p>}
             </DockPane>
           )}
-          {tabs.length > 0 && <PaneStrip tabs={tabs} onToggle={dock.setPaneOpen} tabRef={tabRef} />}
         </div>
       </PaneFramesContext.Provider>
     </PaneDockContext.Provider>

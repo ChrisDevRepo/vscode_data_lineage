@@ -28,6 +28,8 @@ export interface PaneDock {
 export interface PaneFrames {
   boxes: PaneBoxes;
   hostPane?: HostPane;
+  /** The tabs of all panes, drawn on the graph at its right edge. */
+  tabs?: ReactNode;
   elementId: (pane: PaneId) => string;
   touchPane: (pane: PaneId) => void;
   /** Sizes a pane; `done` ends the resize and keeps the size for the next session. */

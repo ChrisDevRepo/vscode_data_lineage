@@ -577,8 +577,8 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   }
 }
 
-/* The dock: workbench, chat pane and tab strip side by side, and inside the workbench the graph
-   with the report and the host's pane. Each has its own flex or grid cell, so none can cover
+/* The dock: workbench and chat pane side by side, and inside the workbench the graph with the
+   report and the host's pane. Each has its own flex or grid cell, so none can cover
    another. The sizes are inline and come from `ui/paneLayout.ts`. The workbench column scrolls when
    its content is wider than the space left. */
 .ln-chat-dock-host {
@@ -654,34 +654,39 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   inset: 0;
 }
 
-/* Tab strip: the tabs of all panes, one below the other at the right edge of the window */
+/* Pane tabs: short tabs on the graph at its right edge, one below the other. They stay above the
+   notices that cover the graph, which come earlier in the document, and below menus and dialogs,
+   which come later. The strip itself lets the pointer through to the graph. */
 .ln-pane-strip {
-  flex: none;
-  box-sizing: border-box;
+  position: absolute;
+  top: min(56px, 10%);
+  right: 0;
+  z-index: 50;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 0;
-  overflow: hidden;
-  color: var(--ln-fg);
-  background: var(--ln-toolbar-bg);
-  border-left: 1px solid var(--ln-border);
+  gap: 6px;
+  max-height: calc(90% - 16px);
+  pointer-events: none;
 }
 .ln-pane-tab {
-  position: relative;
   flex: 0 1 auto;
-  min-height: 36px;
-  max-height: 45%;
-  width: 100%;
+  box-sizing: border-box;
+  min-height: 24px;
+  max-height: min(45vh, 200px);
+  width: 32px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
   padding: 12px 0;
   writing-mode: vertical-rl;
   font-size: 12px;
-  color: var(--ln-fg-muted);
-  background: none;
-  border: 1px solid transparent;
+  color: var(--ln-fg);
+  background: var(--ln-widget-bg);
+  border: 1px solid var(--ln-border-light);
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+  box-shadow: var(--ln-node-shadow);
+  pointer-events: auto;
   cursor: pointer;
 }
 .ln-pane-tab[data-pane='chat'] {
@@ -694,23 +699,11 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ln-pane-tab:hover {
-  background: var(--ln-hover-bg);
-  color: var(--ln-fg);
-}
+.ln-pane-tab:hover { background: var(--ln-hover-bg); }
 .ln-pane-tab:focus-visible { outline-offset: -2px; }
-.ln-pane-tab[aria-expanded='true'] {
-  color: var(--ln-fg);
-  font-weight: 600;
-  background: var(--ln-bg);
-  border-color: var(--ln-border);
-  border-left-color: transparent;
-}
 /* A border, not a background: forced colours keep it. */
-.ln-pane-tab[aria-expanded='true']::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
+.ln-pane-tab[aria-expanded='true'] {
+  font-weight: 600;
   border-left: 3px solid var(--ln-focus-border);
 }
 /* The pane's text while the host's chat switch is off. */
@@ -2263,7 +2256,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 /* Under a contrast theme (`data-ln-theme` `contrast-light` or `contrast-dark`) surfaces get a visible boundary from
    `--ln-contrast-border`, the host's contrast border colour; a host that sets none keeps the text colour. The rules sit
    last so they win over the surface rules above at equal specificity. */
-body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-pane-strip, .ln-chat-dock-pane, .ln-pane-host, .ln-tooltip, .ln-popover, .ln-dropdown) {
+body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-pane-tab, .ln-chat-dock-pane, .ln-pane-host, .ln-tooltip, .ln-popover, .ln-dropdown) {
   border-color: var(--ln-contrast-border, currentColor);
 }
 

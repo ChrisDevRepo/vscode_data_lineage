@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Composite, CompositeItem } from '@floating-ui/react';
-import { STRIP_WIDTH, type PaneId } from '../ui/paneLayout';
+import type { PaneId } from '../ui/paneLayout';
 import { Tooltip } from './ui/Tooltip';
 
 export interface PaneTab {
@@ -21,13 +21,15 @@ interface PaneStripProps {
   tabRef: (pane: PaneId, element: HTMLElement | null) => void;
 }
 
-/** The tabs at the right edge: one tab stop, arrow keys between tabs, Enter opens or collapses. */
+/**
+ * The tabs on the right edge of the graph: one tab stop, arrow keys between tabs, Enter opens or
+ * collapses.
+ */
 export function PaneStrip({ tabs, onToggle, tabRef }: PaneStripProps) {
   const [active, setActive] = useState(0);
   return (
     <Composite
       className="ln-pane-strip"
-      style={{ width: STRIP_WIDTH }}
       role="toolbar"
       aria-label="Panes"
       orientation="vertical"
