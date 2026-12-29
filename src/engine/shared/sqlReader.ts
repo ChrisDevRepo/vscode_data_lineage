@@ -94,6 +94,8 @@ interface Query extends Sources {
   outputs?: readonly Output[];
   /** The columns looked for behind a `*`: `true` for one it has, `false` for one it may have. */
   found?: Map<string, boolean>;
+  /** The columns looked for and not found. */
+  lacks?: Set<string>;
 }
 
 /** A query with those whose `*` led to it. */
@@ -357,7 +359,7 @@ class SqlReader {
           if (this.tokens[value]?.parts[0] === VARIABLE) target.values.push([value, entry]);
         }
       }
-      if (target && target.column === undefined
+      if (target && (target.column ?? VARIABLE) === VARIABLE
         && (word === 'SET' || (word === '(' && (at === this.behindHint(target.at) || this.key(at - 1) === 'INSERT')))) {
         const field = word === 'SET' ? this.writtenField(at + 1, to) : at + 1;
         // `column.WRITE(..)` and `column.STSrid =` name the column first.
@@ -863,14 +865,16 @@ class SqlReader {
     query.outputs = outputs;
     let { from } = query;
     while (this.close.has(from + 1)) from++;
-    const end = this.close.get(from)!;
-    let start = from + 1;
+    let end = this.close.get(from)!, start = from + 1;
     // In Fabric the list can stand behind the tables or be left out: `FROM .. SELECT ..`.
     if (this.key(start) === 'FROM') {
       while (start < end && this.key(start) !== 'SELECT') start = this.behind(start);
       if (start >= end) outputs.push({ star: true });
     }
-    if (this.key(start++) !== 'SELECT') return outputs;
+    // The first row of `VALUES (..), (..)` has a value for every column.
+    if (this.key(start) === 'VALUES') end = this.close.get(++start)!;
+    else if (this.key(start) !== 'SELECT') return outputs;
+    start++;
     if (this.key(start) === 'ALL') start++;
     if (this.key(start) === 'TOP') start = this.behindTop(start);
     for (let at = start; at <= end; at = this.behind(at)) {
@@ -1007,6 +1011,7 @@ class SqlReader {
         continue;
       }
       if (query.found?.get(column)) return keep(by, true);
+      if (query.lacks?.has(column)) continue;
       seen.add(query);
       const path = { query, by };
       for (const output of this.outputs(query)) {
@@ -1014,7 +1019,9 @@ class SqlReader {
         if (output.star) open.push(...this.starred(query, output).map(member => ({ member, by: path })));
       }
     }
-    return unknown ? undefined : false;
+    if (unknown) return;
+    for (const query of seen) (query.lacks ??= new Set()).add(column);
+    return false;
   }
 
   /** How many columns the member has, if every part of it is known. */
@@ -1090,6 +1097,11 @@ class SqlReader {
 
   /** The one table a change of `member` reaches through queries, if there is a single one. */
   private baseTable(member: Member | undefined, { column: written, byAlias }: Change): readonly string[] | undefined {
+    // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
+    if (member?.query?.members.length === 0) return;
+    // Where only variables change, no column tells which table it is.
+    const only = member && written === VARIABLE && this.onlyTable([member], false);
+    if (only) return only;
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (byAlias ? undefined : 0);
     const seen = new Set<Query>();

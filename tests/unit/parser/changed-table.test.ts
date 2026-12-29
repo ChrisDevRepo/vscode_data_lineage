@@ -517,6 +517,13 @@ it.each(LOADS)('a star that gives fewer columns than the catalog lists names no 
   expect(lineageOf(model).filter(link => />(sparse|t|s)$/.test(link))).toEqual(['deeper>t', 'listed>t', 'named>t', 'within>t']);
 });
 
+it.each(LOADS)('a star without a column that was dropped behind the load names no wrong table (%s)', async path =>
+  // H has only `id` and `a` on the server, which changes T.
+  expect(lineageOf(await load(path, { database: 'Own', objects: [
+    { name: 'dbo.H', columns: ['id', 'a', 'dropped'] }, { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.S', columns: ['i', 'c'] },
+    { name: 'dbo.P', type: 'procedure', sql: 'WITH c (p, q, r, s) AS (SELECT h.*, T.a, S.c FROM dbo.H h CROSS JOIN dbo.T CROSS JOIN dbo.S) UPDATE c SET r = 1' },
+  ] }))).not.toContain('p>h'));
+
 describe.each(LOADS)('projected columns in correlated queries (%s)', path => {
   // Each pair of writes is checked independently against SQL Server's updated object.
   it.each([
@@ -625,6 +632,31 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
     ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (SELECT x.a, s.c FROM dbo.S s, dbo.U u CROSS APPLY (SELECT a) x) z) UPDATE q SET a = 1;', 'p>u'],
     ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (SELECT x.a, s.c FROM dbo.U u, dbo.S s CROSS APPLY (SELECT a) x) z) UPDATE q SET a = 1;', 'p>t'],
     ['WITH q AS (SELECT z.* FROM {oj dbo.T t LEFT OUTER JOIN dbo.U u ON 1=1} CROSS APPLY (SELECT t.a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT y.a FROM dbo.X x CROSS APPLY (dbo.S s JOIN dbo.L2 t CROSS APPLY (SELECT a) y ON 1=1)) UPDATE q SET a = 1;', 'p>x'],
+    // A row of VALUES passes its columns on.
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.b)) v(k)) UPDATE q SET k = 1;', 'p>t'],
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.T t OUTER APPLY (VALUES (t.b)) v(k)) UPDATE q SET k = 1;', 'p>t'],
+    ['WITH q AS (SELECT v.* FROM dbo.T t CROSS APPLY (VALUES (t.a, t.b)) v(k, m)) UPDATE q SET m = 1;', 'p>t'],
+    ['UPDATE q SET k = 1 FROM (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.b)) v(k)) q;', 'p>t'],
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.b)) v(k)) MERGE q USING dbo.L2 l ON 1=1 WHEN MATCHED THEN UPDATE SET k = l.f;', 'p>t'],
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.b)) v(k)) INSERT q (k) SELECT f FROM dbo.L2;', 'p>t'],
+    ['WITH q AS (SELECT v.k FROM dbo.T t CROSS APPLY (VALUES (t.b)) v(k)) INSERT INTO q SELECT f FROM dbo.L2;', 'p>t'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT x AS k FROM (VALUES (t.b)) m(x)) z) UPDATE q SET k = 1;', 'p>t'],
+    ['WITH q AS (SELECT v.k FROM dbo.T t JOIN dbo.U u ON 1=1 CROSS APPLY (VALUES (u.b)) v(k)) UPDATE q SET k = 1;', 'p>u'],
+    ['WITH q AS (SELECT v.* FROM dbo.T t CROSS JOIN dbo.S s CROSS APPLY (VALUES (t.a, (s.c))) v(k, m)) UPDATE q SET m = 1;', 'p>s'],
+    ['WITH q AS (SELECT v.* FROM dbo.T t CROSS JOIN dbo.S s CROSS APPLY (VALUES (t.a, s.c)) v(k, m)) UPDATE q SET k = 1;', 'p>t'],
+    ['WITH q AS (SELECT v.m FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (COALESCE(s.c, 1), t.b)) v(k, m)) UPDATE q SET m = 1;', 'p>t'],
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.a), (t.b)) v(k)) UPDATE q SET a = k;', 'p>t'],
+    ['WITH q AS (SELECT t.a, v.k FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (t.a), (s.c)) v(k)) UPDATE q SET a = k;', 'p>t'],
+    // Only variables change.
+    ['WITH q AS (SELECT x.a, z.* FROM dbo.X x CROSS APPLY (SELECT x.b AS k) z) UPDATE q SET @v = k;', 'p>x'],
+    ['UPDATE q SET @v = k FROM (SELECT x.a, z.* FROM dbo.X x CROSS JOIN (SELECT 1 AS k) z) q;', 'p>x'],
+    ['WITH q AS (SELECT u.a FROM (SELECT x.a FROM dbo.X x CROSS APPLY dbo.Fn(x.b) s) u) UPDATE q SET @v = a;', 'p>x'],
+    ['WITH q AS (SELECT x.a, z.* FROM dbo.X x CROSS APPLY (SELECT x.b AS k) z) MERGE q USING dbo.L2 l ON 1=1 WHEN MATCHED THEN UPDATE SET @v = k;', 'p>x'],
+    ['WITH q AS (SELECT x.* FROM dbo.S x CROSS JOIN dbo.L2 s) UPDATE q SET @v = i;', 'p>s'],
+    ['WITH q AS (SELECT x.b, s.i FROM dbo.X x CROSS JOIN dbo.S s) MERGE q USING dbo.L2 l ON 1=1 WHEN MATCHED THEN UPDATE SET @v = i WHEN NOT MATCHED THEN INSERT (i) VALUES (1);', 'p>s'],
+    ['WITH q AS (SELECT x.b, s.i FROM dbo.X x CROSS JOIN dbo.S s) UPDATE q SET @v = b, i = 1;', 'p>s'],
+    ['WITH q AS (SELECT x.b, s.i FROM dbo.X x CROSS JOIN dbo.S s) UPDATE q SET @v = i = 1;', 'p>s'],
   ])('changes the table behind %s', async (sql, changed) =>
     expect((await links(sql)).filter(link => link.startsWith('p>')).join(' ')).toBe(changed));
 
@@ -662,6 +694,9 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
     ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u CROSS APPLY (dbo.L2 l CROSS JOIN (SELECT b AS k) z)), a = 1;', false],
     ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.L2 m CROSS APPLY (dbo.L2 l CROSS JOIN (SELECT b AS k) z) CROSS JOIN dbo.U u), a = 1;', true],
     ['UPDATE dbo.T SET @v = ((SELECT TOP 1 b FROM (SELECT x.*, s.c FROM dbo.S s) q)), a = 1 FROM dbo.L2 x;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u CROSS APPLY (SELECT f AS k FROM dbo.L2 WHERE 1=0 UNION ALL SELECT b FROM dbo.S) z), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.S s, dbo.U u CROSS APPLY dbo.Fn(b) z), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u, dbo.S s CROSS APPLY dbo.Fn(b) z), a = 1;', true],
     // MERGE target and source.
     ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT t.*) q), a = 1;', true],
     ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*) q), a = 1;', true],
@@ -689,6 +724,7 @@ it('resolves repeated and chained APPLY, set operators and MERGE values in linea
     [n => `WITH q AS (SELECT k${n} FROM (SELECT a AS k0 FROM dbo.T) z0 ${each(n, i => `CROSS APPLY (SELECT k${i} AS k${i + 1} FROM dbo.S) z${i + 1}`)}) UPDATE q SET k${n} = 1`, 'T'],
     [n => `WITH q AS (SELECT z${n}.a FROM dbo.T z0 ${each(n, i => `CROSS APPLY (SELECT z${i}.*, l.* FROM dbo.L2 l) z${i + 1}`)}) UPDATE q SET a = 1`, 'T'],
     [n => `UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT x.* FROM dbo.U x${each(n, () => ' UNION ALL SELECT s.i, s.c FROM dbo.S s')}) q), a = 1`, 'T'],
+    [n => `UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM dbo.L2 z0 ${each(n, i => `CROSS APPLY (SELECT z${i}.*) z${i + 1}`)}), a = 1`, 'T'],
     [n => `MERGE dbo.T AS t USING dbo.U AS x ON 1 = 1 WHEN MATCHED THEN UPDATE SET ${each(n, () => '@v = (SELECT TOP 1 b FROM (SELECT x.*) q)', ', ')}, a = 1;`, 'T'],
   ];
   for (const [form, changed] of forms) {
