@@ -65,7 +65,8 @@ export function createDmvQueryCache(load: () => Promise<DmvQuery[]>): DmvQueryCa
     return loading;
   };
   return {
-    get: () => cached ?? reload(),
+    // Granting trust can change the resolved file without changing the setting itself.
+    get: () => cached && loadedFile === configuredDmvQueriesFile() ? cached : reload(),
     reload,
     dispose: () => {
       subscription?.dispose();

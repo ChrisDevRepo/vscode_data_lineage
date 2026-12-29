@@ -54,7 +54,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Custom parse-rule, DMV query, exclusion-pattern and AI template settings are read from workspace configuration and compiled or executed; workspace values for them are ignored until the workspace is trusted.",
+      "description": "%untrustedWorkspaces.description%",
       "restrictedConfigurations": [
         "dataLineageViz.parseRulesFile",
         "dataLineageViz.dmvQueriesFile",
@@ -65,6 +65,7 @@
   },
   "main": "./out/extension.js",
   "files": [
+    "package.nls.json",
     "out/extension.js",
     "out/extensionRuntime.js",
     "out/extensionRuntime.js.LEGAL.txt",
@@ -207,6 +208,24 @@
     ],
     "keybindings": [],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "dataLineageViz.createParseRules",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "dataLineageViz.createDmvQueries",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "dataLineageViz.createAiOutputTemplates",
+          "when": "isWorkspaceTrusted"
+        },
+        {
+          "command": "dataLineageViz.enableAiTraceLogging",
+          "when": "isWorkspaceTrusted"
+        }
+      ],
       "view/title": [
         {
           "command": "dataLineageViz.open",

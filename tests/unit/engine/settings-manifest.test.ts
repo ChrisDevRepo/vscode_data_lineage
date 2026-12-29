@@ -122,6 +122,31 @@ function findSetting(groups: ReturnType<typeof settingGroups>, key: string): Set
 }
 
 describe('VS Code settings manifest consistency', () => {
+  it('explains Restricted Mode and hides commands that write to the workspace', () => {
+    const pkg: unknown = JSON.parse(readFileSync(rootPath('package.json'), 'utf-8'));
+    expect(pkg).toMatchObject({
+      capabilities: {
+        untrustedWorkspaces: {
+          supported: 'limited',
+          description: '%untrustedWorkspaces.description%',
+          restrictedConfigurations: [
+            'dataLineageViz.parseRulesFile', 'dataLineageViz.dmvQueriesFile',
+            'dataLineageViz.excludePatterns', 'dataLineageViz.ai.outputTemplateFile',
+          ],
+        },
+      },
+      contributes: {
+        menus: {
+          commandPalette: [
+            'createParseRules', 'createDmvQueries', 'createAiOutputTemplates', 'enableAiTraceLogging',
+          ].map(id => ({ command: `dataLineageViz.${id}`, when: 'isWorkspaceTrusted' })),
+        },
+      },
+    });
+    const messages: unknown = JSON.parse(readFileSync(rootPath('package.nls.json'), 'utf-8'));
+    expect(messages).toMatchObject({ 'untrustedWorkspaces.description': expect.stringMatching(/\S/) });
+  });
+
   it('declares which shared settings need a source reload and which a refresh', () => {
     const shared = settingGroups(allSharedKeys()).flatMap((group) => group.settings);
     const keys = (how: string) => shared.filter((s) => s.appliesBy === how).map((s) => s.key);

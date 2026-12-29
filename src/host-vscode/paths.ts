@@ -3,11 +3,11 @@ import * as path from 'path';
 
 /**
  * Resolves a file path against the active workspace: an absolute path is returned as-is, a relative
- * one is resolved against the first workspace folder. Returns `undefined` when it is relative and
- * no workspace folder is open.
+ * one needs a trusted, open workspace folder, even when the setting came from user preferences.
  */
 export function resolveWorkspacePath(filePath: string): string | undefined {
   if (path.isAbsolute(filePath)) return filePath;
+  if (!vscode.workspace.isTrusted) return;
   const folder = vscode.workspace.workspaceFolders?.[0];
   return folder ? path.join(folder.uri.fsPath, filePath) : undefined;
 }
@@ -23,7 +23,7 @@ export async function persistAbsolutePath(
   originalValue: string,
   resolvedAbsolute: string,
 ): Promise<void> {
-  if (path.isAbsolute(originalValue)) return;
+  if (!vscode.workspace.isTrusted || path.isAbsolute(originalValue)) return;
 
   const cfg = vscode.workspace.getConfiguration('dataLineageViz');
   const inspection = cfg.inspect<string>(settingKey);

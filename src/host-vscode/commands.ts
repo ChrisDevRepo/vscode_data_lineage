@@ -69,11 +69,13 @@ export function registerCommands(
 
     vscode.commands.registerCommand('dataLineageViz.enableAiTraceLogging', async () => {
       const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-      if (!workspaceFolder) {
+      if (!workspaceFolder || !vscode.workspace.isTrusted) {
         notifyWarning(
           configLogger,
           'Enable AI trace logging',
-          'Data Lineage: Open a workspace folder before enabling AI trace logging.',
+          workspaceFolder
+            ? 'Data Lineage: AI trace logging is disabled in Restricted Mode.'
+            : 'Data Lineage: Open a workspace folder before enabling AI trace logging.',
           { command: 'dataLineageViz.enableAiTraceLogging' },
         );
         return undefined;
@@ -257,8 +259,11 @@ async function createYamlScaffold(
   context: vscode.ExtensionContext, logger: Logger, fileName: string, sourceAsset: string, settingName: string
 ): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0];
-  if (!folder) {
-    notifyWarning(logger, 'Create YAML scaffold', 'Open a workspace folder first.', { fileName, settingName });
+  if (!folder || !vscode.workspace.isTrusted) {
+    const message = folder
+      ? 'Creating YAML files is disabled in Restricted Mode.'
+      : 'Open a workspace folder first.';
+    notifyWarning(logger, 'Create YAML scaffold', message, { fileName, settingName });
     return;
   }
 

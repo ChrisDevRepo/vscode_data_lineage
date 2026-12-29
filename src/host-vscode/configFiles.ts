@@ -17,6 +17,7 @@ export function vscodeConfigLoader(extensionUri: vscode.Uri, logger: Logger) {
       const path = vscode.workspace.getConfiguration('dataLineageViz').get<string>(setting, '');
       if (!path) return;
       const resolved = resolveWorkspacePath(path);
+      if (!resolved && !vscode.workspace.isTrusted) return;
       return {
         path, name: basename(path),
         file: resolved ? file(vscode.Uri.file(resolved)) : undefined,

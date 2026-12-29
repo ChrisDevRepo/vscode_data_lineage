@@ -66,6 +66,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   logger.info(`Extension activated — built ${buildStamp}`);
 
   const configFiles = vscodeConfigLoader(context.extensionUri, logger);
+  const startedRestricted = vscode.workspace.isTrusted === false;
   let parseRules: CompiledParseRules = [];
   const loadParseRules = async () => {
     const loaded = await configFiles.loadParseRules();
@@ -249,6 +250,17 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     });
   };
   await loadAiOutputTemplates();
+
+  if (startedRestricted) {
+    const reloadOnTrust = async () => {
+      clearOnceToasts(vscodeNotifier);
+      await loadParseRules().catch(err => logger.error('reload parse rules on trust grant', err));
+      await loadAiOutputTemplates();
+    };
+    // Trust may have been granted during the initial file reads.
+    if (vscode.workspace.isTrusted) await reloadOnTrust();
+    else context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(reloadOnTrust));
+  }
 
   // The shared catalog says how each of its settings applies; the rest are this host's own.
   const shared = settingGroups(

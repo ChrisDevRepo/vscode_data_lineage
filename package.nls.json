@@ -1,0 +1,3 @@
+{
+  "untrustedWorkspaces.description": "Restricted Mode ignores workspace settings for YAML files and exclusion patterns. It also disables relative YAML paths, YAML file creation and AI trace logging."
+}
