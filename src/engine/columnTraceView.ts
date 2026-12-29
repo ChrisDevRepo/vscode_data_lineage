@@ -81,6 +81,8 @@ export interface ColumnTraceViewNode extends ColumnTraceViewObject {
   isTransformNode: boolean;
   /** Rows to render, in first-seen order. */
   rows: ColumnTraceRow[];
+  /** Every row only joins or filters, so the object is not part of the direct lineage. */
+  indirectOnly?: true;
   /** Node width in canvas units. */
   width: number;
   /** Node height in canvas units, derived from the row count, plus the fact line when drawn. */
@@ -104,7 +106,7 @@ export interface ColumnTraceStepFact {
 }
 
 /** A per-column edge in the column-trace view, addressing row handles rather than nodes. */
-export interface ColumnTraceViewEdge {
+interface ColumnTraceViewEdge {
   /** Stable edge id, unique across the view. */
   id: string;
   source: string;
@@ -247,6 +249,9 @@ export const COLUMN_NODE_HEADER_HEIGHT = 28;
 /** Height of one column row. */
 export const COLUMN_ROW_HEIGHT = 22;
 
+/** Height of the heading above the indirect-only rows of a card. */
+export const COLUMN_INDIRECT_HEADING_HEIGHT = 16;
+
 /** Height of the one-line summary of a step's local facts, beneath its rows or hub name. */
 export const COLUMN_FACT_LINE_HEIGHT = 14;
 
@@ -262,8 +267,8 @@ export const COLUMN_NODE_BORDER_WIDTH = 2;
  */
 export const COLUMN_AI_ANNOTATION_BAND = AI_BADGE_BAND + AI_NOTE_BAND;
 
-/** Edge opacity off the hovered path. */
-export const COLUMN_EDGE_DIM_OPACITY = 0.25;
+/** Edge opacity off the lit path: a dashed line stays visible in the light theme. */
+export const COLUMN_EDGE_DIM_OPACITY = 0.5;
 
 /** `side` is in the id because one row can carry both an incoming and an outgoing edge. */
 export function columnHandleId(column: string, side: 'source' | 'target', identifierCaseSensitive = false): string {
@@ -287,10 +292,11 @@ export interface ColumnThreadIndex {
 }
 
 /**
- * Directed row adjacency of a column view. Port bridges are indexed like edges, so a thread
- * entering a renaming procedure does not stop at its inbound port.
+ * Directed row adjacency of the direct lineage: its keys are the columns that carry the value, and
+ * an indirect column has none. Port bridges are indexed like edges, so a thread entering a renaming
+ * procedure does not stop at its inbound port.
  */
-export function buildColumnThreadIndex(view: Pick<ColumnTraceView, 'nodes' | 'edges' | 'objectEdges' | 'portBridges' | 'identifierCaseSensitive'>): ColumnThreadIndex {
+export function buildColumnThreadIndex(view: Pick<ColumnTraceView, 'edges' | 'portBridges' | 'identifierCaseSensitive'>): ColumnThreadIndex {
   const index: ColumnThreadIndex = { down: new Map(), up: new Map() };
   const link = (from: string, to: string): void => {
     const down = index.down.get(from);
@@ -299,14 +305,6 @@ export function buildColumnThreadIndex(view: Pick<ColumnTraceView, 'nodes' | 'ed
     if (up) up.push(from); else index.up.set(to, [from]);
   };
   for (const edge of view.edges) link(columnRowKey(edge.source, edge.sourceColumn, view.identifierCaseSensitive), columnRowKey(edge.target, edge.targetColumn, view.identifierCaseSensitive));
-  const steps = new Map(view.nodes.map(node => [node.id, node]));
-  for (const { source, target, columns } of view.objectEdges) {
-    for (const column of columns ?? []) {
-      for (const row of steps.get(target)?.rows ?? []) {
-        if (!row.indirectOnly) link(columnRowKey(source, column, view.identifierCaseSensitive), columnRowKey(target, row.name, view.identifierCaseSensitive));
-      }
-    }
-  }
   for (const bridge of view.portBridges) link(columnRowKey(bridge.nodeId, bridge.fromColumn, view.identifierCaseSensitive), columnRowKey(bridge.nodeId, bridge.toColumn, view.identifierCaseSensitive));
   return index;
 }
@@ -357,26 +355,6 @@ export function resolveVerdictLineState(
 function mergeLineState(a: ColumnLineState, b: ColumnLineState): ColumnLineState {
   if (a === b) return a;
   return a === 'transformation' || b === 'transformation' ? 'transformation' : 'unknown';
-}
-
-/**
- * Reduces every edge arriving at a row to that row's single line state: a transforming contributor
- * makes it a transformation; `passthrough` requires every contributor to agree; a disagreement with
- * no transformation is `unknown` (the honest-unknown rule of {@link resolveVerdictLineState}).
- *
- * @returns Line state keyed by the {@link columnRowKey} of each edge's target row.
- */
-export function resolveRowLineStates(
-  edges: readonly ColumnTraceViewEdge[],
-  identifierCaseSensitive = false,
-): Map<string, ColumnLineState> {
-  const byRow = new Map<string, ColumnLineState>();
-  for (const edge of edges) {
-    const key = columnRowKey(edge.target, edge.targetColumn, identifierCaseSensitive);
-    const seen = byRow.get(key);
-    byRow.set(key, seen === undefined ? edge.state : mergeLineState(seen, edge.state));
-  }
-  return byRow;
 }
 
 /** Per-node accumulator built while walking `input.relations`. */
@@ -603,10 +581,12 @@ export function buildColumnTraceView(input: ColumnTraceViewInput, diagnostics?: 
       objectType: acc.object.objectType,
       isTransformNode: isTransform,
       rows,
+      ...(rows.length > 0 && rows.every(row => row.indirectOnly) ? { indirectOnly: true as const } : {}),
       width: isTransform ? COLUMN_TRANSFORM_NODE_WIDTH : COLUMN_NODE_WIDTH,
       height: (isTransform
         ? COLUMN_TRANSFORM_NODE_HEIGHT
-        : COLUMN_NODE_HEADER_HEIGHT + rows.length * COLUMN_ROW_HEIGHT + 2 * COLUMN_NODE_BORDER_WIDTH)
+        : COLUMN_NODE_HEADER_HEIGHT + rows.length * COLUMN_ROW_HEIGHT + 2 * COLUMN_NODE_BORDER_WIDTH
+          + (rows.some(row => row.indirectOnly) ? COLUMN_INDIRECT_HEADING_HEIGHT : 0))
         + (localFacts.length ? COLUMN_FACT_LINE_HEIGHT : 0),
       position: { x: 0, y: 0 },
       ...(localFacts.length ? { localFacts } : {}),

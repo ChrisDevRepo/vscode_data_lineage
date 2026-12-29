@@ -64,13 +64,12 @@ import {
   buildColumnThreadIndex,
   columnRowKey,
   columnThread,
-  resolveRowLineStates,
   type ColumnTraceViewObject,
-  type ColumnLineState,
 } from '../engine/columnTraceView';
 import {
   createNodeDecorationCache,
   decorateFlowNodes,
+  columnUses,
   createColumnNodeCache,
   projectColumnNodes,
   computeNodeDecoration,
@@ -1275,7 +1274,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
   // onNodeClickRef is intentionally excluded from the deps: the effect reads it at run time.
 
   const [hoveredColumn, setHoveredColumn] = useState<{ nodeId: string; column: string } | null>(null);
-  const [pinnedColumn, setPinnedColumn] = useState<{ nodeId: string; column: string } | null>(null);
+  /** The clicked column, or `direct` for the direct lineage of the analysis, lit on opening. */
+  const [pinnedColumn, setPinnedColumn] = useState<{ nodeId: string; column: string } | 'direct' | null>(null);
   const [columnPositions, setColumnPositions] = useState<Record<string, { x: number; y: number }>>({});
 
   const nodeDecorationCache = useRef(createNodeDecorationCache());
@@ -1463,6 +1463,10 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const hoveredColumnPath = useMemo((): Set<string> | null => {
     const active = pinnedColumn ?? hoveredColumn;
     if (!active || !columnThreadIndex) return null;
+    if (active === 'direct') {
+      const path = new Set([...columnThreadIndex.up.keys(), ...columnThreadIndex.down.keys()]);
+      return path.size ? path : null;
+    }
     return columnThread(columnThreadIndex, columnRowKey(active.nodeId, active.column, model?.identifierCaseSensitive));
   }, [pinnedColumn, hoveredColumn, columnThreadIndex, model?.identifierCaseSensitive]);
 
@@ -1496,25 +1500,25 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const handleColumnSelect = useCallback((nodeId: string, column: string) => {
     setActiveSection(null);
     onClearSelection?.();
-    setPinnedColumn(current => (current?.nodeId === nodeId && current.column === column ? null : { nodeId, column }));
+    setPinnedColumn(current => (current && current !== 'direct' && current.nodeId === nodeId && current.column === column ? null : { nodeId, column }));
   }, [onClearSelection]);
 
   useAppShortcut('exitMode', () => setPinnedColumn(null), false, {
     priority: ESC_PRIORITY.overlay,
-    active: !!pinnedColumn,
+    active: columnViewActive && !!pinnedColumn,
   });
 
   const columnHover = useMemo((): ColumnHoverState => ({
     hoveredPath: hoveredColumnPath,
     onColumnHover: handleColumnHover,
     onColumnSelect: handleColumnSelect,
-    pinnedRow: pinnedColumn ? columnRowKey(pinnedColumn.nodeId, pinnedColumn.column, model?.identifierCaseSensitive) : null,
+    pinnedRow: pinnedColumn && pinnedColumn !== 'direct' ? columnRowKey(pinnedColumn.nodeId, pinnedColumn.column, model?.identifierCaseSensitive) : null,
   }), [hoveredColumnPath, handleColumnHover, handleColumnSelect, pinnedColumn, model?.identifierCaseSensitive]);
 
   const handleToggleColumnView = useCallback((next: boolean) => {
     setColumnView(next);
     setHoveredColumn(null);
-    setPinnedColumn(null);
+    setPinnedColumn('direct');
   }, []);
 
   /**
@@ -1549,7 +1553,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
   useEffect(() => {
     setColumnPositions({});
     setHoveredColumn(null);
-    setPinnedColumn(null);
+    setPinnedColumn('direct');
   }, [columnRelations]);
 
   useEffect(() => {
@@ -1569,7 +1573,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const columnNodeData = useMemo((): Map<string, ColumnTraceNodeData> => {
     const byNode = new Map<string, ColumnTraceNodeData>();
     if (!columnTraceView) return byNode;
-    const statesByRow = resolveRowLineStates(columnTraceView.edges, columnTraceView.identifierCaseSensitive);
+    const labels = new Map(columnTraceView.nodes.map(node => [node.id, node.label]));
+    const uses = columnUses(activeAiMetadata?.columnAspect?.edges ?? [], id => labels.get(id) ?? id, model?.identifierCaseSensitive);
     const decorationInputs = {
       highlightedNodeId,
       level1Neighbors,
@@ -1581,16 +1586,12 @@ export function GraphCanvas(props: GraphCanvasProps) {
       aiNoteMap,
     };
     for (const view of columnTraceView.nodes) {
-      const rowLineStates: Record<string, ColumnLineState> = {};
-      for (const row of view.rows) {
-        const state = statesByRow.get(columnRowKey(view.id, row.name, model?.identifierCaseSensitive));
-        if (state) rowLineStates[row.name] = state;
-      }
+      const rowUses = Object.fromEntries(view.rows.map(row => [row.name, uses.get(columnRowKey(view.id, row.name, model?.identifierCaseSensitive))]));
       const d = computeNodeDecoration(view.id, undefined, decorationInputs);
       byNode.set(view.id, {
         identifierCaseSensitive: model?.identifierCaseSensitive,
         view,
-        rowLineStates,
+        rowUses,
         highlighted: d.highlighted,
         dimmed: d.dimmed,
         aiHighlight: d.aiHighlight,
@@ -1601,7 +1602,22 @@ export function GraphCanvas(props: GraphCanvasProps) {
       });
     }
     return byNode;
-  }, [columnTraceView, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
+  }, [columnTraceView, activeAiMetadata, highlightedNodeId, level1Neighbors, aiHighlightMap, aiBadgeMap, aiNoteMap, traceControlsByNode, trace.selectedNodeId, trace.mode, model?.identifierCaseSensitive, resolveNodeColor]);
+
+  /** Objects of the column analysis that only join or filter; both views set them apart. */
+  const indirectNodeIds = useMemo(
+    () => new Set(columnTraceView?.nodes.filter(node => node.indirectOnly).map(node => node.id)),
+    [columnTraceView],
+  );
+
+  /** Edges of the object view; in a column analysis, lines without a traced value are quieter. */
+  const objectEdges = useMemo(() => {
+    if (!columnTraceView) return localEdges;
+    const valueLines = new Set(columnTraceView.edges.map(edge => `${edge.source}→${edge.target}`));
+    return localEdges.map(edge => (valueLines.has(`${edge.source}→${edge.target}`) || valueLines.has(`${edge.target}→${edge.source}`)
+      ? edge
+      : { ...edge, className: 'ln-edge-dimmed' }));
+  }, [localEdges, columnTraceView]);
 
   const displayNodes = useMemo((): FlowNode[] => {
     if (columnViewActive && columnTraceView) {
@@ -1612,6 +1628,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       highlightedNodeId,
       level1Neighbors,
       litOverride: activeRoute?.nodeIds ?? (isFocusPaths ? trace.tracedNodeIds : undefined),
+      indirectNodeIds,
       traceMode: trace.mode,
       traceSelectedNodeId: trace.selectedNodeId,
       traceControlsByNode,
@@ -1621,7 +1638,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
       onExpandSchema: onExpandExpandedSchemaViewSchema,
       onMakeSchemaCenter: onCenterExpandedSchemaViewSchema,
     }, nodeDecorationCache.current);
-  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, columnNodeData, columnPositions]);
+  }, [localNodes, graphMode, onExpandExpandedSchemaViewSchema, onCenterExpandedSchemaViewSchema, highlightedNodeId, level1Neighbors, activeRoute, isFocusPaths, trace.tracedNodeIds, traceControlsByNode, aiHighlightMap, aiBadgeMap, aiNoteMap, trace.mode, trace.selectedNodeId, columnViewActive, columnTraceView, indirectNodeIds, columnNodeData, columnPositions]);
 
   const displayEdges = useMemo(() => {
     if (columnViewActive && columnTraceView) {
@@ -1633,10 +1650,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
         !highlightedNodeId || edge.source === highlightedNodeId || edge.target === highlightedNodeId;
 
       const objectEdges = columnTraceView.objectEdges.map(edge => {
-        const lit = hoveredColumnPath
-          ? !!edge.columns?.some(column => hoveredColumnPath.has(columnRowKey(edge.source, column, model?.identifierCaseSensitive)))
-          : litBySelection(edge);
-        return columnTraceFlowEdge(edge, lit, lit && (!!hoveredColumnPath || !!highlightedNodeId), {
+        const lit = !hoveredColumnPath && litBySelection(edge);
+        return columnTraceFlowEdge(edge, lit, lit && !!highlightedNodeId, {
           state: 'unknown',
           sourceColumn: '',
           targetColumn: '',
@@ -1655,14 +1670,14 @@ export function GraphCanvas(props: GraphCanvasProps) {
         });
       })];
     }
-    if (!highlightedNodeId && !isFocusPaths) return localEdges;
+    if (!highlightedNodeId && !isFocusPaths) return objectEdges;
 
     const isTraceAnimationContext = trace.mode === 'applied' || trace.mode === 'filtered' || trace.mode === 'path-applied';
     const configAllowsAnimation = isTraceAnimationContext ? config.layout.edgeAnimation : config.layout.highlightAnimation;
-    const litAnimated = shouldAnimateEdges(localEdges.length, configAllowsAnimation);
+    const litAnimated = shouldAnimateEdges(objectEdges.length, configAllowsAnimation);
     const routeEdgeIds = activeRoute?.edgeIds ?? (isFocusPaths ? trace.tracedEdgeIds : undefined);
-    return decorateFlowEdges(localEdges, highlightedNodeId, litAnimated, edgeDecorationCache.current, routeEdgeIds);
-  }, [localEdges, highlightedNodeId, activeRoute, isFocusPaths, trace.tracedEdgeIds, config.layout.edgeAnimation, config.layout.highlightAnimation, trace.mode, columnViewActive, columnTraceView, hoveredColumnPath, model?.identifierCaseSensitive]);
+    return decorateFlowEdges(objectEdges, highlightedNodeId, litAnimated, edgeDecorationCache.current, routeEdgeIds);
+  }, [objectEdges, highlightedNodeId, activeRoute, isFocusPaths, trace.tracedEdgeIds, config.layout.edgeAnimation, config.layout.highlightAnimation, trace.mode, columnViewActive, columnTraceView, hoveredColumnPath, model?.identifierCaseSensitive]);
   displayedGraphRef.current = { nodes: displayNodes, edges: displayEdges, sourceNodes: syncedGraph.nodes, sourceEdges: syncedGraph.edges };
 
   const listedTrace = navigatorTrace ?? trace;
@@ -2122,6 +2137,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           identifierCaseSensitive={model?.identifierCaseSensitive}
           isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
           expandedSchemas={expandedSchemas}
+          indirectObjects={columnViewActive && indirectNodeIds.size > 0}
           inset={isDetailSearchOpen || analysisMode ? 'sidebar' : isTraceNavigatorOpen ? 'navigator' : showTraceNavigator && isTraceTreeCollapsed ? 'rail' : undefined}
         />
 

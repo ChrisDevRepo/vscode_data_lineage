@@ -1,5 +1,6 @@
 
-import type { ColumnLineState, ColumnTraceViewNode } from './columnTraceView';
+import type { ColumnTraceViewNode } from './columnTraceView';
+import type { ColumnTransformClass } from './shared/bridgeContract';
 import { schemaKey } from '../utils/sql';
 
 /** Supported lineage object kinds. The bridge contract's `ObjectTypeSchema` reuses this list. */
@@ -741,6 +742,14 @@ export type AiBadge = {
   emphasis?: 'lit' | 'dim';
 };
 
+/** Recorded uses of one column, for the hover text of its row. */
+export interface ColumnUse {
+  /** Classes of the direct relations the column feeds, in class order. */
+  direct: ColumnTransformClass[];
+  /** One line per step and use: the step's name, then the recorded note or else the classes. */
+  steps: string[];
+}
+
 /** The business data associated with a single column-trace node in the React Flow canvas. */
 export type ColumnTraceNodeData = {
   /** Checked source catalog comparison policy for row/object identity. */
@@ -748,11 +757,8 @@ export type ColumnTraceNodeData = {
   /** Positioned view node computed by `buildColumnTraceView` (`src/engine/columnTraceView.ts`). */
   view: ColumnTraceViewNode;
   traceControls?: TraceNodeControls;
-  /**
-   * Per-row line state for the state dot, keyed by row name; populated by the caller from edges
-   * touching the row, never computed here. An absent row renders an unstated dot.
-   */
-  rowLineStates?: Partial<Record<string, ColumnLineState>>;
+  /** What each row's column does in the steps that read it, by row name; absent when none does. */
+  rowUses?: Partial<Record<string, ColumnUse>>;
   /** Highlight state applied by node selection, matching {@link CustomNodeData.highlighted}. */
   highlighted?: boolean | 'yellow';
   /** Whether the node is de-emphasized because a different node is selected. */

@@ -13,8 +13,8 @@ export interface ColumnHoverState {
   onColumnHover: (nodeId: string, column: string | null) => void;
   /** Reports a row click; the same row again clears the pin. */
   onColumnSelect: (nodeId: string, column: string) => void;
-  /** `columnRowKey` of the pinned row; null for a hover-only preview. The path cannot identify the
-  * clicked row. */
+  /** `columnRowKey` of the clicked row, which the path cannot identify; null for a hover-only
+  * preview and for the direct lineage lit on opening. */
   pinnedRow: string | null;
 }
 

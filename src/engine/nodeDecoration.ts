@@ -1,6 +1,7 @@
 import type { Node as FlowNode } from '@xyflow/react';
-import type { ColumnTraceViewNode } from './columnTraceView';
-import type { AiBadge, AiHighlight, ColumnTraceNodeData, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
+import { COLUMN_TRANSFORM_CLASS_LABELS, columnRowKey, type ColumnTraceRelation, type ColumnTraceViewNode } from './columnTraceView';
+import { COLUMN_TRANSFORM_CLASSES, COLUMN_TRANSFORM_DIRECTION, isIndirectEdge } from './shared/bridgeContract';
+import type { AiBadge, AiHighlight, ColumnTraceNodeData, ColumnUse, CustomNodeData, GraphMode, TraceNodeControls, TraceState } from './types';
 
 /**
  * Per-node display state from selection, trace and AI overlay. Position is deliberately absent: a
@@ -19,6 +20,8 @@ export interface NodeDecorationInputs {
    * disables it; the trace origin stays lit either way.
    */
   litOverride?: ReadonlySet<string>;
+  /** Objects of a column analysis that only join or filter, which stand back. */
+  indirectNodeIds?: ReadonlySet<string>;
   /** Current trace mode, which decides whether the trace origin keeps its highlight. */
   traceMode: TraceState['mode'];
   traceSelectedNodeId: string | null;
@@ -56,6 +59,9 @@ export function createNodeDecorationCache(): NodeDecorationCache {
  * ordinary node's `data` never changes when another node is clicked.
  */
 export const LIT_CLASS_NAME = 'ln-lit';
+
+/** Class whose `src/index.css` rules make one node stand back without a selection. */
+const DIMMED_CLASS_NAME = 'ln-node-dimmed';
 
 /**
  * Node count above which React Flow's `onlyRenderVisibleElements` culling pays for itself; below it
@@ -111,7 +117,7 @@ export function pruneStaleEntries<K, V>(cache: Map<K, V>, present: ReadonlySet<K
 }
 
 /** Decoration inputs of a single node; Schema View callbacks and graph mode are cluster-only. */
-export type NodeSelectionInputs = Omit<NodeDecorationInputs, 'graphMode' | 'onExpandSchema' | 'onMakeSchemaCenter'>;
+export type NodeSelectionInputs = Omit<NodeDecorationInputs, 'graphMode' | 'indirectNodeIds' | 'onExpandSchema' | 'onMakeSchemaCenter'>;
 
 /** Selection, trace, and AI state derived for one non-schema node. */
 export interface NodeDecoration {
@@ -226,10 +232,10 @@ function reuseOrBuild(
  * React Flow applies to the outer wrapper without passing it to the memoized renderer, so `data`
  * stays stable whichever node is dimmed.
  */
-function applyDecoration(node: FlowNode, d: NodeDecoration): FlowNode {
+function applyDecoration(node: FlowNode, d: NodeDecoration, indirect: boolean): FlowNode {
   return {
     ...node,
-    className: d.lit ? LIT_CLASS_NAME : undefined,
+    className: d.lit ? LIT_CLASS_NAME : indirect ? DIMMED_CLASS_NAME : undefined,
     data: {
       ...node.data,
       highlighted: d.highlighted,
@@ -265,15 +271,43 @@ export function decorateFlowNodes(
       );
     }
     const decoration = computeNodeDecoration(node.id, (node.data as CustomNodeData).highlighted, inputs);
+    const indirect = !!inputs.indirectNodeIds?.has(node.id);
     return reuseOrBuild(
       node,
-      [decoration.lit, decoration.highlighted, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
+      [decoration.lit, indirect, decoration.highlighted, decoration.traceControls, decoration.aiHighlight, decoration.aiBadge, decoration.aiNote],
       cache,
-      () => applyDecoration(node, decoration),
+      () => applyDecoration(node, decoration, indirect),
     );
   });
   pruneStaleEntries(cache, present);
   return decorated;
+}
+
+/**
+ * What every column of a trace does in the steps that read it, keyed by {@link columnRowKey}.
+ *
+ * @param stepName - Display name of a step's node id.
+ */
+export function columnUses(
+  relations: readonly ColumnTraceRelation[],
+  stepName: (nodeId: string) => string,
+  identifierCaseSensitive?: boolean,
+): Map<string, ColumnUse> {
+  const uses = new Map<string, ColumnUse>();
+  for (const relation of relations) {
+    const key = columnRowKey(relation.fromNode, relation.fromCol, identifierCaseSensitive);
+    const use = uses.get(key) ?? { direct: [], steps: [] };
+    uses.set(key, use);
+    const classes = COLUMN_TRANSFORM_CLASSES.filter(c => relation.transforms?.includes(c));
+    if (!isIndirectEdge(relation)) {
+      use.direct = COLUMN_TRANSFORM_CLASSES.filter(c => use.direct.includes(c)
+        || (COLUMN_TRANSFORM_DIRECTION[c] === 'DIRECT' && classes.includes(c)));
+    }
+    const what = relation.note ?? classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' · ');
+    const line = [stepName(relation.hopNode), what].filter(Boolean).join(': ');
+    if (!use.steps.includes(line)) use.steps.push(line);
+  }
+  return uses;
 }
 
 /** One column node's last projection, kept with the inputs that produced it. */

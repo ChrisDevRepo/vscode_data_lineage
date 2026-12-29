@@ -14,6 +14,8 @@ interface LegendProps {
   isExpandedSchemaViewActive?: boolean;
   /** Schemas currently expanded into object nodes in Expanded Schema View. */
   expandedSchemas?: ReadonlySet<string>;
+  /** Explains the look of the objects that only join or filter in the column view. */
+  indirectObjects?: boolean;
   /** Left-edge occupant the legend sits beside: open sidebar, trace navigator, or reopen rail. */
   inset?: 'sidebar' | 'navigator' | 'rail';
 }
@@ -42,6 +44,7 @@ export const Legend = memo(function Legend({
   identifierCaseSensitive = false,
   isExpandedSchemaViewActive = false,
   expandedSchemas,
+  indirectObjects,
   inset,
 }: LegendProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -110,6 +113,12 @@ export const Legend = memo(function Legend({
             >
               {expanded ? 'Show less' : `+${schemas.length - SCHEMA_DISPLAY_LIMIT} more…`}
             </button>
+          )}
+          {indirectObjects && (
+            <div className="flex items-center gap-2 mt-2">
+              <div className="w-4 h-4 rounded-sm shrink-0 ln-indirect-swatch" />
+              <span className="text-[11px] ln-text">Only joins or filters</span>
+            </div>
           )}
         </div>
       )}

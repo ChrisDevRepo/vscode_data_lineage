@@ -53,6 +53,10 @@
 
   /* Node colors */
   --ln-node-bg: rgba(255, 255, 255, 0.95);
+  /* Card of an object that only joins or filters, and its secondary text: the muted colour is too
+     weak on that fill. */
+  --ln-node-indirect-bg: color-mix(in srgb, var(--ln-fg) 8%, var(--ln-bg));
+  --ln-node-indirect-fg: var(--ln-fg);
   --ln-node-border: rgba(0, 0, 0, 0.15);
 
   /* Highlight colors (node selection glow) */
@@ -228,6 +232,8 @@
   --ln-edge-min-strength: 0.5;
   --ln-input-border: color-mix(in srgb, var(--ln-input-fg) 50%, var(--ln-input-bg));
   --ln-node-bg: rgba(30, 30, 30, 0.95);
+  --ln-node-indirect-bg: color-mix(in srgb, var(--ln-fg) 15%, var(--ln-bg));
+  --ln-node-indirect-fg: color-mix(in srgb, var(--ln-fg) 90%, var(--ln-bg));
   --ln-node-border: rgba(255, 255, 255, 0.2);
   --ln-node-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   --ln-node-shadow-dimmed: 0 1px 2px rgba(0, 0, 0, 0.15);
@@ -261,6 +267,7 @@
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
   --ln-node-bg: var(--ln-bg);
+  --ln-node-indirect-bg: var(--ln-node-bg);
   --ln-node-border: var(--ln-contrast-border, #6fc3df);
   --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
   --ln-node-shadow-dimmed: none;
@@ -300,6 +307,7 @@
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
   --ln-node-bg: var(--ln-bg);
+  --ln-node-indirect-bg: var(--ln-node-bg);
   --ln-node-border: var(--ln-contrast-border, #0f4a85);
   --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
   --ln-node-shadow-dimmed: none;
@@ -1151,7 +1159,8 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
    selection didn't mark `.ln-lit` (the clicked node, its neighbours, or an edge between two lit
    nodes) is de-emphasised by these rules rather than by a per-node/per-edge style, so an
    unrelated node or edge never needs a new object identity just because a different node was
-   clicked. The column view marks its own dimmed cards `.ln-node-dimmed`. `--ln-edge-w` is each
+   clicked. The column view marks its own dimmed cards `.ln-node-dimmed`, as the object view
+   marks an object off the direct lineage of a column analysis. `--ln-edge-w` is each
    edge's own base stroke width, stamped on once when the edge is built (`withEdgeBaseWidthVar` in
    GraphCanvas.tsx) since graphBuilder.ts assigns different edges different base widths. */
 /* A dimmed node stands back by its frame and shadow, never by `opacity`: its text stays opaque in
@@ -1179,6 +1188,16 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   opacity: var(--ln-dim-node-frame-strength);
 }
 
+.ln-node-indirect {
+  --ln-bg-elevated: var(--ln-node-indirect-bg);
+  --ln-fg-muted: var(--ln-node-indirect-fg);
+}
+
+.ln-indirect-swatch {
+  background: var(--ln-node-indirect-bg);
+  border: 1px dashed var(--ln-node-border);
+}
+
 /* Edge density: `--ln-edge-density` (0 sparse … 1 dense) on the canvas root fades the edge color —
    paths, arrowheads and labels alike — and thins every object-view stroke down to the theme floors. */
 .react-flow.ln-edge-density {
@@ -1189,6 +1208,11 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 
 .react-flow.ln-edge-density .react-flow__edge-path {
   stroke-width: calc(var(--ln-edge-w, 1.2) * var(--ln-edge-width-scale)) !important;
+}
+
+/* A line of a column analysis that carries no value, in the object view: quieter, still readable. */
+.react-flow .react-flow__edge.ln-edge-dimmed .react-flow__edge-path {
+  opacity: 0.5;
 }
 
 .react-flow.ln-has-selection .react-flow__edge:not(.ln-lit) .react-flow__edge-path {

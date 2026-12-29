@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { Handle, Position, useReactFlowStoreApi } from '@xyflow/react';
 import {
   columnHandleId,
@@ -8,6 +8,7 @@ import {
   COLUMN_NODE_BORDER_WIDTH,
   COLUMN_ROW_HEIGHT,
   COLUMN_FACT_LINE_HEIGHT,
+  COLUMN_INDIRECT_HEADING_HEIGHT,
   COLUMN_TRANSFORM_NODE_WIDTH,
   COLUMN_TRANSFORM_CIRCLE_DIAMETER,
   COLUMN_TRANSFORM_NAME_STRIP_HEIGHT,
@@ -15,24 +16,22 @@ import {
   COLUMN_TRANSFORM_PORT_SPREAD,
   type ColumnTraceRow,
   type ColumnTraceStepFact,
-  type ColumnLineState,
 } from '../engine/columnTraceView';
 import { useColumnHover } from '../contexts/ColumnHoverContext';
 import { TYPE_COLORS, SHORT_TYPE_LABELS, getSchemaColor } from '../utils/schemaColors';
 import { cardHighlightStyle, resolveNodeHighlightStyle } from '../utils/nodeHighlightVisuals';
 import { Tooltip } from './ui/Tooltip';
-import { COLUMN_TRANSFORM_CLASS_LABELS } from './ColumnTraceEdge';
+import { COLUMN_TRANSFORM_CLASS_LABELS, TransformClassGlyph } from './ColumnTraceEdge';
 import { AiBadgeToolbar, AiNoteToolbar, AiHighlightTooltip, aiHighlightGroupProps } from './AiNodeAnnotations';
 import { TraceControlsRail, TraceNeighborPickerToolbar } from './CustomNode';
 import { useTraceNeighborPicker } from '../hooks/useTraceNeighborPicker';
-import { COLUMN_TRANSFORM_CLASSES } from '../engine/shared/bridgeContract';
-import type { ColumnTraceNodeData, ObjectType } from '../engine/types';
+import { COLUMN_TRANSFORM_CLASSES, COLUMN_TRANSFORM_DIRECTION, type ColumnTransformClass } from '../engine/shared/bridgeContract';
+import type { ColumnTraceNodeData, ColumnUse, ObjectType } from '../engine/types';
 
-function lineStateColor(state: ColumnLineState | undefined): string {
-  if (state === 'transformation') return 'var(--ln-ai-bu)';
-  if (state === 'passthrough') return 'var(--ln-fg-muted)';
-  return 'var(--ln-fg-dim)';
-}
+/** Size, in px, of a role symbol of a row; every row keeps room for {@link MAX_ROW_SYMBOLS}. */
+const ROW_SYMBOL_SIZE = 12;
+const ROW_SYMBOL_GAP = 2;
+const MAX_ROW_SYMBOLS = 2;
 
 /**
  * Row hover and focus transition. `index.css` handles both host and OS reduced-motion preferences.
@@ -42,8 +41,31 @@ const ROW_TRANSITION = 'background-color 120ms ease';
 /** Tint of a row on the active column thread — the lit-edge colour, softened behind the text. */
 const THREAD_ROW_BACKGROUND = 'color-mix(in srgb, var(--ln-focus-border) 18%, transparent)';
 
-function rowCenter(index: number): number {
-  return COLUMN_NODE_HEADER_HEIGHT + index * COLUMN_ROW_HEIGHT + COLUMN_ROW_HEIGHT / 2;
+/** Shrink weight of the data type beside a name of weight 1: a long type gives way first. */
+const TYPE_FLEX_SHRINK = 1000;
+
+/** Join and filter symbols of a row; an indirect column without either shows its value classes. */
+function rowSymbols(row: ColumnTraceRow): ColumnTransformClass[] {
+  const roles = row.indirect?.filter(c => COLUMN_TRANSFORM_DIRECTION[c] === 'INDIRECT') ?? [];
+  return (roles.length || !row.indirectOnly ? roles : row.indirect ?? []).slice(0, MAX_ROW_SYMBOLS);
+}
+
+const classLabels = (classes: readonly ColumnTransformClass[]) => classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' · ');
+
+/** Everything a row stands for: name and type, formula, its relations, and its use in each step. */
+function describeRow(row: ColumnTraceRow, use: ColumnUse | undefined): string {
+  return [
+    row.dataType ? `${row.name} · ${row.dataType}` : row.name,
+    row.computed ? `Computed: ${row.computed}` : row.computed === '' && 'Computed column',
+    !row.indirectOnly && ['Direct', use && classLabels(use.direct)].filter(Boolean).join(': '),
+    row.indirect && ['Indirect', classLabels(row.indirect)].filter(Boolean).join(': '),
+    ...use?.steps ?? [],
+  ].filter(Boolean).join('\n');
+}
+
+function rowCenter(rows: readonly ColumnTraceRow[], index: number): number {
+  return COLUMN_NODE_HEADER_HEIGHT + index * COLUMN_ROW_HEIGHT + COLUMN_ROW_HEIGHT / 2
+    + (rows[index]?.indirectOnly ? COLUMN_INDIRECT_HEADING_HEIGHT : 0);
 }
 
 /**
@@ -69,7 +91,7 @@ const HANDLE_HALF = 4;
  * ports sit on the row centre.
  */
 function portHandleStyle(view: ColumnTraceNodeData['view'], index: number, side: 'source' | 'target'): CSSProperties {
-  if (!view.isTransformNode) return { top: rowCenter(index) };
+  if (!view.isTransformNode) return { top: rowCenter(view.rows, index) };
   const width = view.width || COLUMN_TRANSFORM_NODE_WIDTH;
   const height = view.height || COLUMN_TRANSFORM_NODE_HEIGHT;
   const { cx, cy, radius, portY } = transformPortGeometry(view.rows.length, width, height - (view.localFacts ? COLUMN_FACT_LINE_HEIGHT : 0));
@@ -107,8 +129,7 @@ function ColumnTraceRowLine({
   row,
   nodeId,
   nodeTitle,
-  lineState,
-  startsIndirect,
+  use,
   focused,
   isTabStop,
   registerRef,
@@ -120,9 +141,7 @@ function ColumnTraceRowLine({
   row: ColumnTraceRow;
   nodeId: string;
   nodeTitle: string;
-  lineState: ColumnLineState | undefined;
-  /** First of the indirect-only rows, which follow the direct rows below a dashed rule. */
-  startsIndirect: boolean;
+  use: ColumnUse | undefined;
   focused: boolean;
   isTabStop: boolean;
   registerRef: (name: string, el: HTMLDivElement | null) => void;
@@ -139,7 +158,6 @@ function ColumnTraceRowLine({
   const style: CSSProperties = {
     height: COLUMN_ROW_HEIGHT,
     boxSizing: 'border-box',
-    ...(startsIndirect ? { borderTop: '1px dashed var(--ln-border-light)' } : {}),
     display: 'flex',
     alignItems: 'center',
     gap: 6,
@@ -155,14 +173,18 @@ function ColumnTraceRowLine({
   const marks = row.indirect?.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]);
   const ariaLabel = `${nodeTitle} column ${row.name}${row.dataType ? `, ${row.dataType}` : ''}${row.computed !== undefined ? ', computed' : ''}${marks ? `, ${marks.join(' · ')}` : ''}`;
 
+  const registerRow = useCallback((el: HTMLDivElement | null) => registerRef(row.name, el), [registerRef, row.name]);
+
   return (
+    <Tooltip content={describeRow(row, use)} placement="right" multiline asChild>
     <div
-      ref={el => registerRef(row.name, el)}
+      ref={registerRow}
       style={style}
       role="listitem"
       data-off-thread={isDeemphasised || undefined}
       tabIndex={isTabStop ? 0 : -1}
       aria-label={ariaLabel}
+      aria-description={describeRow(row, use)}
       data-indirect={row.indirect?.join(' ')}
       onKeyDown={event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -180,40 +202,22 @@ function ColumnTraceRowLine({
       onFocus={() => { onFocusStart(); onColumnHover(nodeId, row.name); }}
       onBlur={() => { onFocusEnd(); onColumnHover(nodeId, null); }}
     >
-      <span
-        aria-hidden="true"
-        style={{
-          width: 6,
-          height: 6,
-          borderRadius: 999,
-          flexShrink: 0,
-          // A ring off the thread, a filled dot otherwise: visible where muted equals body text.
-          ...(isDeemphasised
-            ? { boxShadow: `inset 0 0 0 1px ${lineStateColor(lineState)}` }
-            : { backgroundColor: lineStateColor(lineState) }),
-        }}
-      />
-      <span className="text-[10px]" style={{ color: row.indirectOnly || isDeemphasised ? 'var(--ln-fg-muted)' : 'var(--ln-fg)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400 }}>
+      <span aria-hidden="true" style={{ display: 'flex', gap: ROW_SYMBOL_GAP, width: MAX_ROW_SYMBOLS * ROW_SYMBOL_SIZE + ROW_SYMBOL_GAP, flexShrink: 0, color: 'var(--ln-fg-muted)' }}>
+        {rowSymbols(row).map(c => <TransformClassGlyph key={c} transformClass={c} size={ROW_SYMBOL_SIZE} />)}
+      </span>
+      <span className="text-[10px]" style={{ color: isDeemphasised ? 'var(--ln-fg-muted)' : 'var(--ln-fg)', flex: '1 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: isHoveredRow ? 600 : 400, fontStyle: row.indirectOnly ? 'italic' : undefined }}>
         {row.name}
       </span>
-      {marks && (
-        <Tooltip content={row.clause ?? marks.join(' · ')} placement="top" multiline asChild>
-          <span className="text-[10px]" aria-hidden="true" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0, fontStyle: 'italic', whiteSpace: 'nowrap' }}>
-            {marks.join(' · ')}
-          </span>
-        </Tooltip>
-      )}
       {row.computed !== undefined && (
-        <Tooltip content={row.computed || 'Computed column'} placement="top" multiline asChild>
-          <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0 }}>computed</span>
-        </Tooltip>
+        <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0 }}>computed</span>
       )}
       {row.dataType && (
-        <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>
+        <span className="text-[9px]" style={{ color: 'var(--ln-fg-muted)', flexShrink: TYPE_FLEX_SHRINK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {row.dataType}
         </span>
       )}
     </div>
+    </Tooltip>
   );
 }
 
@@ -324,7 +328,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
   const card = useRef<HTMLDivElement>(null);
   const { optionsStore } = useReactFlowStoreApi();
   const rowNames = view.rows.map(row => row.name);
-  const ports = JSON.stringify([data.identifierCaseSensitive, view.isTransformNode, rowNames]);
+  const ports = JSON.stringify([data.identifierCaseSensitive, view.isTransformNode, view.rows.map(row => [row.name, row.indirectOnly])]);
   const measuredPorts = useRef(ports);
   useLayoutEffect(() => {
     if (measuredPorts.current === ports) return;
@@ -363,13 +367,16 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
   const schemaColor = data.schemaColor ?? getSchemaColor(view.schema, undefined, data.identifierCaseSensitive);
   const nodeTitle = view.schema ? `${view.schema}.${view.label}` : view.label;
 
-  const rowsBlockHeight = view.rows.length * COLUMN_ROW_HEIGHT;
+  const firstIndirect = view.rows.findIndex(row => row.indirectOnly);
+  const rowsBlockHeight = view.rows.length * COLUMN_ROW_HEIGHT + (firstIndirect < 0 ? 0 : COLUMN_INDIRECT_HEADING_HEIGHT);
 
   const offThread = !!threadPath && !view.rows.some(r => threadPath.has(columnRowKey(id, r.name, data.identifierCaseSensitive)));
   const ownsPin = !!pinnedRow && view.rows.some(r => columnRowKey(id, r.name, data.identifierCaseSensitive) === pinnedRow);
   const onPinnedThread = !!pinnedRow && !!threadPath && !offThread;
   const { isHighlighted: highlighted, highlightColor, boxShadow, zIndex } =
     resolveNodeHighlightStyle(ownsPin ? 'yellow' : onPinnedThread || data.highlighted, data.aiHighlight);
+  /** An object that only joins or filters keeps a flat, dashed card, whatever is lit. */
+  const accentColor = view.indirectOnly ? `color-mix(in srgb, ${schemaColor} 40%, var(--ln-node-indirect-bg))` : schemaColor;
   const dimRing = data.aiHighlight
     && `0 0 0 5px color-mix(in srgb, ${data.aiHighlight.glow} var(--ln-dim-node-frame-strength), transparent)`;
 
@@ -382,8 +389,9 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         The dim class sits here so the card, the transform hub and their text share it. */}
     <div
       ref={card}
-      className={data.dimmed || offThread ? 'ln-node-dimmed' : undefined}
+      className={[view.indirectOnly && 'ln-node-indirect', (data.dimmed || offThread) && 'ln-node-dimmed'].filter(Boolean).join(' ') || undefined}
       {...aiHighlightGroupProps(data.aiHighlight)}
+      {...(view.indirectOnly ? { role: 'group', 'aria-label': [nodeTitle, 'indirect only', data.aiHighlight?.label].filter(Boolean).join(', ') } : {})}
       style={{
         position: 'relative',
         width: view.width || (view.isTransformNode ? COLUMN_TRANSFORM_NODE_WIDTH : COLUMN_NODE_WIDTH),
@@ -403,8 +411,14 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
         height: '100%',
         ...(view.isTransformNode ? {} : {
           borderWidth: COLUMN_NODE_BORDER_WIDTH,
-          ...cardHighlightStyle(highlighted, highlightColor, schemaColor),
+          ...cardHighlightStyle(highlighted, highlightColor, accentColor),
           boxShadow,
+          ...(view.indirectOnly ? {
+            borderStyle: 'dashed',
+            borderLeftStyle: 'solid',
+            backgroundColor: 'var(--ln-node-indirect-bg)',
+            ...(highlighted ? {} : { boxShadow: dimRing ?? 'none' }),
+          } : {}),
         }),
         display: 'flex',
         flexDirection: 'column',
@@ -445,14 +459,22 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
 
           <div role="list" style={{ position: 'relative', height: rowsBlockHeight, flexShrink: 0 }}>
             {view.rows.map((row, i) => (
+              <Fragment key={row.name}>
+              {i === firstIndirect && (
+                <div
+                  aria-hidden="true"
+                  className="text-[9px]"
+                  style={{ boxSizing: 'border-box', height: COLUMN_INDIRECT_HEADING_HEIGHT, lineHeight: `${COLUMN_INDIRECT_HEADING_HEIGHT}px`, padding: '0 8px', color: 'var(--ln-fg-muted)', ...(i > 0 ? { borderTop: '1px solid var(--ln-node-border)' } : {}) }}
+                >
+                  Indirect
+                </div>
+              )}
               <ColumnTraceRowLine
-                key={row.name}
-                startsIndirect={!!row.indirectOnly && !view.rows[i - 1]?.indirectOnly && i > 0}
                 row={row}
                 nodeId={id}
                 nodeTitle={nodeTitle}
                 identifierCaseSensitive={data.identifierCaseSensitive}
-                lineState={data.rowLineStates?.[row.name]}
+                use={data.rowUses?.[row.name]}
                 focused={focusedRow === row.name}
                 isTabStop={row.name === tabStopRow}
                 registerRef={registerRowRef}
@@ -460,6 +482,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
                 onFocusStart={() => { setFocusedRow(row.name); setActiveRow(row.name); }}
                 onFocusEnd={() => setFocusedRow(null)}
               />
+              </Fragment>
             ))}
           </div>
           {view.localFacts && <FactSummary facts={view.localFacts} />}

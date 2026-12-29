@@ -89,11 +89,11 @@ export function describeColumnEdge(data: Pick<ColumnTraceEdgeData, 'sourceColumn
   return `${classes.map(c => COLUMN_TRANSFORM_CLASS_LABELS[c]).join(' + ')}:\n${detail}`;
 }
 
-function GlyphSvg({ transformClass, children }: { transformClass: ColumnTransformClass; children: ReactNode }) {
+function GlyphSvg({ transformClass, size, children }: { transformClass: ColumnTransformClass; size: number; children: ReactNode }) {
   return (
     <svg
-      width={CHIP_GLYPH_SIZE}
-      height={CHIP_GLYPH_SIZE}
+      width={size}
+      height={size}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -112,18 +112,18 @@ function GlyphSvg({ transformClass, children }: { transformClass: ColumnTransfor
  * Inline SVG glyph per transform class: stroked primitives in a shared 24-unit box. Direction is
  * shown by the line's dash, never by the chip.
  */
-function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransformClass }) {
+export function TransformClassGlyph({ transformClass, size = CHIP_GLYPH_SIZE }: { transformClass: ColumnTransformClass; size?: number }) {
   switch (transformClass) {
     case 'pass_through':
       return (
-        <GlyphSvg transformClass={transformClass}>
+        <GlyphSvg transformClass={transformClass} size={size}>
           <path d="M4 12h14" />
           <path d="M14 8l4 4-4 4" />
         </GlyphSvg>
       );
     case 'compute':
       return (
-        <GlyphSvg transformClass={transformClass}>
+        <GlyphSvg transformClass={transformClass} size={size}>
           <text
             x="12"
             y="12"
@@ -142,20 +142,20 @@ function TransformClassGlyph({ transformClass }: { transformClass: ColumnTransfo
       );
     case 'aggregate':
       return (
-        <GlyphSvg transformClass={transformClass}>
+        <GlyphSvg transformClass={transformClass} size={size}>
           <path d="M18 5H6l7 7-7 7h12" />
         </GlyphSvg>
       );
     case 'combine':
       return (
-        <GlyphSvg transformClass={transformClass}>
+        <GlyphSvg transformClass={transformClass} size={size}>
           <circle cx="9" cy="12" r="6" />
           <circle cx="15" cy="12" r="6" />
         </GlyphSvg>
       );
     case 'filter':
       return (
-        <GlyphSvg transformClass={transformClass}>
+        <GlyphSvg transformClass={transformClass} size={size}>
           <path d="M4 5h16l-6.5 7.2V19l-3-2.4v-4.4L4 5Z" />
         </GlyphSvg>
       );
