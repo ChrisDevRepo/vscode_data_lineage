@@ -747,6 +747,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 
 /* Report card */
 .ln-ai-description-overlay {
+  container: ln-report / inline-size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -883,6 +884,21 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   gap: 4px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--ln-border-light);
+}
+.ln-ai-section-select { display: none; }
+@container ln-report (max-width: 600px) {
+  .ln-ai-section-select {
+    display: block;
+    max-inline-size: 100%;
+    padding: 2px 6px;
+    background: var(--ln-input-bg);
+    color: var(--ln-input-fg);
+    border: 1px solid var(--ln-input-border);
+    border-radius: 3px;
+    font: inherit;
+    font-size: 12px;
+  }
+  .ln-ai-section-select ~ .ln-ai-section-chip { display: none; }
 }
 .ln-ai-section-chip {
   font-size: 10px;
@@ -1056,6 +1072,53 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 .ln-ai-description-md .ln-ai-column-evidence :is(th, td, code) {
   font-size: inherit;
+}
+
+/* Let the report read as a document. Chat shares the Markdown renderer and has its own sizing. */
+.ln-ai-description-body .ln-ai-description-md {
+  --ln-ai-description-font-size: calc(var(--ln-chat-font-size) + var(--ln-ai-description-step) + 1px);
+  --ln-ai-description-h1-font-size: 1.45em;
+  --ln-ai-description-h2-font-size: 1.28em;
+}
+.ln-ai-description-body .ln-ai-description-md > :is(h1, h2, h3) {
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.ln-ai-description-body .ln-ai-description-md > h1:first-child { margin-block: 4px 12px; }
+.ln-ai-description-body .ln-ai-description-md > h2[id] {
+  margin-block: 1.65em .5em;
+}
+.ln-ai-description-body .ln-ai-description-md > p { margin-block: .7em; }
+.ln-ai-description-body .ln-ai-description-md li + li { margin-block-start: .45em; }
+.ln-ai-description-body .ln-ai-description-md code:not(pre code, td code, th code) { padding-inline: .16em; }
+.ln-ai-description-body .ln-ai-description-md pre {
+  border: 1px solid var(--ln-border-light);
+  margin-block: .85em;
+}
+
+/* Let one viewport scroll a wide equation. Scrolling the typeset child as well adds a
+   second scrollbar that clips the bottom of fractions and cases. */
+.ln-ai-description-body .katex-display {
+  padding-block: .5em;
+}
+.ln-ai-description-body .katex-display > .katex {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  overflow: visible;
+}
+
+@container ln-report (min-width: 800px) {
+  .ln-ai-description-body .ln-ai-description-md { --ln-report-measure: calc(52 * var(--ln-ai-description-font-size)); }
+  .ln-ai-description-body .ln-ai-description-md > * {
+    max-inline-size: var(--ln-report-measure);
+    margin-inline: auto;
+  }
+  /* A long expression, SQL excerpt or table may use the additional space when maximized. */
+  .ln-ai-description-body .ln-ai-description-md > :is(pre, details, .ln-ai-table-scroll, p:has(.katex-display)) {
+    inline-size: fit-content;
+    min-inline-size: min(100%, var(--ln-report-measure));
+    max-inline-size: 100%;
+  }
 }
 
 /* #endregion */

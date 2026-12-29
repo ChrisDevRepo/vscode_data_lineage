@@ -259,6 +259,19 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
       </div>
       {sections && sections.length > 0 && (
         <div className="ln-ai-section-chips" role="navigation" aria-label="Report sections">
+          {sections.length > 3 && (
+            <select
+              className="ln-ai-section-select"
+              aria-label="Jump to report chapter"
+              value={activeSection ?? ''}
+              onChange={event => onFocusSection?.(event.target.value === '' ? null : Number(event.target.value))}
+            >
+              <option value="">All {sections.length} chapters</option>
+              {sections.map(section => (
+                <option key={section.n} value={section.n}>{section.n} {section.label}</option>
+              ))}
+            </select>
+          )}
           {sections.map(section => (
             <button
               key={section.n}

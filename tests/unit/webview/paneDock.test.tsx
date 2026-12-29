@@ -6,6 +6,7 @@
 import { act, useState, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiDescriptionOverlay } from '../../../src/components/AiDescriptionOverlay';
 import { ChatDock } from '../../../src/components/ChatDock';
 import { PaneRegion } from '../../../src/components/PaneRegion';
 import { HostContext } from '../../../src/contexts/HostContext';
@@ -194,4 +195,31 @@ describe('pane of the host', () => {
     expect(tab('SQL').getAttribute('aria-expanded')).toBe('true');
     expect(tab('Orders').getAttribute('aria-expanded')).toBe('false');
   });
+});
+
+it('lets the compact chapter picker focus and clear the same numbered section as a chip', async () => {
+  const sections = ['Sources', 'Match', 'Price', 'Result'].map((label, index) => ({ n: index + 1, label, nodeIds: [] }));
+  const onFocusSection = vi.fn();
+  const host = { post: () => {}, subscribe: () => () => {} };
+  const show = (count: number) => act(async () => root.render(
+    <HostContext.Provider value={host}>
+      <AiDescriptionOverlay viewName="Report" description="Summary" expanded
+        sections={sections.slice(0, count)} activeSection={2} onFocusSection={onFocusSection} />
+    </HostContext.Provider>,
+  ));
+  await show(3);
+  expect(container().querySelector('select')).toBeNull();
+  await show(4);
+  const picker = container().querySelector<HTMLSelectElement>('select[aria-label="Jump to report chapter"]')!;
+  expect(picker.selectedOptions[0].textContent).toBe('2 Match');
+  const chips = [...container().querySelectorAll<HTMLButtonElement>('.ln-ai-section-chip')];
+  expect([...picker.options].slice(1).map(option => option.textContent)).toEqual(chips.map(chip => chip.textContent));
+  const select = (value: string) => act(() => {
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  select('4');
+  expect(onFocusSection).toHaveBeenLastCalledWith(4);
+  select('');
+  expect(onFocusSection).toHaveBeenLastCalledWith(null);
 });
