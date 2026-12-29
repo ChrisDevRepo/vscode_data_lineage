@@ -33,11 +33,15 @@ jobs:
             "customer-data/**"
           )
 
-          # Allowed dacpac files (demo + AdventureWorks test data only)
+          # Allowed dacpac files (demo, AdventureWorks and synthetic platform test fixtures)
           ALLOWED_DACPACS=(
             "assets/demo.dacpac"
             "tests/fixtures/AdventureWorks2025_AI.dacpac"
             "tests/fixtures/AdventureWorks_sdk-style.dacpac"
+            "tests/fixtures/platforms/azure-sql.dacpac"
+            "tests/fixtures/platforms/fabric-sql-database.dacpac"
+            "tests/fixtures/platforms/fabric-warehouse.dacpac"
+            "tests/fixtures/platforms/synapse-dedicated.dacpac"
           )
 
           FOUND_FILES=""
