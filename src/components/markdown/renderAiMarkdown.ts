@@ -60,11 +60,21 @@ const marked = new Marked({ gfm: true, breaks: false })
     extensions: [{
       name: 'columnEvidence',
       renderer(token: Tokens.Generic): string {
-        const rows = (token.tokens ?? []).flatMap(t => (t.type === 'table' ? t.rows : []));
+        const rows: Tokens.TableCell[][] = (token.tokens ?? []).flatMap(t => (t.type === 'table' ? t.rows : []));
+        for (const row of rows) {
+          for (const cell of row.slice(0, 2)) {
+            cell.tokens = cell.tokens.map(t => t.type === 'codespan' ? { ...t, type: 'columnReference' } : t);
+          }
+        }
         const outputs = rows.filter(row => row[0]?.text).length;
         const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
         const links = rows.filter(row => row[1]?.text).length; // a row without a source links nothing
         return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(links, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
+      },
+    }, {
+      name: 'columnReference',
+      renderer(token: Tokens.Generic): string {
+        return `<code>${escapeHtml(token.text).replaceAll('].', '].<wbr>')}</code>`;
       },
     }],
     renderer: {

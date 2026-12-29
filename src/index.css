@@ -1034,6 +1034,16 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 .ln-ai-description-md .ln-ai-column-evidence td {
   padding: 2px 6px;
 }
+/* Give the two qualified names most of the row and allow long identifiers to wrap. */
+.ln-ai-description-md .ln-ai-column-evidence td:not(:last-child) {
+  overflow-wrap: anywhere;
+}
+.ln-ai-description-md .ln-ai-column-evidence td:last-child {
+  width: 23%;
+}
+.ln-ai-description-md .ln-ai-column-evidence td code {
+  padding: 1px 2px;
+}
 .ln-ai-description-md .ln-ai-column-evidence :is(th, td, code) {
   font-size: inherit;
 }
