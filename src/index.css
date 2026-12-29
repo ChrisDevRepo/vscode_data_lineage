@@ -989,6 +989,11 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 .ln-ai-description-md li {
   margin: 3px 0;
 }
+/* A warning box supplies its own marker. A group of callouts aligns with the report text. */
+.ln-ai-description-body ul > li.ln-ai-report-warning { list-style-type: none; }
+.ln-ai-description-body ul:has(> li.ln-ai-report-warning):not(:has(> li:not(.ln-ai-report-warning))) {
+  padding-inline-start: 0;
+}
 /* A loose list can contain a paragraph with the same warning marker. Style its item once. */
 .ln-ai-description-body :is(li.ln-ai-report-warning, p.ln-ai-report-warning:not(li p)) {
   margin-block: 8px;
