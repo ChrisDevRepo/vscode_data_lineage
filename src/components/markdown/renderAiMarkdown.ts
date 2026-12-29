@@ -1,6 +1,6 @@
 import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify';
 import katex from 'katex';
-import { Marked, type Token, type Tokens } from 'marked';
+import { Marked, Renderer, type Token, type Tokens } from 'marked';
 import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { markedKatexExtension } from './markedKatexExtension';
 
@@ -78,6 +78,10 @@ const marked = new Marked({ gfm: true, breaks: false })
       },
     }],
     renderer: {
+      table(token: Tokens.Table): string {
+        const table = Renderer.prototype.table.call(this, token);
+        return `<div class="ln-ai-table-scroll">${table}</div>\n`;
+      },
       html(token: Tokens.HTML | Tokens.Tag): string {
         // Only bare small tags pass through (object line size); other tags, including small with
         // attributes, stay literal text.
