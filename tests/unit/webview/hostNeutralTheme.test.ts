@@ -41,6 +41,22 @@ describe('neutral theme attributes read by core', () => {
     expect(getMonacoTheme()).toBe('vs');
   });
 
+  it.each(['contrast-dark', 'contrast-light'])('renders %s with only the body attribute', theme => {
+    document.body.dataset.lnTheme = theme;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    const rules = Array.from(sheet.cssRules).filter((rule): rule is CSSStyleRule =>
+      rule instanceof CSSStyleRule && rule.selectorText.startsWith(':where(:root')
+        && document.documentElement.matches(rule.selectorText));
+    const value = (key: string) => rules.map(r => r.style.getPropertyValue(`--ln-${key}`)).filter(Boolean).at(-1);
+    const dark = theme === 'contrast-dark';
+    expect([value('bg'), value('fg')]).toEqual(dark ? ['#000000', '#ffffff'] : ['#ffffff', '#000000']);
+    expect(value('edge-color-base')).toBe('var(--ln-contrast-border, var(--ln-fg))');
+    expect(value('dim-column-opacity')).toBe('var(--ln-dim-edge-opacity)');
+    expect(Number(value('dim-edge-opacity'))).toBeGreaterThanOrEqual(0.8);
+    expect(Number(value('dim-edge-opacity'))).toBeLessThan(1);
+  });
+
   it('notifies a subscriber when the neutral attribute changes, and not after it stops', async () => {
     let calls = 0;
     const stop = onThemeKindChange(() => { calls += 1; });
@@ -120,7 +136,8 @@ describe('neutral theme attributes read by core', () => {
       .map((rule) => rule[1].trim())
       .filter((selector) => /:root|body|data-ln-theme/.test(selector));
     const themed = NEUTRAL.map(({ theme }) => `:where(:root:has(> body[data-ln-theme="${theme}"]))`);
-    expect([...new Set(tokenRules)].sort()).toEqual([':where(:root)', ...themed].sort());
+    const contrast = ':where(:root:has(> body[data-ln-theme^="contrast-"]))';
+    expect([...new Set(tokenRules)].sort()).toEqual([':where(:root)', contrast, ...themed].sort());
     const hostCss = readFileSync(join(SRC, 'host-vscode/webview/theme.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect([...hostCss.matchAll(/([^{};]+)\{[^{}]*?(?<![\w(-])--ln-/g)].map((rule) => rule[1].trim())).toEqual([':root']);
   });
@@ -128,6 +145,49 @@ describe('neutral theme attributes read by core', () => {
   it('gives every icon the colour of its parent under forced colours', () => {
     const rule = /@media \(forced-colors: active\) \{\s*([^{}]+)\{\s*color: inherit !important;/.exec(CSS)?.[1].trim();
     expect(rule).toBe(':where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) svg');
+  });
+
+  it('uses the system canvas text for graph lines and selection under forced colours', () => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    const forced = Array.from(sheet.cssRules).filter((rule): rule is CSSMediaRule =>
+      rule instanceof CSSMediaRule && rule.conditionText === '(forced-colors: active)');
+    const canvas = forced.flatMap(rule => Array.from(rule.cssRules)).find((rule): rule is CSSStyleRule =>
+      rule instanceof CSSStyleRule && rule.selectorText === '.ln-root .react-flow');
+    for (const token of ['edge-color-base', 'edge-color', 'focus-border']) {
+      expect(canvas?.style.getPropertyValue(`--ln-${token}`)).toBe('CanvasText');
+    }
+  });
+
+  it('converts the numeric base width to pixels before adding selection and focus widths', () => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS);
+    const widths = Array.from(sheet.cssRules).filter((rule): rule is CSSStyleRule =>
+      rule instanceof CSSStyleRule && rule.selectorText.endsWith('.react-flow__edge-path'))
+      .map(rule => rule.style.getPropertyValue('stroke-width')).filter(width => width.startsWith('max('));
+    expect(widths).toHaveLength(2);
+    for (const width of widths) expect(width).toContain('var(--ln-edge-w, 1.2) * 1px');
+  });
+
+  it('lets hosts theme inline and block code independently of input fields', () => {
+    const style = document.createElement('style');
+    style.textContent = CSS.replace(/^@import .*$/gm, '');
+    const sample = document.createElement('div');
+    sample.innerHTML = '<div class="ln-ai-description-md"><code>x</code>' +
+      '<pre><code class="language-sql">SELECT 1</code></pre></div><input class="ln-input">';
+    const fills = () => Array.from(sample.querySelectorAll('code, pre, input'),
+      element => getComputedStyle(element).backgroundColor);
+    sample.style.setProperty('--ln-input-bg', '#334455');
+    document.body.append(style, sample);
+    try {
+      const input = 'rgb(51, 68, 85)', clear = 'rgba(0, 0, 0, 0)';
+      expect(fills()).toEqual([input, input, clear, input]);
+      style.textContent += ':root { --ln-code-bg: #112233; }';
+      expect(fills()).toEqual(['rgb(17, 34, 51)', 'rgb(17, 34, 51)', clear, input]);
+    } finally {
+      style.remove();
+      sample.remove();
+    }
   });
 
   it('keeps every vscode theme attribute and class out of src outside src/host-vscode', () => {

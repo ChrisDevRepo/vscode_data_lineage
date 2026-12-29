@@ -16,6 +16,7 @@ import { jsonPointer, patternPointer, makeRejection, repairHint, rowIssue, type 
 import { REJECTION_CODES } from '../support/rejectionCodes';
 import { codeSpan } from '../support/text';
 import { joinSqlLines } from '../../engine/shared/sqlSpans';
+import { markSqlComments } from '../../utils/sqlComments';
 import { computedColumns } from '../../engine/shared/columnFacts';
 import { normalizeColName, quoteIdentifier } from '../../utils/sql';
 import { FOCUS_NODE_HREF_PREFIX, isIndirectEdge, type AIViewMetadata, type ColumnTransformClass } from '../../engine/shared/bridgeContract';
@@ -673,6 +674,8 @@ export function evidenceCoverage(
 /** Container prefix of a line: block-quote markers, indentation and a list marker. */
 const CONTAINER_PREFIX = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?/;
 
+const containerIndent = (prefix: string) => prefix.replace(/[^\s>]/g, ' ');
+
 /** Info string of an evidence reference: optional info words, then the id (group 1). */
 const EVIDENCE_ID_INFO = /^[ \t]*(?:[^\s`]+[ \t]+)*?(S\d+)[ \t]*$/;
 
@@ -794,15 +797,16 @@ function placeFenceBlock(
   fence: LocatedSqlFence,
   extent: FenceExtent,
   blockLines: readonly string[],
-): { out: string; cursor: number } {
-  const indent = fence.container.replace(/[^\s>]/g, ' ');
+): { out: string; cursor: number; offset: number } {
+  const indent = containerIndent(fence.container);
   const ownStart = text.slice(extent.lineStart, extent.from) === fence.container;
   const before = ownStart ? text.slice(cursor, extent.from) : `${text.slice(cursor, extent.from).trimEnd()}\n`;
+  const offset = before.length + (ownStart ? 0 : indent.length);
   const block = blockLines.map((line, k) => (line && (k > 0 || !ownStart) ? indent + line : line)).join('\n');
   const after = text.slice(extent.to, extent.lineEnd);
   const rest = after.trimStart();
-  if (rest === '') return { out: before + block, cursor: extent.to };
-  return { out: `${before}${block}\n${indent}`, cursor: extent.to + after.length - rest.length };
+  if (rest === '') return { out: before + block, cursor: extent.to, offset };
+  return { out: `${before}${block}\n${indent}`, cursor: extent.to + after.length - rest.length, offset };
 }
 
 /**
@@ -818,10 +822,12 @@ function placeFenceBlock(
  *
  * @param text - One authored text field.
  * @param blocks - The id to block lookup from {@link assignEvidenceIds}.
+ * @param sources - Records the quoted node per fence, before the citation ids disappear.
  */
 export function expandEvidenceRefs(
   text: string,
   blocks: ReadonlyMap<string, EvidenceBlock>,
+  sources?: Map<number, string>,
 ): { text: string; unknownIds: string[]; malformedRefs: string[] } {
   const fences = [...locateSqlFences(text)];
   const byStart = new Map(fences.map(fence => [fence.start, fence]));
@@ -850,10 +856,30 @@ export function expandEvidenceRefs(
       continue;
     }
     const placed = placeFenceBlock(text, cursor, fence, fenceExtent(text, fence), block.raw.split('\n'));
+    sources?.set(out.length + placed.offset, block.nodeId);
     out += placed.out;
     cursor = placed.cursor;
   }
   return { text: out + text.slice(cursor), unknownIds, malformedRefs };
+}
+
+/**
+ * Final Markdown also accepts tilde fences and whitespace before the language. Skip other
+ * languages as a whole, including examples that contain literal SQL fences.
+ */
+function* reportSqlBlocks(text: string) {
+  const opener = /^([ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?)(`{3,}|~{3,})([^\r\n]*)\r?\n/gm;
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const [, prefix, marker, info] = match;
+    const close = new RegExp(`^[ \\t>]*${marker[0]}{${marker.length},}[ \\t]*\\r?$`, 'gm');
+    const start = opener.lastIndex;
+    close.lastIndex = start;
+    const end = close.exec(text)?.index ?? text.length;
+    opener.lastIndex = end === text.length ? end : close.lastIndex;
+    if (info.trim().toLowerCase() === 'sql') {
+      yield { offset: match.index + prefix.length, start, end, indent: containerIndent(prefix) };
+    }
+  }
 }
 
 /**
@@ -883,6 +909,11 @@ export function orderAndAssemble(
     closing?: string;
     /** Optional node lookup for the per-section object line. */
     nodeMap?: Map<string, { id: string; name: string }>;
+    /** Only final previews annotate quoted SQL. A failed draft stays verbatim. */
+    getDdl?: (id: string) => string | undefined;
+    /** Citation owners by fence offset in each wrapper field or section index. */
+    sources?: ReadonlyMap<string | number, ReadonlyMap<number, string>>;
+    blocks?: ReadonlyMap<string, EvidenceBlock>;
   },
 ): {
   badges: Array<{ node_id: string; text: string }>;
@@ -911,11 +942,33 @@ export function orderAndAssemble(
 
   const badges = [...nodeToLabel].map(([node_id, label]) => ({ node_id, text: `${labelToNumber.get(label)} ${label}` }));
 
+  // Amended sections keep the expanded SQL. A unique captured block still identifies its owner.
+  const captured = new Map<string, string | null>();
+  for (const block of opts?.blocks?.values() ?? []) {
+    const body = block.raw.split('\n').slice(1, -1).join('\n').trim();
+    const prior = captured.get(body);
+    captured.set(body, prior === undefined || prior === block.nodeId ? block.nodeId : null);
+  }
+  let hasSql = false;
+  const render = (text: string, field: string | number, ids: readonly string[] = []) => {
+    if (!opts?.getDdl) return text;
+    const sources = opts.sources?.get(field);
+    let out = '', cursor = 0;
+    for (const { offset, start, end, indent } of reportSqlBlocks(text)) {
+      hasSql = true;
+      const sql = text.slice(start, end);
+      const body = indent ? sql.split('\n').map(line => line.startsWith(indent) ? line.slice(indent.length) : line).join('\n') : sql;
+      const owner = sources?.get(offset) ?? captured.get(body.trim()) ?? (ids.length === 1 ? ids[0] : undefined);
+      out += text.slice(cursor, start) + markSqlComments(sql, owner ? opts.getDdl(owner) : undefined);
+      cursor = end;
+    }
+    return out + text.slice(cursor);
+  };
   const parts: string[] = [];
-  if (opts?.title)        parts.push(`# ${opts.title}`);
-  if (opts?.intro)        parts.push(opts.intro);
+  if (opts?.title)        parts.push(`# ${render(opts.title, 'title')}`);
+  if (opts?.intro)        parts.push(render(opts.intro, 'intro'));
   if (opts?.preface)      parts.push(opts.preface);
-  const sectionMap = new Map(sections.map(sec => [sec.label, sec.text]));
+  const sectionMap = new Map(sections.map((sec, i) => [sec.label, render(sec.text ?? '', i, sec.node_ids)]));
   for (const label of uniqueLabels) {
     const n = labelToNumber.get(label)!;
     const text = sectionMap.get(label) ?? '';
@@ -933,7 +986,10 @@ export function orderAndAssemble(
     if (objectLine) section += `\n\n${objectLine}`;
     parts.push(section);
   }
-  if (opts?.closing) parts.push(`---\n\n${opts.closing}`);
+  if (opts?.closing) parts.push(`---\n\n${render(opts.closing, 'closing')}`);
+  if (hasSql) {
+    parts.push('<small>`@ai` marks comments written by the AI. `-- ...` marks left-out lines. Neither is in the original SQL.</small>');
+  }
 
   return { badges, description: parts.join('\n\n'), droppedSectionLinks };
 }

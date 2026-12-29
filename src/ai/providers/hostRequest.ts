@@ -7,9 +7,9 @@ import {
   ANTHROPIC_VERSION_HEADER,
   anthropicBetas,
 } from './anthropicProtocol';
-import { DEFAULT_EFFORT, effortOf, isAppFilledKey, isCredentialOption, levelOf, type NamedModelEntry } from './modelEntries';
+import { DEFAULT_EFFORT, effortOf, isAppFilledKey, entryBody, levelOf, type HostedModelEntry, type HostedCompatibleEntry, type NamedModelEntry } from './modelEntries';
 import { isRecord } from '../../utils/isRecord';
-import { hostRoutes } from './hostRoutes';
+import { hostRoutes, hasForbiddenOptionKey } from './hostRoutes';
 
 /** Restrictions supplied by the trusted host for this model grant. */
 export type HostRequestPolicy = {
@@ -47,7 +47,7 @@ const textFormat = z.strictObject({ type: z.literal('json_schema'), name: z.stri
   description: z.string().optional(), strict: z.boolean().optional() }).optional();
 const outputFormat = z.strictObject({ type: z.literal('json_schema'), schema: object }).optional();
 
-function responses(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.ZodType | undefined) {
+function responses(entry: HostedModelEntry, name: z.ZodType<string>, effort: z.ZodType | undefined) {
   const item = z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('message'), role: z.enum(['system', 'developer', 'user', 'assistant']),
       content: z.union([z.string(), z.array(responsePart)]), id: z.string().optional(), status,
@@ -74,6 +74,31 @@ function responses(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zo
     tool_choice: z.union([z.enum(['auto', 'required', 'none']),
       z.strictObject({ type: z.literal('function'), name })]).optional(),
     ...(entry.provider === 'azure' ? { parallel_tool_calls: z.literal(false).optional() } : {}),
+  });
+}
+
+function completions(entry: HostedCompatibleEntry, name: z.ZodType<string>) {
+  const content = z.union([z.string(), z.array(text)]);
+  const call = z.strictObject({
+    type: z.literal('function'), id: z.string(),
+    function: z.strictObject({ name, arguments: z.string() }),
+  });
+  const message = z.discriminatedUnion('role', [
+    z.strictObject({ role: z.enum(['system', 'developer', 'user']), content }),
+    z.strictObject({ role: z.literal('assistant'), content: content.nullable(),
+      tool_calls: z.array(call).optional() }),
+    z.strictObject({ role: z.literal('tool'), name: name.optional(), tool_call_id: z.string(), content }),
+  ]);
+  return z.strictObject({
+    model: z.literal(entry.model),
+    messages: z.array(message).min(1),
+    stream: z.boolean().optional(),
+    stream_options: z.strictObject({ include_usage: z.literal(true) }).optional(),
+    tools: z.array(z.strictObject({ type: z.literal('function'),
+      function: z.strictObject({ name, description: z.string().optional(), parameters: object,
+        strict: z.boolean().optional() }) })).optional(),
+    tool_choice: z.union([z.enum(['auto', 'required', 'none']),
+      z.strictObject({ type: z.literal('function'), function: z.strictObject({ name }) })]).optional(),
   });
 }
 
@@ -114,7 +139,7 @@ function messages(entry: NamedModelEntry, name: z.ZodType<string>, effort: z.Zod
  * the app also adds the answer format, or the host's level where the entry states none.
  */
 function entryParameter(
-  entry: NamedModelEntry, key: string, value: unknown, effort: z.ZodType | undefined,
+  entry: HostedModelEntry, key: string, value: unknown, effort: z.ZodType | undefined,
 ): z.ZodType {
   const anthropic = entry.provider === 'anthropic';
   const level = effort && { effort: effort.optional() };
@@ -124,7 +149,7 @@ function entryParameter(
   return filled && isRecord(value) ? z.strictObject({ ...filled, ...exactFields(value) }) : exactly(value);
 }
 
-/** A serialized request on one of the named provider's authorized routes. */
+/** A serialized request on one of the provider's authorized routes. */
 export interface ValidatedHostRequest {
   readonly method: 'GET' | 'POST';
   readonly path: string;
@@ -136,7 +161,7 @@ export interface ValidatedHostRequest {
  * Serverless proxies merge these with their own authentication headers.
  */
 export function hostRequestHeaders(
-  entry: NamedModelEntry, validated: ValidatedHostRequest,
+  entry: HostedModelEntry, validated: ValidatedHostRequest,
 ): Readonly<Record<string, string>> {
   const headers: Record<string, string> = {};
   if (validated.method === 'POST') headers['content-type'] = 'application/json';
@@ -149,19 +174,6 @@ export function hostRequestHeaders(
   return headers;
 }
 
-// Even a configured provider option must not introduce a transport or conversation override.
-const forbiddenOption = /^(?:headers|url|base[_-]?url|endpoint|credentials?|configuration|client[_-]?options|request[_-]?headers|__proto__|constructor|prototype)$/i;
-
-function hasForbiddenOptionKey(value: object, seen = new WeakSet<object>()): boolean {
-  if (seen.has(value)) return false;
-  seen.add(value);
-  for (const [key, child] of Object.entries(value)) {
-    if (isCredentialOption(key) || forbiddenOption.test(key)) return true;
-    if (typeof child === 'object' && child !== null && hasForbiddenOptionKey(child, seen)) return true;
-  }
-  return false;
-}
-
 /**
  * Validates the method, full pathname and JSON body of an untrusted serialized HostFetch call
  * against the entry and policy. The host owns authentication, destination, credentials and size
@@ -169,21 +181,23 @@ function hasForbiddenOptionKey(value: object, seen = new WeakSet<object>()): boo
  * contract.
  */
 export function validateHostRequest(
-  entry: NamedModelEntry, input: unknown, policy: HostRequestPolicy = {},
+  entry: HostedModelEntry, input: unknown, policy: HostRequestPolicy = {},
 ): ValidatedHostRequest {
   const name = z.string().min(1).refine(value => policy.allowedTools?.includes(value) === true);
-  const levels = levelOf(entry) === undefined && policy.allowedEfforts
+  const levels = entry.provider === 'openai-compatible' ? [] : levelOf(entry) === undefined && policy.allowedEfforts
     ? policy.allowedEfforts.filter(level => level !== DEFAULT_EFFORT)
     : [effortOf(entry, policy)].filter(level => level !== undefined);
   const effort = levels.length > 0 ? z.literal(levels) : undefined;
-  const body = entry.provider === 'anthropic' ? messages(entry, name, effort) : responses(entry, name, effort);
-  const options = Object.fromEntries(Object.entries(entry.requestBody).map(([key, value]) => {
-    // A host route stores no request: `store` passes only as false, on a Responses provider.
+  const compatible = entry.provider === 'openai-compatible';
+  const body = entry.provider === 'anthropic' ? messages(entry, name, effort)
+    : compatible && entry.apiType === 'chat-completions' ? completions(entry, name)
+    : responses(entry, name, effort);
+  const options = Object.fromEntries(Object.entries(compatible ? entryBody(entry) : entry.requestBody).map(([key, value]) => {
+    // A host route stores no request: `store` passes only as false.
     if (isAppFilledKey(entry.provider, key)
         || ((key === 'text' || key === 'output_config') && isRecord(value) && 'format' in value)
         || (key === 'store' && (value !== false || entry.provider === 'anthropic'))
-        || isCredentialOption(key) || forbiddenOption.test(key)
-        || (typeof value === 'object' && value !== null && hasForbiddenOptionKey(value))) {
+        || hasForbiddenOptionKey({ [key]: value })) {
       throw new Error('Invalid host request option.');
     }
     const expected = z.json().safeParse(value);
@@ -198,6 +212,7 @@ export function validateHostRequest(
   const result = z.discriminatedUnion('method', [get, post]).safeParse(input);
   // Zod's JSON records omit __proto__; reject a request if parsing changed any value.
   if (!result.success || !isDeepStrictEqual(input, result.data) ||
+      (result.data.method === 'POST' && 'stream_options' in result.data.body && !result.data.body.stream) ||
       !hostRoutes(entry).includes(`${result.data.method} ${result.data.path}`)) {
     throw new Error('Unexpected host request.');
   }

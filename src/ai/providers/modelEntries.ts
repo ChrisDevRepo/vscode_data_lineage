@@ -39,7 +39,7 @@ const APP_FILLED_KEYS: readonly string[] = [
  * Whether the app fills this request parameter. Azure also: sequential tool calls (strict tools);
  * Anthropic also: `thinking`, which must fit the replayed blocks.
  */
-export function isAppFilledKey(provider: NamedProviderId | undefined, key: string): boolean {
+export function isAppFilledKey(provider: ModelEntry['provider'], key: string): boolean {
   return APP_FILLED_KEYS.includes(key) || (provider === 'azure' && key === 'parallel_tool_calls')
     || (provider === 'anthropic' && key === 'thinking');
 }
@@ -206,6 +206,17 @@ export function outputCap(requestBody: Readonly<Record<string, unknown>>): numbe
 
 /** A valid entry of any provider. */
 export type ModelEntry = OpenAiModelEntry | NamedModelEntry;
+
+export type HostedCompatibleEntry = OpenAiModelEntry & { readonly provider: 'openai-compatible' };
+/** A host grant always names its provider explicitly. */
+export type HostedModelEntry = NamedModelEntry | HostedCompatibleEntry;
+
+/** The entry's `requestBody`; a null sampling value explicitly omits that parameter. */
+export function entryBody(entry: OpenAiModelEntry): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entry.requestBody).filter(
+    ([key, value]) => value !== null || (key !== 'temperature' && key !== 'top_p'),
+  ));
+}
 
 /** Whether the entry is spoken to through a named provider's LangChain class. */
 export function isNamedEntry(entry: ModelEntry): entry is NamedModelEntry {

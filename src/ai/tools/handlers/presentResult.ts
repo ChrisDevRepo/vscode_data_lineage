@@ -208,8 +208,11 @@ interface EvidenceScan {
 }
 
 /** Expands the evidence references of one authored text, recording what the fence check finds. */
-function expandChecked(text: string, fieldPath: string, blocks: Parameters<typeof expandEvidenceRefs>[1], scan: EvidenceScan): string {
-  const expanded = expandEvidenceRefs(text, blocks);
+function expandChecked(
+  text: string, fieldPath: string, blocks: Parameters<typeof expandEvidenceRefs>[1],
+  scan: EvidenceScan, sources?: Map<number, string>,
+): string {
+  const expanded = expandEvidenceRefs(text, blocks, sources);
   scan.unknown.push(...expanded.unknownIds.map(id => ({ id, path: fieldPath })));
   if (expanded.malformedRefs.length > 0) {
     const field = fieldPath.startsWith('sections.') ? 'sections' : fieldPath as 'title' | 'intro' | 'closing';
@@ -824,9 +827,15 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
   const notesAt = callIndexes(presentInput.notes, (input as PresentResultRepairPatch).notes, note => noteKey(note, model.identifierCaseSensitive === true));
   const scan: EvidenceScan = { unknown: [], malformed: [] };
   const { blocks: evidenceBlocks } = assignEvidenceIds(sess.memory.getResult().detail_slots);
+  const sources = new Map<string | number, Map<number, string>>();
   let renderInput: PresentResultInput = presentInput;
   if (presentInput.sections?.length) {
-    const expand = (text: string, fieldPath: string): string => expandChecked(text, fieldPath, evidenceBlocks, scan);
+    const expand = (text: string, fieldPath: string, field: string | number = fieldPath): string => {
+      const owners = new Map<number, string>();
+      const expanded = expandChecked(text, fieldPath, evidenceBlocks, scan, owners);
+      if (owners.size) sources.set(field, owners);
+      return expanded;
+    };
     const expandOptional = (text: string | undefined, fieldPath: string): string | undefined =>
       text === undefined ? text : expand(text, fieldPath);
     renderInput = {
@@ -835,7 +844,7 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
       intro: expandOptional(presentInput.intro, 'intro'),
       closing: expandOptional(presentInput.closing, 'closing'),
       sections: presentInput.sections.map((sec, index) => {
-        const expanded = expand(sec.text, `sections.${sectionAt[index]}.text`);
+        const expanded = expand(sec.text, `sections.${sectionAt[index]}.text`, index);
         return expanded === sec.text ? sec : { ...sec, text: expanded };
       }),
     };
@@ -876,6 +885,9 @@ export async function executePresentResult(input: unknown, s: ToolServices): Pro
         intro: renderInput.intro,
         closing: renderInput.closing,
         nodeMap,
+        sources,
+        blocks: evidenceBlocks,
+        getDdl: id => sess.columnStore.getDdl(id),
         ...(columnChainPreface ? { preface: columnChainPreface } : {}),
       },
     );

@@ -35,7 +35,8 @@ import {
   ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicBetas, anthropicStrictSchemaRefused,
 } from './anthropicProtocol';
 import { azureEndpoint, effortOf, levelOf, outputCap, type NamedModelEntry, type NamedProviderId } from './modelEntries';
-import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, hostRoutes } from './hostRoutes';
+import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, HOST_ROUTED_ORIGIN,
+  canonicalBaseUrl, withoutTrailingSlash, hostOptions } from './hostRoutes';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REDIRECT, NO_REQUEST_TIMEOUT,
   ownProviderState, SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
@@ -139,20 +140,11 @@ interface ListOptions {
   readonly logger?: Logger;
 }
 
-/** The origin of a host-routed Azure request without `url`: only its path reaches the host. */
-const HOST_ROUTED_ORIGIN = 'https://host.invalid';
-
 type OpenAiReasoningEffort = NonNullable<ChatOpenAI['reasoning']>['effort'];
 type AnthropicEffort = NonNullable<NonNullable<ChatAnthropicInput['outputConfig']>['effort']>;
 
 /** A host-routed client holds a placeholder key (the SDKs need one); the guard never sends it. */
 const keyOf = (credential: Credential) => credential.kind === 'host' ? 'host-routed' : credential.apiKey;
-
-/** The base URL as the SDKs join their paths to it. */
-const withoutTrailingSlash = (url: string) => url.replace(/\/+$/, '');
-
-/** Canonical base URL without trailing slash, matching WHATWG `Request.url`. */
-const canonicalBaseUrl = (url: string) => withoutTrailingSlash(new URL(url).href);
 
 function assertKeyedEnvironment(credential: Credential, environment: HostEnvironment | undefined): void {
   if (credential.kind !== 'host' && environment !== 'node') {
@@ -206,32 +198,6 @@ function createOpenAi(entry: NamedModelEntry, credential: Credential, streaming:
     ...hostLevel(entry, policy),
   }, policy);
 }
-
-/**
- * The `fetch` of a client the host sends for: only the entry's provider routes reach it, without
- * credential headers.
- * @internal test seam: the route check is called without a client.
- */
-export function hostedFetch(entry: NamedModelEntry, send: HostFetch, baseURL: string): typeof fetch {
-  const routes = hostRoutes(entry);
-  const canonical = canonicalBaseUrl(baseURL);
-  return async (input, init) => {
-    const request = new Request(input, init);
-    const url = new URL(request.url);
-    if (!request.url.startsWith(`${canonical}/`) ||
-        !routes.includes(`${request.method} ${request.url.slice(url.origin.length)}`)) {
-      throw new Error('Unexpected request.');
-    }
-    request.headers.delete('authorization');
-    request.headers.delete('x-api-key');
-    return send(entry, request);
-  };
-}
-
-/** The client options of a host-routed entry: the host as `fetch`, the endpoint its own. */
-const hostOptions = (entry: NamedModelEntry, send: HostFetch, baseURL: string) => (
-  { baseURL, fetch: hostedFetch(entry, send, baseURL), dangerouslyAllowBrowser: true }
-);
 
 /** The client options of a stored key: the host's `fetch` when it supplies one. */
 const keyedOptions = ({ fetch }: ApiKeyCredential, baseURL: string) => ({ baseURL, ...(fetch && { fetch }) });

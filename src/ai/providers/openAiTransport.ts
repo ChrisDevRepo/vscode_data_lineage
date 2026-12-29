@@ -9,8 +9,9 @@ import { AIMessage, SystemMessage, type AIMessageChunk, type BaseMessage } from 
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatOpenAI, type ChatOpenAICompletions, type ChatOpenAIResponses } from '@langchain/openai';
 import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
+import type { hostOptions } from './hostRoutes';
 import { EntryCompletions, EntryResponses } from './entryRequest';
-import { outputCap, thinkingLevel, type OpenAiModelEntry } from './modelEntries';
+import { entryBody, outputCap, thinkingLevel, type OpenAiModelEntry } from './modelEntries';
 import {
   ENTRY_KEY,
   ProviderModelPort,
@@ -95,6 +96,7 @@ export interface InferencePolicy {
   readonly background?: BackgroundAccess & { readonly statusReadRetries: number };
 }
 
+type Connection = string | ReturnType<typeof hostOptions>;
 type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]>;
 
 /**
@@ -142,17 +144,19 @@ export function createChatOpenAi(
  * holds a completion.
  */
 function createChatModel(
-  entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>,
+  entry: OpenAiModelEntry, connection: Connection, requestBody: Record<string, unknown>,
   streaming: boolean, retries?: number, send?: typeof fetch,
 ): ReturnType<typeof createChatOpenAi> {
   const responses = entry.apiType === 'responses';
+  const hosted = typeof connection !== 'string';
+  const apiKey = hosted ? undefined : connection;
+  const transport = hosted ? connection.fetch : send;
   return createChatOpenAi({
     model: entry.model,
-    apiKey,
+    apiKey: apiKey ?? 'host-routed',
     configuration: {
-      baseURL: entry.url,
-      ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
-      ...(streaming ? send && { fetch: send } : { fetch: validatedFetch(entry.apiType, apiKey, send) }),
+      ...(hosted ? connection : { baseURL: entry.url, defaultHeaders: entry.requestHeaders }),
+      ...(streaming ? transport && { fetch: transport } : { fetch: validatedFetch(entry.apiType, apiKey, transport) }),
     },
     useResponsesApi: responses,
     streaming,
@@ -164,13 +168,6 @@ function createChatModel(
 
 /** The SDK aborts at once on a 0 timeout, so its longest timer (about 24 days) stands in. */
 export const NO_REQUEST_TIMEOUT = 2 ** 31 - 1;
-
-/** The entry's `requestBody`; a null sampling value explicitly omits that parameter. */
-function entryBody(entry: OpenAiModelEntry): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(entry.requestBody).filter(
-    ([key, value]) => value !== null || (key !== 'temperature' && key !== 'top_p'),
-  ));
-}
 
 function responseMetadata(message: BaseMessage): Record<string, unknown> {
   return message.response_metadata as Record<string, unknown>;
@@ -264,19 +261,19 @@ export function hasOpenAiReasoning(message: AIMessage): boolean {
  * level is a `requestBody` key like any other.
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
-export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retries?: number, send?: typeof fetch): ProviderChat {
+export function createOpenAiChat(entry: OpenAiModelEntry, connection: Connection, retries?: number, send?: typeof fetch): ProviderChat {
   const body = entryBody(entry);
   const level = thinkingLevel(entry.requestBody);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain
   // requests.
   const models = {
-    streamed: createChatModel(entry, apiKey, body, true, retries, send),
-    plain: createChatModel(entry, apiKey, body, false, retries, send),
+    streamed: createChatModel(entry, connection, body, true, retries, send),
+    plain: createChatModel(entry, connection, body, false, retries, send),
   };
   return {
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
-    apiKey,
+    apiKey: typeof connection === 'string' ? connection : undefined,
     wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: outputCap(entry.requestBody) },
     // The description is served once, as the function description; the parameters are the
     // schema alone.
@@ -304,7 +301,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retrie
 
 /** The model port over one entry: the connection a turn runs on once the user picked the entry. */
 export function createProviderModelPort(
-  entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions, retries?: number, send?: typeof fetch,
+  entry: OpenAiModelEntry, connection: Connection, options: ProviderModelPortOptions, retries?: number, send?: typeof fetch,
 ): ProviderModelPort {
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey, retries, send), options);
+  return new ProviderModelPort(createOpenAiChat(entry, connection, retries, send), options);
 }

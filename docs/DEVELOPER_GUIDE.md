@@ -232,6 +232,41 @@ updates the filter, graph mode, render limit and rendered snapshot. Keep other
 events, including `view-render-result` preview acknowledgements, on their existing
 host routes. Dispose the handle when changing accounts or models.
 
+### Browser hosts
+
+Set `data-ln-theme` on `body` to `light`, `dark`, `contrast-light` or
+`contrast-dark`. Supply the host palette on `:root`. The shared UI provides
+defaults and keeps operating system forced colors active.
+
+```css
+:root {
+  --ln-bg: #fff;
+  --ln-fg: #111;
+  --ln-contrast-border: #194879;
+  --ln-contrast-active-border: #761e82;
+  --ln-code-bg: #eef2f6;
+}
+```
+
+The optional `--ln-code-bg` colors inline code and blocks in chat and reports.
+It defaults to `--ln-input-bg`. Hosts can change these properties at runtime
+without selecting component classes.
+
+For an OpenAI-compatible endpoint, set `provider` to `openai-compatible`,
+supply the base `url`, and choose `chat-completions` or `responses` as
+`apiType`. For example, a base ending in `/inference/v1` uses
+`POST /inference/v1/chat/completions` or `POST /inference/v1/responses`.
+Set model options such as reasoning effort in the entry's `requestBody`.
+Leave out custom headers and `store: true`. Entries without an explicit
+provider remain local to Node.
+
+Pass `hostFetch` to `createChat`. On the server, authorize the viewer
+and look up the entry by ID. Check the method, path and JSON body against
+that trusted entry with `validateHostRequest` and an explicit list of allowed
+tools. Use only the validated result. The server supplies the destination
+origin, headers and credentials. Forward cancellation and return the response
+without retries or redirects. Never send provider keys to the browser.
+
 ### Transferring a paused turn
 
 VS Code runs turns in process. For a segmented turn, call

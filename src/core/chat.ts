@@ -18,6 +18,7 @@ import { Logger, type LogChannel } from '../utils/log';
 export { ChatInputSchema } from '../engine/shared/bridgeContract';
 export type { ChatInput, ChatToHostMsg, HostToChatMsg };
 export type { ChatView, HostFetch, ModelBinding };
+export type { HostedModelEntry } from '../ai/providers/modelEntries';
 
 type PreviewMessage = Extract<HostToUiMsg, { type: 'ai-view-preview' }>;
 

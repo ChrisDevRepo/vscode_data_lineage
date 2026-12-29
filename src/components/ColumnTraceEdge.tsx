@@ -208,7 +208,7 @@ export const ColumnTraceEdge = memo(function ColumnTraceEdge({
     targetY,
     targetPosition,
   });
-  const opacity = lit ? 1 : COLUMN_EDGE_DIM_OPACITY;
+  const opacity = lit ? 1 : `var(--ln-dim-column-opacity, ${COLUMN_EDGE_DIM_OPACITY})`;
   const classes = markedTransformClasses(transforms, !!columns);
   const identityOnly = (transforms?.length ?? 0) > 0 && classes.length === 0;
   const showChip = objectLevel ? classes.length > 0 : !identityOnly && (state === 'transformation' || classes.length > 0);

@@ -1,4 +1,4 @@
-import type { NamedModelEntry } from './ai/providers/modelEntries';
+import type { HostedModelEntry } from './ai/providers/modelEntries';
 import type { HostToChatMsg } from './engine/shared/chatContract';
 import type {
   SaveViewResultMsg,
@@ -67,7 +67,7 @@ export interface ReportAction {
  * record of the entry and uses only the path of `request.url`. When it cannot return a response,
  * reject with `new ModelPortError('provider_error', message)`; return HTTP errors as responses.
  */
-export type HostFetch = (entry: NamedModelEntry, request: Request) => Promise<Response>;
+export type HostFetch = (entry: HostedModelEntry, request: Request) => Promise<Response>;
 
 /** The chat surface: the docked pane of the graph webview. */
 export interface ChatView {

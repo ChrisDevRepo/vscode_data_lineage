@@ -73,7 +73,7 @@ export const BASE_MODEL_GROUPS: readonly ChatGroup[] = [
   { id: 'azure', heading: 'Azure AI Foundry', order: 20 },
   { id: 'openai', heading: 'OpenAI', order: 40 },
   { id: 'anthropic', heading: 'Anthropic', order: 50 },
-  { id: 'api-key', heading: 'Other endpoints', order: 60 },
+  { id: 'api-key', heading: 'OpenAI compatible', order: 60 },
 ];
 
 const ChatModelSchema = z.object({

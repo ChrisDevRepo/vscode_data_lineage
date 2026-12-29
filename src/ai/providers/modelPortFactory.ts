@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ModelPortError } from '../model/modelPort';
 import { ProviderModelPort, type ProviderModelPortOptions } from '../model/providerModelPort';
 import { apiKeySecretName, isNamedEntry, LIVE_MODEL_ID_PREFIX, parseModelEntries, type ModelEntry, type NamedModelEntry } from './modelEntries';
+import { canHostCompatible, compatiblePath, HOST_ROUTED_ORIGIN, hostOptions } from './hostRoutes';
 import { liveLaneOf, type ModelLane } from './modelLanes';
 import { NAMED_PROVIDERS, createNamedModelPort, type Credential } from './namedProviders';
 import type { BackgroundAccess } from './backgroundSynthesis';
@@ -53,9 +54,9 @@ export interface ModelPortSources {
   /** The raw configured model list, omitted when the host only lists live models. */
   readonly models?: unknown;
   /**
-   * Routes every request of a named entry through the host, which holds the provider key and
-   * endpoint. Capabilities are scoped to this function and entry within the chat session. Without
-   * it the core uses the entry's stored key. Errors follow the {@link HostFetch} contract.
+   * The host holds the key and endpoint for named entries and, in a browser, for explicit
+   * OpenAI-compatible entries. Capabilities are scoped to this function and entry within
+   * the chat session. Only Node can use a stored key. See {@link HostFetch} for errors.
    */
   readonly hostFetch?: HostFetch;
   readonly secrets?: Pick<SecretStore, 'get'>;
@@ -68,7 +69,8 @@ export interface ModelPortSources {
 
 /** Whether a configured entry has a supported transport on this host. */
 export function canUseModelEntry(entry: ModelEntry, sources: ModelPortSources): boolean {
-  return sources.environment === 'node' || (isNamedEntry(entry) && !!sources.hostFetch);
+  return sources.environment === 'node' || (!!sources.hostFetch && (isNamedEntry(entry)
+    || (sources.environment === 'browser' && canHostCompatible(entry))));
 }
 
 /**
@@ -140,6 +142,10 @@ export async function createConfiguredModelPort(
   };
   if (isNamedEntry(entry) && sources.hostFetch) {
     return named(entry, { kind: 'host', send: sources.hostFetch });
+  }
+  if (sources.environment === 'browser' && sources.hostFetch && canHostCompatible(entry)) {
+    const connection = hostOptions(entry, sources.hostFetch, HOST_ROUTED_ORIGIN + compatiblePath(entry));
+    return createProviderModelPort(entry, connection, portOptions, 0);
   }
   const apiKey = (await sources.secrets?.get(apiKeySecretName(entry)))?.trim();
   if (!apiKey) {

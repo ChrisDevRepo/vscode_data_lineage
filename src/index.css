@@ -45,8 +45,7 @@
   --ln-ai-border: var(--ln-ai-accent);
   --ln-ai-icon: var(--ln-ai-accent);
 
-  /* SQL token colours of the code block (--ln-input-bg): each is mixed toward the foreground, the
-     colour with the most contrast against that background, so it holds in any theme. */
+  /* SQL token colours mix toward the foreground for contrast against the code background. */
   --ln-sql-keyword: color-mix(in srgb, var(--ln-text-link) 60%, var(--ln-fg));
   --ln-sql-operator: color-mix(in srgb, var(--ln-fg-muted) 50%, var(--ln-fg));
   --ln-sql-function: color-mix(in srgb, var(--ln-ai-icon) 35%, var(--ln-fg));
@@ -263,18 +262,52 @@
   --ln-minimap-cluster-stroke: rgba(255, 255, 255, 0.92);
 }
 
-/* High Contrast Theme Overrides */
-:where(:root:has(> body[data-ln-theme="contrast-dark"])) {
-  --ln-input-border: var(--ln-contrast-input-border, #6fc3df);
+/* A host can supply just the contrast mode, or replace individual colours on :root. */
+:where(:root:has(> body[data-ln-theme^="contrast-"])) {
+  --ln-bg-secondary: var(--ln-bg);
+  --ln-bg-elevated: var(--ln-bg);
+  --ln-toolbar-bg: var(--ln-bg);
+  --ln-widget-bg: var(--ln-bg);
+  --ln-widget-border: var(--ln-border-default);
+  --ln-sidebar-header-bg: var(--ln-bg);
+  --ln-sidebar-header-fg: var(--ln-fg);
+  --ln-fg-muted: color-mix(in srgb, var(--ln-fg) 80%, var(--ln-bg));
+  --ln-text-link: var(--ln-highlight-blue);
+  --ln-focus-border: var(--ln-highlight-blue);
+  --ln-hover-bg-default: color-mix(in srgb, var(--ln-fg) 10%, var(--ln-bg));
+  --ln-input-bg: var(--ln-bg);
+  --ln-input-fg: var(--ln-fg);
+  --ln-input-placeholder: var(--ln-fg-muted);
+  --ln-input-border: var(--ln-contrast-input-border, var(--ln-border-default));
+  --ln-checkbox-bg: var(--ln-bg);
+  --ln-checkbox-border: var(--ln-border-default);
+  --ln-button-secondary-fg: var(--ln-fg);
+  --ln-border-default: var(--ln-contrast-border, var(--ln-fg));
+  --ln-border-light: var(--ln-border-default);
+  /* Keep an unselected path readable even on a dense canvas. */
+  --ln-edge-color-base: var(--ln-contrast-border, var(--ln-fg));
   --ln-edge-min-strength: 1;
   --ln-edge-min-width-scale: 1;
+  --ln-dim-edge-opacity: 0.8;
+  --ln-dim-column-opacity: var(--ln-dim-edge-opacity);
+  --ln-dim-edge-width-scale: 1;
+  --ln-lit-edge-min-width: 3px;
   --ln-node-bg: var(--ln-bg);
   --ln-node-indirect-bg: var(--ln-node-bg);
-  --ln-node-border: var(--ln-contrast-border, #6fc3df);
-  --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
+  --ln-node-border: var(--ln-border-default);
+  --ln-node-shadow: 0 0 0 2px var(--ln-node-border);
   --ln-node-shadow-dimmed: none;
-  --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #6fc3df);
-  --ln-border-default: var(--ln-contrast-border, #6fc3df);
+  --ln-dropdown-shadow: 0 0 0 2px var(--ln-border-default);
+  --ln-minimap-mask-stroke: var(--ln-border-default);
+  --ln-minimap-mask-stroke-width: 2;
+  --ln-minimap-cluster-stroke: var(--ln-border-default);
+}
+
+:where(:root:has(> body[data-ln-theme="contrast-dark"])) {
+  --ln-bg: #000000;
+  --ln-fg: #ffffff;
+  --ln-error-fg: #fca5a5;
+  --ln-validation-error-border: var(--ln-error-fg);
   --ln-highlight-yellow: #fbbf24;
   --ln-highlight-yellow-glow: rgba(251, 191, 36, 0.6);
   --ln-highlight-yellow-shadow: rgba(251, 191, 36, 0.4);
@@ -299,22 +332,13 @@
   --ln-ai-gy-glow: rgba(209, 213, 219, 0.6);
   --ln-ai-gy-shadow: rgba(209, 213, 219, 0.4);
   --ln-minimap-mask: rgba(255, 255, 255, 0.2);
-  --ln-minimap-mask-stroke: var(--ln-contrast-border);
-  --ln-minimap-mask-stroke-width: 2;
-  --ln-minimap-cluster-stroke: var(--ln-contrast-border);
 }
 
 :where(:root:has(> body[data-ln-theme="contrast-light"])) {
-  --ln-input-border: var(--ln-contrast-input-border, #0f4a85);
-  --ln-edge-min-strength: 1;
-  --ln-edge-min-width-scale: 1;
-  --ln-node-bg: var(--ln-bg);
-  --ln-node-indirect-bg: var(--ln-node-bg);
-  --ln-node-border: var(--ln-contrast-border, #0f4a85);
-  --ln-node-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
-  --ln-node-shadow-dimmed: none;
-  --ln-dropdown-shadow: 0 0 0 2px var(--ln-contrast-border, #0f4a85);
-  --ln-border-default: var(--ln-contrast-border, #0f4a85);
+  --ln-bg: #ffffff;
+  --ln-fg: #000000;
+  --ln-success-fg: #166534;
+  --ln-warning-fg: #854d0e;
   --ln-highlight-yellow: #ca8a04;
   --ln-highlight-yellow-glow: rgba(202, 138, 4, 0.5);
   --ln-highlight-yellow-shadow: rgba(202, 138, 4, 0.35);
@@ -339,9 +363,6 @@
   --ln-ai-gy-glow: rgba(75, 85, 99, 0.5);
   --ln-ai-gy-shadow: rgba(75, 85, 99, 0.35);
   --ln-minimap-mask: rgba(0, 0, 0, 0.2);
-  --ln-minimap-mask-stroke: var(--ln-contrast-border);
-  --ln-minimap-mask-stroke-width: 2;
-  --ln-minimap-cluster-stroke: var(--ln-contrast-border);
 }
 
 /* Light theme graph contrast (WCAG 2.2 SC 1.4.11): the default node border (15% black) and slate
@@ -1001,15 +1022,16 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   border-inline-start: 3px solid var(--ln-warning-border);
   background: var(--ln-warning-bg);
 }
+.ln-ai-description-md :is(code, pre) {
+  background: var(--ln-code-bg, var(--ln-input-bg));
+}
 .ln-ai-description-md code {
-  background: var(--ln-input-bg);
   padding: 1px 5px;
   border-radius: 3px;
   font-size: var(--ln-ai-description-code-font-size);
   font-family: var(--ln-font-editor-mono);
 }
 .ln-ai-description-md pre {
-  background: var(--ln-input-bg);
   padding: 10px 12px;
   border-radius: 4px;
   overflow-x: auto;
@@ -1023,6 +1045,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 .ln-ai-description-md .ln-sql-operator,
 .ln-ai-description-md .ln-sql-comment { color: var(--ln-sql-operator); }
 .ln-ai-description-md .ln-sql-comment { font-style: italic; }
+.ln-ai-description-md .ln-sql-ai-comment { color: var(--ln-fg-muted); font-style: italic; }
 .ln-ai-description-md .ln-sql-keyword { color: var(--ln-sql-keyword); }
 .ln-ai-description-md .ln-sql-number { color: var(--ln-sql-number); }
 .ln-ai-description-md .ln-sql-predefined { color: var(--ln-sql-function); }
@@ -1215,7 +1238,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 
 /* A line of a column analysis that carries no value, in the object view: quieter, still readable. */
 .react-flow .react-flow__edge.ln-edge-dimmed .react-flow__edge-path {
-  opacity: 0.5;
+  opacity: var(--ln-dim-column-opacity, 0.5);
 }
 
 .react-flow.ln-has-selection .react-flow__edge:not(.ln-lit) .react-flow__edge-path {
@@ -1225,14 +1248,14 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 
 .react-flow.ln-has-selection .react-flow__edge.ln-lit .react-flow__edge-path {
   stroke: var(--ln-focus-border) !important;
-  stroke-width: max(calc(var(--ln-edge-w, 1.2) + var(--ln-lit-edge-width-boost)), var(--ln-lit-edge-min-width)) !important;
+  stroke-width: max(calc(var(--ln-edge-w, 1.2) * 1px + var(--ln-lit-edge-width-boost)), var(--ln-lit-edge-min-width)) !important;
 }
 
 /* Keyboard focus on an edge (`edgesFocusable`): @xyflow/react removes the outline, so the edge path itself
    takes the focus colour and a heavier stroke, over the density fade and selection dimming. */
 .react-flow .react-flow__edge:focus-visible .react-flow__edge-path {
   stroke: var(--ln-focus-border) !important;
-  stroke-width: max(calc(var(--ln-edge-w, 1.2) + 1.6px), 3px) !important;
+  stroke-width: max(calc(var(--ln-edge-w, 1.2) * 1px + 1.6px), 3px) !important;
   opacity: 1 !important;
 }
 /* @xyflow/react sets `outline: none` on `.react-flow__edge:focus`; the focus ring comes back for keyboard focus. */
@@ -2381,6 +2404,19 @@ body[data-ln-theme^="contrast-"] :is(.ln-btn-primary, .ln-btn-secondary, .ln-btn
 @media (forced-colors: active) {
   :where(.ln-root, [data-floating-ui-portal], body:has(.ln-root) [data-slot$="-content"]) svg {
     color: inherit !important;
+  }
+
+  /* The system canvas may be the opposite of the host theme. SVG strokes keep their
+     explicit colour, so use the system text colour and distinguish selection by width. */
+  .ln-root .react-flow {
+    --ln-edge-color-base: CanvasText;
+    --ln-edge-color: CanvasText;
+    --ln-focus-border: CanvasText;
+    --ln-dim-edge-opacity: 0.8;
+    --ln-dim-column-opacity: var(--ln-dim-edge-opacity);
+    --ln-dim-edge-width-scale: 1;
+    --ln-edge-min-width-scale: 1;
+    --ln-lit-edge-min-width: 3px;
   }
 }
 

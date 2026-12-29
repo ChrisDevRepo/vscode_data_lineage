@@ -257,7 +257,10 @@ class ToolHandler implements ToolServices {
     if (!('nodeIds' in scope)) return this.logAndReturn('lineage_create_graph_preview', scope, input);
     const { name, summary, layout_direction } = parsed.data;
     const { highlight_groups, sections, notes } = scope.view;
-    const { badges, description } = orderAndAssemble(sections, { nodeMap: getModelNodeMap(model) });
+    const { badges, description } = orderAndAssemble(sections, {
+      nodeMap: getModelNodeMap(model),
+      getDdl: id => this.getSession().columnStore.getDdl(id),
+    });
     const delivery = await this.deliverPreview({
       type: 'ai-view-preview',
       name,
