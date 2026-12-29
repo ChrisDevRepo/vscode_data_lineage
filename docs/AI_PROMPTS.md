@@ -43,6 +43,20 @@ A column trace also has an expandable **Column evidence** table directly after t
 
 Edit the built-in report format through `title`, `intro`, `general` and `closing`. The stage grouping, depth and ordering instructions are listed under [Definitions by place](#definitions-by-place). An existing version-4 file continues to supply the keys it overrides. Remove an overridden key from the file to inherit the current default.
 
+### Asking about the origin of a measure
+
+A reader should be able to follow an object trace from each relevant source to the result. In a column trace, the Column Chain supplies the individual mappings. Use the same editorial structure and give the prose a different job in each mode. For example, adapt one of these questions to your database.
+
+**Object trace**
+
+> Where does the invoiced amount come from? Name the sources of quantity and price, explain what each contributes and where they meet, then show how the final amount is calculated. Give each decisive transformation a heading that states the finding. Group supporting views with the transformation they serve.
+
+**Column trace**
+
+> Trace the invoiced amount to its inputs. Explain the calculations and the conditions that change the amount or decide which invoices qualify. Keep the formula and its decisive SQL beside the finding. Use the Column Chain for ordinary copies and renames.
+
+For a Business and Technical report, ask the writer to connect each business effect to its SQL mechanism. One short excerpt can support both. A chain of intermediate values at the same grain can fit in a small table; a change from order-line amounts to invoice totals is usually easier to follow in successive steps.
+
 ### When each key is used
 
 
