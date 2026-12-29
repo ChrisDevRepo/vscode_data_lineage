@@ -44,6 +44,7 @@ const bundles = [...readFileSync(path.join(repoRoot, 'esbuild.config.mjs'), 'utf
   .map((match) => match[1].replace(/^\.\//u, ''));
 const required = [
   'package.json',
+  'dist/assets/codicon.ttf',
   'images/icon.png',
   'images/icon.svg',
   'images/logo.png',
