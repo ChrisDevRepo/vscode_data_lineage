@@ -249,8 +249,9 @@ defaults and keeps operating system forced colors active.
 ```
 
 The optional `--ln-code-bg` colors inline code and blocks in chat and reports.
-It defaults to `--ln-input-bg`. Hosts can change these properties at runtime
-without selecting component classes.
+Inline identifiers in report prose default to a transparent background.
+Other code defaults to `--ln-input-bg`. Hosts can change these properties
+at runtime without selecting component classes.
 
 For an OpenAI-compatible endpoint, set `provider` to `openai-compatible`,
 supply the base `url`, and choose `chat-completions` or `responses` as

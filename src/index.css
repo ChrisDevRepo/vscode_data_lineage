@@ -1127,7 +1127,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 /* An identifier in running prose reads in the body face. SQL and table cells keep code styling. */
 .ln-ai-description-body .ln-ai-description-md code:not(pre code, td code, th code, .ln-report-formula-line code) {
   font: inherit;
-  background: none;
+  background: var(--ln-code-bg, transparent);
   padding: 0;
 }
 .ln-ai-description-body .ln-ai-description-md pre {

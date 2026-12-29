@@ -169,10 +169,11 @@ describe('neutral theme attributes read by core', () => {
     for (const width of widths) expect(width).toContain('var(--ln-edge-w, 1.2) * 1px');
   });
 
-  it('lets hosts theme inline and block code independently of input fields', () => {
+  it.each(['chat', 'report'])('lets hosts theme %s code independently of input fields', view => {
     const style = document.createElement('style');
     style.textContent = CSS.replace(/^@import .*$/gm, '');
     const sample = document.createElement('div');
+    if (view === 'report') sample.className = 'ln-ai-description-body';
     sample.innerHTML = '<div class="ln-ai-description-md"><code>x</code>' +
       '<pre><code class="language-sql">SELECT 1</code></pre></div><input class="ln-input">';
     const fills = () => Array.from(sample.querySelectorAll('code, pre, input'),
@@ -181,7 +182,7 @@ describe('neutral theme attributes read by core', () => {
     document.body.append(style, sample);
     try {
       const input = 'rgb(51, 68, 85)', clear = 'rgba(0, 0, 0, 0)';
-      expect(fills()).toEqual([input, input, clear, input]);
+      expect(fills()).toEqual([view === 'report' ? clear : input, input, clear, input]);
       style.textContent += ':root { --ln-code-bg: #112233; }';
       expect(fills()).toEqual(['rgb(17, 34, 51)', 'rgb(17, 34, 51)', clear, input]);
     } finally {
