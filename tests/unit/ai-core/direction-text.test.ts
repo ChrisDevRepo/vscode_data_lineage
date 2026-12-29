@@ -164,6 +164,35 @@ describe('an EXEC is a call, not a data flow', () => {
   });
 });
 
+describe('section suggestions supplied to synthesis', () => {
+  it('places a calculation before publication and the report, including when a refresh reads its own target', () => {
+    const { model, graph } = buildGraphModel({
+      origin: 'dbo.report',
+      nodes: [
+        { id: 'dbo.report', type: 'view', columns: ['value'] },
+        { id: 'dbo.publish', type: 'view', columns: ['price'] },
+        { id: 'dbo.prices', type: 'table', columns: ['price'] },
+        { id: 'dbo.refresh', type: 'procedure', columns: [] },
+        { id: 'dbo.costs', type: 'table', columns: ['cost'] },
+      ],
+      edges: [
+        ['costs', 'refresh'], ['refresh', 'prices'], ['prices', 'refresh'],
+        ['prices', 'publish'], ['publish', 'report'], ['costs', 'report'],
+      ].map(([from, to]) => ({ source: `dbo.${from}`, target: `dbo.${to}`, type: 'body' })),
+    });
+    const engine = new NavigationEngine(model, graph, undefined, {});
+    expect(engine.init({ origin: 'dbo.report', question: 'Where does the value come from?', analysisMode: 'bb', direction: 'upstream',
+      depthIntent: { upstream: { levels: 'all', exactness: 'exact' }, downstream: { levels: 0, exactness: 'exact' } } })).toMatchObject({ ok: true });
+    while (engine.getHopContext().focus_node) {
+      expect(engine.submitFindings({ verdict: 'analyze', summary: 's', sections: [{ angle: 'technical', text: 's' }] })).toMatchObject({ ok: true });
+    }
+    const suggestions = buildSmCompletionEnvelope(engine.getResult(), 'q').result.suggested_sections;
+    expect(suggestions?.map(section => [...section.node_ids].sort())).toEqual([
+      ['dbo.costs'], ['dbo.prices', 'dbo.refresh'], ['dbo.publish'], ['dbo.report'],
+    ]);
+  });
+});
+
 describe('an object that is not loaded', () => {
   it('is listed by get_object_detail without a link type', () => {
     const catalog = [

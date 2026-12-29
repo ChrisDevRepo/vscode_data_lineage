@@ -448,7 +448,7 @@ function buildCapturedFormulaFacts(result: SmResult, identifierCaseSensitive = f
   }
   if (byNode.size === 0) return '';
   return [
-    'Captured formulas (hop evidence) — each reappears in the text of the section that links its node:',
+    'Captured formulas (hop evidence), by source object:',
     ...[...byNode].flatMap(([nodeId, formulas]) => [`- ${nodeId}`, ...formulas.map(formula => `  ${formula}`)]),
   ].join('\n');
 }

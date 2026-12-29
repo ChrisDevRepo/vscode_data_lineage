@@ -19,7 +19,8 @@ import { carriesData, edgeApiType, presentColumnCompact, presentKeys } from '../
 import { computedColumns } from '../../engine/shared/columnFacts';
 import { ANY_IDENT, PASS1_CLEANSE_RE } from '../../engine/shared/sqlRegex';
 import { joinSqlLines } from '../../engine/shared/sqlSpans';
-import { analyzeRemoval, bfsDepthMap, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
+import { suggestReportStages } from './reportStages';
+import { analyzeRemoval, bfsReachable, type RemovalAnalysis } from '../../engine/graphGuards';
 import { type Logger, trunc, LOG_TRUNC_CONTENT, LOG_TRUNC_LIST } from '../../utils/log';
 import { compileExclusionMatcher, normalizeColName, quoteIdentifier, schemaKey, splitSqlName, stripBrackets } from '../../utils/sql';
 import { AiMemoryManager, type DetailSlot } from '../session/memoryManager';
@@ -3517,19 +3518,7 @@ export class NavigationEngine {
       }
     }
 
-    const symmetrizedEdges: Array<[string, string, string]> = [];
-    for (const [s, t, ty] of finalEdges) { symmetrizedEdges.push([s, t, ty], [t, s, ty]); }
-    const depthMap = bfsDepthMap(symmetrizedEdges, this.originNodeId!);
-    const sortedIds = Array.from(finalNodeIds).sort((a, b) => (depthMap.get(a) ?? 999) - (depthMap.get(b) ?? 999));
-
-    const sections: Array<{ label: string; node_ids: string[] }> = [];
-    const maxDepth = Math.max(...Array.from(depthMap.values()), 0);
-    for (let i = 0; i <= maxDepth; i++) {
-      const idsAtDepth = sortedIds.filter(id => depthMap.get(id) === i);
-      if (idsAtDepth.length > 0) {
-        sections.push({ label: i === 0 ? 'Origin' : `Stage ${i}`, node_ids: idsAtDepth });
-      }
-    }
+    const sections = suggestReportStages(finalNodeIds, finalEdges);
 
     const targets = new Set(this.tracer?.targetColumns.map(name => this.columnKey(name)));
     const origin = this.nodeMap.get(this.originNodeId!);

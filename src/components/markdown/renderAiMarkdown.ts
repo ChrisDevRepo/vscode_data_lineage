@@ -1,7 +1,7 @@
 import DOMPurify, { type DOMPurify as DOMPurifyInstance } from 'dompurify';
 import katex from 'katex';
 import { Marked, Renderer, type Token, type Tokens } from 'marked';
-import { FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
+import { AI_REPORT_MARKDOWN_MAX_CHARS, FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { markedKatexExtension } from './markedKatexExtension';
 
 /** Opener of the engine-assembled object line; `<small>` keeps it below `##` titles. */
@@ -9,6 +9,13 @@ const OBJECT_LINE_PREFIX = '<small>Objects:';
 
 /** Unnumbered heading of the engine-assembled CT column chain, collapsed as supporting evidence. */
 const COLUMN_CHAIN_HEADING = 'Column Chain';
+
+function columnEvidenceSummary(rows: Tokens.TableCell[][]): string {
+  const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  const outputs = rows.filter(row => row[0]?.text).length;
+  const links = rows.filter(row => row[1]?.text).length; // a row without a source links nothing
+  return `Column evidence: ${count(outputs, 'output')}, ${count(links, 'link')}`;
+}
 
 /** `id` prefix the section-chip navigation scrolls to; the engine numbers `## N` sections. */
 export const AI_SECTION_ID_PREFIX = 'ln-ai-sec-';
@@ -69,10 +76,7 @@ const marked = new Marked({ gfm: true, breaks: false })
             cell.tokens = cell.tokens.map(t => t.type === 'codespan' ? { ...t, type: 'columnReference' } : t);
           }
         }
-        const outputs = rows.filter(row => row[0]?.text).length;
-        const count = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`;
-        const links = rows.filter(row => row[1]?.text).length; // a row without a source links nothing
-        return `<details class="ln-ai-column-evidence"><summary>Column evidence: ${count(outputs, 'output')}, ${count(links, 'link')}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
+        return `<details class="ln-ai-column-evidence"><summary>${columnEvidenceSummary(rows)}</summary>\n${this.parser.parse(token.tokens ?? [])}</details>\n`;
       },
     }, {
       name: 'columnReference',
@@ -161,8 +165,23 @@ const purifiers: Record<string, DOMPurifyInstance> = {};
 
 /** The description for a Markdown viewer that would load its images and run its HTML. */
 export function withoutEmbeds(description: string): string {
-  return marked.lexer(description).map(token => (token.type === 'code' && token.codeBlockStyle !== 'indented' ? token.raw
-    : token.raw.replaceAll('![', '&#33;[').replace(/<(?!\/?small>)(?=[a-z/!?])/gi, '&lt;'))).join('');
+  const tokens = marked.lexer(description);
+  const safe = tokens.map(token => (token.type === 'code' && token.codeBlockStyle !== 'indented' ? token.raw
+    : token.raw.replaceAll('![', '&#33;[').replace(/<(?!\/?small>)(?=[a-z/!?])/gi, '&lt;')));
+  // The CT assembler inserts this exact heading and table before its first numbered section.
+  const heading = tokens.findIndex(token => token.type === 'heading' && token.depth === 2);
+  const table = tokens[heading + 2];
+  if (tokens[heading]?.raw === `## ${COLUMN_CHAIN_HEADING}` && table?.type === 'table'
+    && table.raw.startsWith('| Output | Source | Role |\n| --- | --- | --- |\n')) {
+    const opening = `<details><summary>${columnEvidenceSummary(table.rows)}</summary>`;
+    const closing = '\n\n</details>';
+    const extra = opening.length + closing.length - safe[heading].length;
+    if (safe.reduce((length, part) => length + part.length, extra) <= AI_REPORT_MARKDOWN_MAX_CHARS) {
+      safe[heading] = opening;
+      safe[heading + 2] += closing;
+    }
+  }
+  return safe.join('');
 }
 
 /**
