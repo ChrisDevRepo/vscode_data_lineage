@@ -34,6 +34,7 @@ import { summarizeRenderedConnectivity } from '../engine/renderConnectivity';
 import { deriveModeCapabilities, resolveRemoveAction } from '../engine/modeCapabilities';
 import { useInteractiveTrace } from '../hooks/useInteractiveTrace';
 import { HostContext, useHost } from '../contexts/HostContext';
+import type { HostPane } from '../contexts/PaneDockContext';
 import type { HostTransport, ReportAction, SaveViewResultMsg, ViewPersistenceScope } from '../ports';
 import type {
   ColumnTraceNodeData,
@@ -168,9 +169,9 @@ function reconcileWithWarning(
 
 /** Optional host capabilities for the lineage application. */
 export interface AppProps {
-  /** Whether the host supplies chat for this mount; off keeps the dock collapsed. */
+  /** Whether chat works for this mount. Omitted: the host has no chat, and there is no chat tab. */
   chatEnabled?: boolean;
-  /** Why chat is off while `chatEnabled` is false; the dock's pane shows it. */
+  /** Why chat is off while `chatEnabled` is false; its pane shows it. */
   chatUnavailableReason?: string;
   helpContent?: HelpContent;
   /** The logo the start screens show. */
@@ -205,6 +206,8 @@ export interface LoadedWorkbenchProps extends AppProps {
   /** The host keeps this revision mounted until a successful source refresh. */
   onReload?: () => void;
   reloading?: boolean;
+  /** The host's own pane in the dock; its tab shows while this is set. */
+  hostPane?: HostPane;
 }
 
 /** Props from the desktop project shell. */
@@ -237,6 +240,7 @@ export function LoadedWorkbench(props: LoadedWorkbenchProps) {
             paneKey={revisionKey}
             enabled={props.chatEnabled}
             unavailableReason={props.chatUnavailableReason}
+            hostPane={props.hostPane}
           >
             <GraphWorkbench
               key={revisionKey}

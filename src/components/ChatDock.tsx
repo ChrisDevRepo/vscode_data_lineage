@@ -1,23 +1,9 @@
-import {
-  lazy, Suspense, useCallback, useEffect, useId, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode,
-} from 'react';
-import { useHost } from '../contexts/HostContext';
-import { panelBorderBox } from '../utils/panelBorderBox';
-
-const CHAT_DEFAULT_WIDTH = 440;
-const CHAT_MIN_WIDTH = 280;
-const CHAT_MAX_WIDTH_PERCENT = 75;
-const CHAT_KEY_STEP = 24;
-
-/** The widest the pane may be in its container (px, never below the minimum). */
-const maxWidth = (containerWidth?: number): number => {
-  const hostWidth = containerWidth && containerWidth > 0 ? containerWidth : window.innerWidth;
-  return Math.max(Math.round((hostWidth * CHAT_MAX_WIDTH_PERCENT) / 100), CHAT_MIN_WIDTH);
-};
-/** A width a drag or key writes: whole px between the minimum and the maximum. */
-const clampWidth = (px: number, containerWidth?: number): number =>
-  Math.min(Math.max(Math.round(px), CHAT_MIN_WIDTH), maxWidth(containerWidth));
+import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { PaneDockContext, PaneFramesContext, type HostPane } from '../contexts/PaneDockContext';
+import { useBorderBox } from '../hooks/useBorderBox';
+import { usePaneDockState } from '../hooks/usePaneDockState';
+import { DockPane } from './DockPane';
+import { PaneStrip, type PaneTab } from './PaneStrip';
 
 // The chat is the largest dependency of the webview: its chunk loads when the pane is first opened.
 const ChatPane = lazy(() => import('./chat/ChatPane'));
@@ -25,181 +11,75 @@ const ChatPane = lazy(() => import('./chat/ChatPane'));
 /** The pane's text while the host's chat switch is off and the host names no reason. */
 const CHAT_UNAVAILABLE = 'AI chat is turned off.';
 
-interface DockPreferences {
-  chatDockOpen: boolean;
-  chatDockWidth: number;
-}
-
-const DEFAULT_PREFERENCES: DockPreferences = { chatDockOpen: false, chatDockWidth: CHAT_DEFAULT_WIDTH };
-
-function readPreferences(saved?: Record<string, unknown>, previous = DEFAULT_PREFERENCES): DockPreferences {
-  const { chatDockOpen = previous.chatDockOpen, chatDockWidth = previous.chatDockWidth } = saved ?? {};
-  return {
-    chatDockOpen: chatDockOpen === true,
-    chatDockWidth: typeof chatDockWidth === 'number' && chatDockWidth > 0
-      ? chatDockWidth : CHAT_DEFAULT_WIDTH,
-  };
-}
-
 export interface ChatDockProps {
-  /** Whether the host supplies chat for this mount. */
+  /** Whether chat works for this mount. Omitted: the host has no chat, and there is no tab. */
   enabled?: boolean;
   /** Why chat is off; the pane shows it while `enabled` is false. */
   unavailableReason?: string;
   /** Reconnects the transcript when the workbench's session, source or graph revision changes. */
   paneKey?: string;
+  /** The host's own pane; its tab shows while this is set. */
+  hostPane?: HostPane;
   children: ReactNode;
 }
 
 /**
- * Resizable chat dock beside the graph; width and open state persist through the host. Stays
- * mounted while collapsed to receive updates. An unavailable pane skips host state.
+ * The graph with its panes and their tab strip at the right edge. The chat stands beside the whole
+ * workbench; the report and the host's pane stand in its `PaneRegion`. The chat stays mounted while
+ * collapsed to receive updates.
  */
-export function ChatDock({ enabled, unavailableReason, paneKey, children }: ChatDockProps) {
+export function ChatDock({ enabled, unavailableReason, paneKey, hostPane, children }: ChatDockProps) {
   const chat = enabled === true;
-  const reason = unavailableReason ?? CHAT_UNAVAILABLE;
-  const host = useHost();
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const paneId = useId();
-  const [scope, setScope] = useState({ chat, paneKey });
-  const [dock, setDock] = useState(() => chat ? readPreferences(host.getState?.()) : DEFAULT_PREFERENCES);
-  const [paneMounted, setPaneMounted] = useState(dock.chatDockOpen);
-  const [draftWidth, setDraftWidth] = useState<number>();
-  const [drag, setDrag] = useState<{ startX: number; startWidth: number } | null>(null);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const { dock, frames, reportTitle, tabRef, setWidth } = usePaneDockState(chat, paneKey, hostPane);
+  const { boxes, elementId } = frames;
+  const chatOpen = !!boxes.chat;
+  const ref = useBorderBox(({ width }) => setWidth(width));
 
-  if (scope.chat !== chat || scope.paneKey !== paneKey) {
-    setScope({ chat, paneKey });
-    const next = chat ? readPreferences(host.getState?.(), dock) : dock;
-    setDock(next);
-    setPaneMounted(chat && next.chatDockOpen);
-    setDraftWidth(undefined);
-    setDrag(null);
+  /** The transcript that was opened in this scope and stays mounted. */
+  const scope = chat ? `on:${paneKey}` : 'off';
+  const [openedScope, setOpenedScope] = useState<string>();
+  if (chatOpen && openedScope !== scope) setOpenedScope(scope);
+  const chatMounted = chatOpen || (chat && openedScope === scope);
+
+  const reportOpen = !!boxes.report;
+  const hostOpen = !!boxes.host;
+  const chatLabel = chatOpen ? 'Collapse chat' : 'Open chat';
+  const tabs: PaneTab[] = [];
+  if (enabled !== undefined) {
+    tabs.push({
+      pane: 'chat', text: 'Chat', label: chatLabel, tip: chatLabel, open: chatOpen,
+      controls: chatMounted ? elementId('chat') : undefined,
+    });
   }
-  const open = chat ? dock.chatDockOpen : paneMounted;
-  const width = draftWidth ?? dock.chatDockWidth;
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    const sync = (measured: number) => {
-      setContainerWidth(prev => (prev === measured ? prev : measured));
-    };
-    sync(el.clientWidth);
-    // The element's border box: contentRect shrinks by padding-right when the pane opens.
-    const observer = new ResizeObserver(([entry]) => { if (entry) sync(panelBorderBox(entry).width); });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const remember = useCallback((update: Partial<DockPreferences>) => {
-    setDock(previous => ({ ...previous, ...update }));
-    host.setState?.({ ...host.getState?.(), ...update });
-  }, [host]);
-
-  function toggle(next: boolean): void {
-    if (chat) remember({ chatDockOpen: next });
-    if (!chat || next) setPaneMounted(next);
+  if (reportTitle !== undefined) {
+    tabs.push({
+      pane: 'report', text: reportTitle, label: reportOpen ? 'Collapse AI report' : 'Expand AI report',
+      tip: reportTitle, open: reportOpen, controls: elementId('report'),
+    });
   }
-
-  const hostWidth = useCallback(
-    () => hostRef.current?.clientWidth || containerWidth,
-    [containerWidth],
-  );
-
-  const resize = useCallback((next: number, done: boolean) => {
-    const clamped = clampWidth(next, hostWidth());
-    const save = chat && done;
-    setDraftWidth(save ? undefined : clamped);
-    if (save) remember({ chatDockWidth: clamped });
-  }, [chat, hostWidth, remember]);
-
-  useEffect(() => {
-    if (!drag) return;
-    const onMove = (e: globalThis.PointerEvent) => resize(drag.startWidth + drag.startX - e.clientX, false);
-    const onEnd = (e: globalThis.PointerEvent) => {
-      resize(drag.startWidth + drag.startX - e.clientX, true);
-      setDrag(null);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onEnd);
-    window.addEventListener('pointercancel', onEnd);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onEnd);
-      window.removeEventListener('pointercancel', onEnd);
-    };
-  }, [drag, resize]);
-
-  function handleHandlePointerDown(e: PointerEvent<HTMLElement>): void {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    setDrag({ startX: e.clientX, startWidth: clampWidth(width, hostWidth()) });
+  if (hostPane) {
+    const { name } = hostPane;
+    tabs.push({
+      pane: 'host', text: name, label: `${hostOpen ? 'Collapse' : 'Open'} ${name}`,
+      tip: name, open: hostOpen, controls: elementId('host'),
+    });
   }
-
-  function handleHandleKeyDown(e: KeyboardEvent<HTMLElement>): void {
-    const delta = e.key === 'ArrowLeft' ? CHAT_KEY_STEP : e.key === 'ArrowRight' ? -CHAT_KEY_STEP : 0;
-    if (delta === 0) return;
-    e.preventDefault();
-    resize(clampWidth(width, hostWidth()) + delta, true);
-  }
-
-  function handlePaneKeyDown(e: KeyboardEvent<HTMLElement>): void {
-    // React bubbles keys from portals through the pane even when the popup lives outside it.
-    if (e.key !== 'Escape' || e.defaultPrevented || !(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
-    e.stopPropagation();
-    toggle(false);
-  }
-
-  const railVars = {
-    '--ln-chat-width': `${width}px`,
-    '--ln-chat-min': `${CHAT_MIN_WIDTH}px`,
-    '--ln-chat-max': `${CHAT_MAX_WIDTH_PERCENT}%`,
-  } as CSSProperties;
 
   return (
-    <div
-      ref={hostRef}
-      className="ln-chat-dock-host"
-      data-open={open ? '' : undefined}
-      data-resizing={drag ? '' : undefined}
-      style={railVars}
-    >
-      <div className="ln-chat-dock-main">{children}</div>
-      <button
-        className={open ? 'ln-chat-dock-close' : 'ln-chat-dock-rail'}
-        onClick={() => toggle(!open)}
-        aria-expanded={open}
-        aria-controls={paneId}
-        aria-label={open ? 'Collapse chat' : 'Open chat'}
-      >
-        {open ? '▶' : 'Chat'}
-      </button>
-      {paneMounted && (
-        <aside
-          id={paneId}
-          className="ln-chat-dock-pane"
-          style={{ display: open ? undefined : 'none' }}
-          aria-label="Chat"
-          onKeyDown={handlePaneKeyDown}
-        >
-          <div
-            className="ln-chat-dock-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize chat"
-            aria-valuenow={clampWidth(width, containerWidth)}
-            aria-valuemin={CHAT_MIN_WIDTH}
-            aria-valuemax={maxWidth(containerWidth)}
-            tabIndex={0}
-            onPointerDown={handleHandlePointerDown}
-            onKeyDown={handleHandleKeyDown}
-          />
-          {chat
-            ? <Suspense fallback={null}><ChatPane key={paneKey} /></Suspense>
-            : <p className="ln-chat-dock-off" role="status">{reason}</p>}
-        </aside>
-      )}
-    </div>
+    <PaneDockContext.Provider value={dock}>
+      <PaneFramesContext.Provider value={frames}>
+        <div ref={ref} className="ln-chat-dock-host">
+          <div className="ln-chat-dock-main">{children}</div>
+          {chatMounted && (
+            <DockPane pane="chat" label="Chat" resizeLabel="Resize chat" className="ln-chat-dock-pane">
+              {chat
+                ? <Suspense fallback={null}><ChatPane key={paneKey} /></Suspense>
+                : <p className="ln-chat-dock-off" role="status">{unavailableReason ?? CHAT_UNAVAILABLE}</p>}
+            </DockPane>
+          )}
+          {tabs.length > 0 && <PaneStrip tabs={tabs} onToggle={dock.setPaneOpen} tabRef={tabRef} />}
+        </div>
+      </PaneFramesContext.Provider>
+    </PaneDockContext.Provider>
   );
 }

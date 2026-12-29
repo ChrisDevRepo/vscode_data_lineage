@@ -85,7 +85,9 @@ import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engin
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { computedColumns } from '../engine/shared/columnFacts';
 import { ESC_PRIORITY } from '../ui/keyboardShortcuts';
-import type { AiReportSection, AiDockPosition } from './AiDescriptionOverlay';
+import type { AiReportSection } from './AiDescriptionOverlay';
+import { PaneRegion } from './PaneRegion';
+import { usePaneDock } from '../contexts/PaneDockContext';
 import type { ReportAction } from '../ports';
 import { subscribeMainView } from '../contexts/mainViewFrames';
 import { errorMessage } from '../utils/errorMessage';
@@ -102,13 +104,6 @@ const AiDescriptionOverlay = lazy(async () => {
   const module = await import('./AiDescriptionOverlay');
   return { default: module.AiDescriptionOverlay };
 });
-
-/** The panel's reserved extent before its own `ResizeObserver` has reported a measured size. */
-const AI_PANEL_DEFAULT_WIDTH = 'min(440px, 55vw)';
-const AI_PANEL_DEFAULT_HEIGHT = 'min(360px, 45vh)';
-
-/** Host state key for the persisted AI dock position. */
-const AI_DOCK_STATE_KEY = 'aiDockPosition';
 
 /**
  * Reverse of `aiSections`' per-section `nodeIds`: every section that badged `nodeId`, in order.
@@ -758,24 +753,29 @@ export function GraphCanvas(props: GraphCanvasProps) {
   /** A report keeps its creation time when its preview is saved, so its pane state carries over. */
   const aiReportId = activeAiMetadata?.createdAt;
 
-  const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const {
+    reportOpen, reportPosition, setPaneOpen, setReportTitle, setReportPosition, collapsePane,
+  } = usePaneDock();
   const [activeSection, setActiveSection] = useState<number | null>(null);
   const aiPanelDefaultOpen = !!(
     (aiPreview && aiPreview.nodeIds.size === 0) ||
     (activeAdvancedProfile && (activeAdvancedProfile.filter.allowlistNodeIds?.length ?? 0) === 0)
   );
   const aiViewName = activeAdvancedProfile?.name ?? aiPreview?.name ?? '';
+  const reportTitle = aiDescription ? aiViewName || 'AI Report' : undefined;
+  useEffect(() => setReportTitle(reportTitle), [reportTitle, setReportTitle]);
+  useEffect(() => () => setReportTitle(undefined), [setReportTitle]);
   const aiLayoutCache = useRef(new Map<string, { open: boolean; section: number | null }>());
   useEffect(() => {
     if (!aiDescription || !aiReportId) return;
     const cached = aiLayoutCache.current.get(aiReportId);
-    setAiPanelOpen(cached?.open ?? aiPanelDefaultOpen);
+    setPaneOpen('report', cached?.open ?? aiPanelDefaultOpen);
     setActiveSection(cached?.section ?? null);
-  }, [aiDescription, aiPanelDefaultOpen, aiReportId]);
+  }, [aiDescription, aiPanelDefaultOpen, aiReportId, setPaneOpen]);
   useEffect(() => {
     if (!aiDescription || !aiReportId) return;
-    aiLayoutCache.current.set(aiReportId, { open: aiPanelOpen, section: activeSection });
-  }, [aiDescription, aiReportId, aiPanelOpen, activeSection]);
+    aiLayoutCache.current.set(aiReportId, { open: reportOpen, section: activeSection });
+  }, [aiDescription, aiReportId, reportOpen, activeSection]);
   const aiSectionsRef = useRef<AiReportSection[]>([]);
 
   /**
@@ -805,29 +805,6 @@ export function GraphCanvas(props: GraphCanvasProps) {
       () => { void fitView({ nodes, padding: FIT_VIEW_PADDING, duration: FIT_VIEW_DURATION }); },
     );
   }, [fitView]);
-  const [dockPosition, setDockPositionState] = useState<AiDockPosition>(() => {
-    const saved = host.getState?.()?.[AI_DOCK_STATE_KEY];
-    return saved === 'left' || saved === 'bottom' ? saved : 'right';
-  });
-  /** The report panel's measured size on the current dock edge; null until it reports there. */
-  const [panelSizePx, setPanelSizePx] = useState<{ width: number; height: number } | null>(null);
-  /** Moves the report to another edge, dropping the size measured on the old one. */
-  const setDockPosition = useCallback((position: AiDockPosition) => {
-    if (position === dockPosition) return;
-    setDockPositionState(position);
-    setPanelSizePx(null);
-    host.setState?.({ ...(host.getState?.() ?? {}), [AI_DOCK_STATE_KEY]: position });
-  }, [host, dockPosition]);
-  const handleAiPanelResize = useCallback((width: number, height: number) => {
-    setPanelSizePx(prev => (prev && prev.width === width && prev.height === height) ? prev : { width, height });
-  }, []);
-  const aiCanvasReserve: CSSProperties = !(aiDescription && aiPanelOpen)
-    ? { inset: 0 }
-    : dockPosition === 'bottom'
-      ? { top: 0, left: 0, right: 0, bottom: panelSizePx ? panelSizePx.height : AI_PANEL_DEFAULT_HEIGHT }
-      : dockPosition === 'left'
-        ? { top: 0, bottom: 0, right: 0, left: panelSizePx ? panelSizePx.width : AI_PANEL_DEFAULT_WIDTH }
-        : { top: 0, bottom: 0, left: 0, right: panelSizePx ? panelSizePx.width : AI_PANEL_DEFAULT_WIDTH };
 
   /**
    * Column-level rendering of the active trace; null when the run recorded no column findings.
@@ -1982,9 +1959,26 @@ export function GraphCanvas(props: GraphCanvasProps) {
           </div>
         }
       >
-      <div className="flex-1 flex flex-row overflow-hidden min-h-0">
-        <RenderStateReporter message={renderStateMessage} />
-        <div className="flex-1 relative overflow-hidden min-w-0">
+      <RenderStateReporter message={renderStateMessage} />
+      {/* The AI report's section chips highlight their nodes in the graph. */}
+      <PaneRegion report={reportTitle !== undefined && aiDescription && (
+        <Suspense fallback={null}>
+          <AiDescriptionOverlay
+            viewName={reportTitle}
+            reportId={aiReportId}
+            description={aiDescription}
+            expanded={reportOpen}
+            onCollapse={() => collapsePane('report')}
+            sections={aiSections}
+            activeSection={activeSection}
+            onFocusSection={handleFocusSection}
+            onFocusNode={handleAiFocusNode}
+            dockPosition={reportPosition}
+            onDockPositionChange={setReportPosition}
+            reportAction={reportAction}
+          />
+        </Suspense>
+      )}>
         {renderLimitNotice}
         {isRebuilding && (
           <div className="absolute inset-0 z-50 flex items-center justify-center" style={{ background: 'var(--ln-bg)', opacity: 0.85 }}>
@@ -1999,12 +1993,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
             </div>
           )
         ) : (
-          <div
-            style={{
-              ...aiCanvasReserve,
-              position: 'absolute',
-            }}
-          >
+          <div className="absolute inset-0">
             <ColumnHoverProvider value={columnHover}>
               <ReactFlow
                 className={columnViewActive ? undefined : [EDGE_DENSITY_CLASS_NAME, (highlightedNodeId || isFocusPaths) && SELECTION_ACTIVE_CLASS_NAME].filter(Boolean).join(' ')}
@@ -2158,28 +2147,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
             staleNodeNames={NO_STALE_NAMES}
           />
         )}
-        {/* AI report column, docked to an edge; section chips highlight their nodes */}
-        {activeAiMetadata?.description && (
-          <Suspense fallback={null}>
-            <AiDescriptionOverlay
-              viewName={aiViewName}
-              reportId={aiReportId}
-              description={activeAiMetadata.description}
-              expanded={aiPanelOpen}
-              onExpandedChange={setAiPanelOpen}
-              sections={aiSections}
-              activeSection={activeSection}
-              onFocusSection={handleFocusSection}
-              onFocusNode={handleAiFocusNode}
-              dockPosition={dockPosition}
-              onDockPositionChange={setDockPosition}
-              onPanelResize={handleAiPanelResize}
-              reportAction={reportAction}
-            />
-          </Suspense>
-        )}
-        </div>
-      </div>
+      </PaneRegion>
       </ReloadBoundary>
 
       {infoBarNodeId && model && onCloseInfoBar && (

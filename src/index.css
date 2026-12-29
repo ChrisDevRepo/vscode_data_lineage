@@ -577,70 +577,148 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   }
 }
 
-/* The graph with the chat pane docked on its right edge. ChatDock sets --ln-chat-width (the
-   user's width) and the limits; the rail is that width held between them, and it is both the
-   space the graph column leaves free and the pane's width. The column scrolls when its content
-   is wider than the space left. Collapsed, the chat takes no room: its tab lies over the column's
-   right edge, and `--ln-chat-cover` is the width of that strip (0 while the pane is open, which
-   sits beside the column). The report panel and its rail end at the strip, so the tab never
-   lies over their controls. */
+/* The dock: workbench, chat pane and tab strip side by side, and inside the workbench the graph
+   with the report and the host's pane. Each has its own flex or grid cell, so none can cover
+   another. The sizes are inline and come from `ui/paneLayout.ts`. The workbench column scrolls when
+   its content is wider than the space left. */
 .ln-chat-dock-host {
-  --ln-chat-rail: clamp(var(--ln-chat-min), var(--ln-chat-width), var(--ln-chat-max));
-  --ln-chat-tab: 2.25rem;
-  --ln-chat-cover: var(--ln-chat-tab);
-  position: relative;
+  display: flex;
   height: 100%;
-  box-sizing: border-box;
-}
-.ln-chat-dock-host[data-open] {
-  --ln-chat-cover: 0px;
-  padding-right: var(--ln-chat-rail);
 }
 .ln-chat-dock-main {
-  height: 100%;
+  flex: 1;
+  min-width: 0;
   overflow: auto;
 }
-.ln-chat-dock-pane {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: var(--ln-chat-rail);
+.ln-pane-region {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: 'left graph host right' minmax(0, 1fr) 'bottom bottom bottom bottom' auto / auto minmax(0, 1fr) auto auto;
+}
+.ln-pane-graph {
+  grid-area: graph;
+  position: relative;
+  overflow: hidden;
+}
+.ln-dock-pane {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ln-dock-pane:not([hidden]) {
   display: flex;
   flex-direction: column;
+}
+.ln-chat-dock-pane,
+.ln-pane-host {
+  color: var(--ln-fg);
   background: var(--ln-bg);
   border-left: 1px solid var(--ln-border);
-  z-index: 20;
+}
+.ln-pane-host { grid-area: host; }
+/* The report is a card; the padding on its inner edge holds the resize handle. */
+.ln-pane-report { padding: 8px 0 8px 6px; }
+.ln-pane-report--right { grid-area: right; }
+.ln-pane-report--left { grid-area: left; padding: 8px 6px 8px 0; }
+.ln-pane-report--bottom { grid-area: bottom; padding: 6px 0 8px; }
+
+/* Resize handle along the inner edge of a pane */
+.ln-resize-handle {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.ln-resize-handle[data-edge='right'] { inset: 0 0 0 auto; }
+.ln-resize-handle[data-edge='top'] {
+  inset: 0 0 auto;
+  width: auto;
+  height: 6px;
+  cursor: row-resize;
+}
+.ln-resize-handle:hover,
+.ln-resize-handle:focus-visible,
+.ln-resize-handle[data-resizing] {
+  background: var(--ln-focus-border);
+}
+.ln-resize-handle[data-resizing] { z-index: 90; }
+.ln-resize-shield {
+  position: fixed;
+  inset: 0;
+}
+
+/* Tab strip: the tabs of all panes, one below the other at the right edge of the window */
+.ln-pane-strip {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
   overflow: hidden;
+  color: var(--ln-fg);
+  background: var(--ln-toolbar-bg);
+  border-left: 1px solid var(--ln-border);
+}
+.ln-pane-tab {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 36px;
+  max-height: 45%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 12px 0;
+  writing-mode: vertical-rl;
+  font-size: 12px;
+  color: var(--ln-fg-muted);
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.ln-pane-tab[data-pane='chat'] {
+  flex-shrink: 0;
+  max-height: none;
+}
+.ln-pane-tab-text {
+  min-height: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ln-pane-tab:hover {
+  background: var(--ln-hover-bg);
+  color: var(--ln-fg);
+}
+.ln-pane-tab:focus-visible { outline-offset: -2px; }
+.ln-pane-tab[aria-expanded='true'] {
+  color: var(--ln-fg);
+  font-weight: 600;
+  background: var(--ln-bg);
+  border-color: var(--ln-border);
+  border-left-color: transparent;
+}
+/* A border, not a background: forced colours keep it. */
+.ln-pane-tab[aria-expanded='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-left: 3px solid var(--ln-focus-border);
 }
 /* The pane's text while the host's chat switch is off. */
 .ln-chat-dock-off {
   margin: 0;
-  padding: 16px 36px 16px 12px;
+  padding: 16px 12px;
   color: var(--ln-fg-muted);
   font-size: var(--text-sm);
-}
-.ln-chat-dock-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 6px;
-  z-index: 22;
-  cursor: col-resize;
-  touch-action: none;
-}
-.ln-chat-dock-handle:hover,
-.ln-chat-dock-host[data-resizing] .ln-chat-dock-handle {
-  background: var(--ln-focus-border);
-}
-/* A drag over the graph must not select text or reach the canvas. */
-.ln-chat-dock-host[data-resizing] {
-  user-select: none;
-  cursor: col-resize;
-}
-.ln-chat-dock-host[data-resizing] .ln-chat-dock-main {
-  pointer-events: none;
 }
 /* The composer's border is the input boundary (3:1 against the pane, WCAG 1.4.11); the template's
    own 10 % foreground tint is about 1.1:1. */
@@ -669,172 +747,12 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   bottom: 0;
   margin-top: auto;
 }
-.ln-chat-dock-close {
-  position: absolute;
-  top: 4px;
-  right: 8px;
-  z-index: 21;
-  padding: 4px 8px;
-  color: var(--ln-fg-muted);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-.ln-chat-dock-close:hover {
-  color: var(--ln-fg);
-}
-.ln-chat-dock-rail {
-  position: absolute;
-  top: 96px;
-  right: 0;
-  z-index: 20;
-  writing-mode: vertical-rl;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  width: var(--ln-chat-tab);
-  padding: 14px 0;
-  border: 1px solid var(--ln-border-light);
-  border-right: none;
-  border-radius: 8px 0 0 8px;
-  background: var(--ln-widget-bg);
-  color: var(--ln-fg);
-  cursor: pointer;
-}
-.ln-chat-dock-rail:hover {
-  background: var(--ln-hover-bg);
-}
 
 /* #endregion */
 
 /* #region AI Description Overlay */
 
-/* Anchor — docked column of the graph canvas. `resize: horizontal` gives a native drag handle at
-   the box's own edge, no hand-rolled drag code. */
-.ln-ai-description-anchor {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(440px, 55vw);
-  min-width: 260px;
-  max-width: 75vw;
-  display: flex;
-  flex-direction: column;
-  /* The right padding is the strip under the collapsed chat tab. The overlay measures the panel's
-     border box (panelBorderBox), so the inset GraphCanvas leaves beside the panel is the whole box,
-     this strip and the 8px padding included: the graph never reaches under the panel or the tab. */
-  padding: 8px var(--ln-chat-cover) 8px 0;
-  z-index: 10;
-  pointer-events: auto;
-  resize: horizontal;
-  overflow: hidden;
-}
-/* Dock variants — GraphCanvas subtracts the matching edge from the React Flow wrapper */
-.ln-ai-description-anchor-left {
-  left: 0;
-  right: auto;
-  padding-right: 0;
-}
-.ln-ai-description-anchor-bottom {
-  top: auto;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: auto;
-  min-width: 0;
-  max-width: none;
-  height: min(360px, 45vh);
-  min-height: 160px;
-  max-height: 75vh;
-  resize: vertical;
-}
-/* Maximized is a full-window overlay — it covers the dock, not the layout */
-.ln-ai-description-anchor-maximized {
-  position: fixed;
-  inset: 0;
-  top: 0;
-  left: 0;
-  transform: none;
-  width: auto;
-  height: auto;
-  padding: 0;
-  z-index: 80;
-  pointer-events: none;
-  resize: none;
-}
-
-/* Collapsed rail — slim vertical tab on the right edge; expands back into the docked column */
-.ln-ai-description-railwrap {
-  position: absolute;
-  top: 50%;
-  right: var(--ln-chat-cover);
-  transform: translateY(-50%);
-  z-index: 10;
-}
-.ln-ai-description-rail {
-  writing-mode: vertical-rl;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 14px 5px;
-  border: 1px solid var(--ln-border-light);
-  border-right: none;
-  border-radius: 8px 0 0 8px;
-  background: var(--ln-widget-bg);
-  box-shadow: var(--ln-node-shadow);
-  cursor: pointer;
-  white-space: nowrap;
-  max-height: 45vh;
-  overflow: hidden;
-}
-.ln-ai-description-rail:hover {
-  background: var(--ln-hover-bg);
-}
-.ln-ai-description-rail-name {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--ln-fg);
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.ln-ai-description-rail-toggle {
-  font-size: 9px;
-  color: var(--ln-fg-muted);
-}
-/* Rail dock variants — the rail sits on the edge the panel was docked to, so reopening it is where
-   the panel was. `right` has no rule: the base above already is the right-edge form. Each variant
-   mirrors the seam, moving the borderless edge and the square corners to the docked side. */
-.ln-ai-description-railwrap--left {
-  right: auto;
-  left: 0;
-}
-.ln-ai-description-railwrap--left .ln-ai-description-rail {
-  border-left: none;
-  border-right: 1px solid var(--ln-border-light);
-  border-radius: 0 8px 8px 0;
-}
-/* Bottom docks horizontally centred, so the rail is a strip rather than a tab: the vertical
-   writing mode and the height cap that shape the side rails are undone here. */
-.ln-ai-description-railwrap--bottom {
-  top: auto;
-  right: auto;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.ln-ai-description-railwrap--bottom .ln-ai-description-rail {
-  writing-mode: horizontal-tb;
-  padding: 5px 14px;
-  border-bottom: none;
-  border-right: 1px solid var(--ln-border-light);
-  border-radius: 8px 8px 0 0;
-  max-height: none;
-  max-width: 45vw;
-}
-
-/* Expanded report column */
+/* Report card */
 .ln-ai-description-overlay {
   flex: 1;
   min-height: 0;
@@ -847,14 +765,8 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 .ln-ai-description-overlay-maximized {
   position: fixed;
-  inset: 12px calc(var(--ln-chat-cover) + 12px) 12px 12px;
-  flex: none;
-  width: auto;
-  max-width: none;
-  min-width: 0;
-  max-height: none;
+  inset: 12px;
   z-index: 80;
-  pointer-events: auto;
 }
 .ln-ai-description-header {
   display: flex;
@@ -2346,8 +2258,12 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 /* Under a contrast theme (`data-ln-theme` `contrast-light` or `contrast-dark`) surfaces get a visible boundary from
    `--ln-contrast-border`, the host's contrast border colour; a host that sets none keeps the text colour. The rules sit
    last so they win over the surface rules above at equal specificity. */
-body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-tooltip, .ln-popover, .ln-dropdown) {
+body[data-ln-theme^="contrast-"] :is(.ln-ai-description-overlay, .ln-pane-strip, .ln-chat-dock-pane, .ln-pane-host, .ln-tooltip, .ln-popover, .ln-dropdown) {
   border-color: var(--ln-contrast-border, currentColor);
+}
+
+body[data-ln-theme^="contrast-"] .ln-pane-tab[aria-expanded='true'] {
+  border-color: var(--ln-contrast-active-border, var(--ln-focus-border));
 }
 
 body[data-ln-theme^="contrast-"] .react-flow__minimap {

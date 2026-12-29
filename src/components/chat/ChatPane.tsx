@@ -240,7 +240,7 @@ export default function ChatPane() {
     <ChatContext.Provider value={chat}>
       <AssistantRuntimeProvider runtime={runtime} config={AUI_CONFIG}>
         <div className="flex h-full min-h-0 flex-col">
-          <div className="flex items-center justify-end gap-1 py-1 pr-10 pl-2 text-xs">
+          <div className="flex items-center justify-end gap-1 py-1 px-2 text-xs">
             <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1" onClick={actions.newChat}>New chat</button>
           </div>
           <div className="min-h-0 flex-1">

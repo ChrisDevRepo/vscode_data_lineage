@@ -1,6 +1,7 @@
 export { LoadedWorkbench, type LoadedWorkbenchProps } from '../components/LoadedWorkbench';
 export { DetailApp } from '../detail/DetailApp';
 export { HostContext } from '../contexts/HostContext';
+export type { HostPane } from '../contexts/PaneDockContext';
 export type { HostTransport, ReportAction } from '../ports';
 export type { DatabaseModel, ExtensionConfig } from '../engine/types';
 export { DatabaseModelSchema, HostToUiMsgSchema, UiToHostMsgSchema } from '../engine/shared/bridgeContract';
