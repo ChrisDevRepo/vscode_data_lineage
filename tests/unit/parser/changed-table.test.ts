@@ -355,6 +355,9 @@ describe('the value SET gives to a variable', () => {
     expect(readSql(`UPDATE dbo.Missing SET @v = 1 + ${column} FROM dbo.S`, false, catalog).names
       .some(({ use, parts }) => use === 'read' && parts.at(-1) === 'Missing')).toBe(isRead));
 
+  it('comes from a changed table that is not loaded and stands in the table list', () =>
+    expect(readSql('UPDATE m SET @v = 1 + z FROM (SELECT * FROM dbo.Missing) m', false, catalog).names.map(({ use }) => use)).toEqual(['read', 'read', 'write']));
+
   it('is read in linear time', () => {
     const steps = (n: number) => readSql(`UPDATE dbo.T SET @v = ${'('.repeat(n)}a${')'.repeat(n)}${' + (SELECT MAX(c) FROM dbo.S)'.repeat(n)}`
       + `${', @v = a'.repeat(n)}`, false, catalog).steps;
@@ -362,6 +365,9 @@ describe('the value SET gives to a variable', () => {
   });
 
   it.each([
+    ['a target with another name', 'MERGE dbo.T AS goal USING dbo.S s ON s.sid = goal.id WHEN MATCHED THEN UPDATE SET @v = goal.b;', true],
+    ['a target with a hint', 'MERGE dbo.T WITH (HOLDLOCK) USING dbo.S s ON s.sid = T.id WHEN MATCHED THEN UPDATE SET @v = T.b;', true],
+    ['a table named like a column', 'UPDATE dbo.T SET @v = status.sid, b = 1 FROM dbo.S status', false],
     ['its alias', 'MERGE dbo.T AS t USING dbo.S s ON s.sid = t.id WHEN MATCHED THEN UPDATE SET @v = t.b;', true],
     ['the source', 'MERGE dbo.T AS t USING dbo.S s ON s.sid = t.id WHEN MATCHED THEN UPDATE SET @v = s.c, b = 1;', false],
     ['a later branch', 'MERGE dbo.T AS t USING dbo.S s ON s.sid = t.id WHEN MATCHED AND s.c = 1 THEN UPDATE SET b = 1 WHEN MATCHED THEN UPDATE SET @v = b;', true],
@@ -386,6 +392,11 @@ describe.each(LOADS)('columns of a table that is not certain (%s)', path => {
   it('gives a column no loaded table has to the only table not loaded', async () =>
     expect(await changes('WITH c AS (SELECT a, z9 FROM dbo.T JOIN dbo.Missing ON 1 = 1) UPDATE c SET a = 1')).toEqual(['p>t']));
 
+  it('gives a column the catalog does not know yet to the only table, but never to one of two it can come from', async () => {
+    expect(await changes('WITH c AS (SELECT a, added, k FROM dbo.T CROSS JOIN (SELECT 1 AS k) z) UPDATE c SET added = 1')).toEqual(['p>t']);
+    expect(await changes('WITH c AS (SELECT z.added FROM stg.Only CROSS APPLY (SELECT added FROM dbo.T) z) UPDATE c SET added = 1')).toEqual([]);
+  });
+
   it('takes the width of a pivot from the column list', async () =>
     expect(await changes('WITH c (p, q, r, s, u) AS (SELECT pv.*, S.c, T.a FROM dbo.R PIVOT (MAX(y) FOR x IN ([1], [2])) pv '
       + 'JOIN dbo.S ON S.sid = pv.rid JOIN dbo.T ON T.id = pv.rid) UPDATE c SET u = 1')).toEqual(['p>t']));
@@ -404,6 +415,16 @@ it('ends a star over stars that doubles its columns', () => {
     columns: () => ['id', 'a'] };
   expect(readSql(sql, false, catalog).steps).toBeLessThan(50_000);
 });
+
+it.each([
+  ['a read-only query', 'WITH q AS (SELECT z.a FROM dbo.T t CROSS APPLY (SELECT a, c FROM (SELECT * FROM dbo.S UNION SELECT * FROM dbo.S) s) z) UPDATE q SET a = 1', ['T']],
+  ['a CTE that names itself', 'WITH q AS (SELECT a FROM q) DELETE q', []],
+])('ends the search for the changed table behind %s, without a catalog', (_form, sql, changed) =>
+  expect(readSql(sql, false).names.filter(({ use }) => use === 'write' || use === 'delete').map(({ parts }) => parts.at(-1))).toEqual(changed));
+
+it('passes over a pivot beside the only table a change can reach, without a catalog', () =>
+  expect(readSql('WITH q (p, m, r) AS (SELECT pv.*, t.* FROM (SELECT c, 1 AS y FROM dbo.S) k PIVOT (MAX(y) FOR c IN ([303])) pv CROSS JOIN dbo.T t) UPDATE q SET r = 1', false).names
+    .filter(({ use }) => use === 'write').map(({ parts }) => parts)).toEqual([['dbo', 'T']]));
 
 it('keeps the text around a damaged column list', () =>
   expect(readSql('WITH c (1, q) AS (SELECT T.a, S.c FROM dbo.T JOIN dbo.S ON 1 = 1) UPDATE c SET q = 1', false).names
@@ -494,4 +515,188 @@ it.each(LOADS)('a star that gives fewer columns than the catalog lists names no 
     change('Within', "WITH b (p, q, r) AS (SELECT y.*, T.a FROM dbo.T CROSS JOIN STRING_SPLIT(@w, ',') y), c (x, y, z) AS (SELECT * FROM b) UPDATE c SET z = 1"),
   ] });
   expect(lineageOf(model).filter(link => />(sparse|t|s)$/.test(link))).toEqual(['deeper>t', 'listed>t', 'named>t', 'within>t']);
+});
+
+describe.each(LOADS)('projected columns in correlated queries (%s)', path => {
+  // Each pair of writes is checked independently against SQL Server's updated object.
+  it.each([
+    ['dbo.T t CROSS APPLY (SELECT t.*, s.c FROM dbo.S s) z', 't'],
+    ['dbo.T AS [t] CROSS APPLY (SELECT [t].*, [s].c FROM dbo.S AS [s]) AS [z]', 't'],
+    ['dbo.T t CROSS APPLY (SELECT t.*, s.c FROM dbo.U t CROSS JOIN dbo.S s) z', 'u'],
+    ['dbo.T t CROSS APPLY (SELECT t.*, s.c FROM dbo.S s WHERE EXISTS (SELECT 1 FROM dbo.U t)) z', 't'],
+    ['dbo.U u CROSS JOIN dbo.T t CROSS APPLY (SELECT t.*, s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS JOIN dbo.U u CROSS APPLY (SELECT t.*, s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT t.a, s.* FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT t.a, * FROM dbo.S s) z', 't'],
+    ['dbo.T t OUTER APPLY (SELECT t.*, s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT d.* FROM (SELECT t.*, s.c FROM dbo.S s) d) z', 't'],
+    ['(SELECT x.* FROM dbo.T x) t CROSS APPLY (SELECT t.*, s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT s.c, t.* FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT a,s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT b AS a,s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT a,s.c FROM dbo.S s CROSS JOIN dbo.L2 l) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT b AS a,s.c FROM dbo.S s CROSS JOIN dbo.L2 l) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT a,s.c FROM dbo.U u CROSS JOIN dbo.S s) z', 'u'],
+    ['dbo.T CROSS APPLY (SELECT dbo.T.*,s.c FROM (SELECT * FROM dbo.U) T CROSS JOIN dbo.S s) z', 't'],
+    ['dbo.T CROSS APPLY (SELECT dbo.T.a,s.c FROM (SELECT * FROM dbo.U) T CROSS JOIN dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT z1.* FROM dbo.L2 l CROSS APPLY (SELECT a,s.c FROM dbo.S s) z1) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT z1.* FROM dbo.U u CROSS APPLY (SELECT a,s.c FROM dbo.S s) z1) z', 'u'],
+    ['dbo.T t CROSS JOIN dbo.L2 l CROSS APPLY (SELECT a,s.c FROM dbo.S s) z', 't'],
+    ['dbo.T t CROSS APPLY (SELECT p.a,p.c FROM (SELECT a,s.c FROM dbo.S s) p) z', 't'],
+    ['dbo.T t CROSS JOIN dbo.U u CROSS APPLY (SELECT t.a,u.b AS c) z', 't', 'u'],
+    ['dbo.T t CROSS JOIN dbo.U u CROSS APPLY (SELECT t.*,u.b AS c) z', 't', 'u'],
+  ])('updates each projected column at its source in %s', async (tables, source, other = 's') => {
+    const sql = (column: string) => `WITH q AS (SELECT z.* FROM ${tables}) UPDATE q SET ${column}=50;`;
+    const model = await load(path, { database: 'Own', objects: [
+      { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.U', columns: ['a', 'b'] },
+      { name: 'dbo.S', columns: ['i', 'c', 'g'] }, { name: 'dbo.L2', columns: ['f'] },
+      { name: 'dbo.AWrite', type: 'procedure', sql: sql('a') },
+      { name: 'dbo.CWrite', type: 'procedure', sql: sql('c') },
+    ] });
+    expect(lineageOf(model).filter(link => /^(a|c)write>/.test(link))).toEqual([`awrite>${source}`, `cwrite>${other}`]);
+  });
+
+  it.each([
+    ['SELECT TOP 1 b FROM (SELECT x.*,s.c FROM dbo.S s) q', 'FROM dbo.L2 x', ['l2>p', 'p>t', 's>p', 't>p']],
+    ['SELECT TOP 1 (SELECT TOP 1 b FROM (SELECT x.*,s.c FROM dbo.S s) q) FROM dbo.L2 x', '', ['l2>p', 'p>t', 's>p', 't>p']],
+    ['SELECT TOP 1 (SELECT TOP 1 b FROM (SELECT x.*,s.c FROM dbo.S s) q) FROM dbo.U x', 'FROM dbo.L2 x', ['l2>p', 'p>t', 's>p', 'u>p']],
+    ['SELECT TOP 1 b FROM (SELECT dbo.X.*,s.c FROM (SELECT f FROM dbo.L2) X CROSS JOIN dbo.S s) q', 'FROM dbo.X', ['l2>p', 'p>t', 's>p', 'x>p']],
+  ])('reads the target only when the nearest correlated star lacks b in %s', async (value, tables, links) => {
+    const model = await load(path, { database: 'Own', objects: [
+      { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.L2', columns: ['f'] }, { name: 'dbo.S', columns: ['i', 'c'] },
+      { name: 'dbo.X', columns: ['a', 'b'] }, { name: 'dbo.U', columns: ['a', 'b'] },
+      { name: 'dbo.P', type: 'procedure', sql: `DECLARE @v int; UPDATE dbo.T SET @v = (${value}), a = 1 ${tables};` },
+    ] });
+    expect(lineageOf(model)).toEqual(links);
+  });
+});
+
+// Written tables and values as SQL Server 2025 gives them (dm_sql_referenced_entities, a run).
+describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
+  const links = async (sql: string) => lineageOf(await load(path, { database: 'Own', objects: [
+    { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.U', columns: ['a', 'b'] }, { name: 'dbo.X', columns: ['a', 'b'] },
+    { name: 'dbo.S', columns: ['i', 'c', 'g'] }, { name: 'dbo.L2', columns: ['f'] },
+    { name: 'dbo.P', type: 'procedure', sql: `DECLARE @v int; ${sql}` },
+  ] }));
+
+  it.each([
+    // A source without a table never hides the changed one.
+    ['WITH q AS (SELECT t.* FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z WHERE z.k > 0) DELETE FROM q WHERE k = 202;', 'p>t:delete'],
+    ['DELETE d FROM (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z) d WHERE d.k = 202;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t OUTER APPLY (SELECT t.b AS k) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z CROSS APPLY (SELECT z.k AS k2) z2 WHERE z2.k2=202) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, r.k FROM dbo.T t CROSS APPLY (SELECT x.b AS k FROM (SELECT t.b) x) r) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT TOP (1) t.b AS k) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z) UPDATE q SET @v = k;', 'p>t'],
+    ['DELETE q FROM (SELECT t.a, z.a2 FROM dbo.T t CROSS APPLY (SELECT t.a AS a2, ROW_NUMBER() OVER (ORDER BY t.b) AS n) z) q;', 'p>t:delete'],
+    ['WITH d AS (SELECT t.a, n.k, ROW_NUMBER() OVER (PARTITION BY n.k ORDER BY t.b) AS rn FROM dbo.T t CROSS APPLY (SELECT t.a AS k) n) DELETE FROM d WHERE rn = 1;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k, z.k2 FROM dbo.T t CROSS APPLY (SELECT t.b AS k, t.a + 1 AS k2) z) DELETE TOP (1) FROM q OUTPUT deleted.k INTO dbo.L2;', 'p>l2 p>t:delete'],
+    ['WITH i AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z), o AS (SELECT * FROM i WHERE k > 1) DELETE o;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k FROM (VALUES (1)) v(n)) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t CROSS APPLY (SELECT d.b AS k FROM (SELECT t.b) d) z) DELETE q;', 'p>t:delete'],
+    ['WITH c AS (SELECT a, b FROM dbo.T), q AS (SELECT c.a, z.k FROM c CROSS APPLY (SELECT c.b AS k) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a FROM dbo.T t CROSS APPLY (SELECT y.k FROM (SELECT x.k FROM (SELECT t.b AS k) x) y) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, t.b, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z) MERGE q USING dbo.L2 x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = k;', 'p>t'],
+    ['WITH q AS (SELECT t.a, t.b, z.k FROM dbo.T t CROSS APPLY (SELECT t.b AS k) z) MERGE q USING dbo.L2 x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = k WHEN NOT MATCHED THEN INSERT (a, b) VALUES (1, 2);', 'p>t'],
+    ['WITH q AS (SELECT t.a, z.k FROM dbo.T t OUTER APPLY (SELECT d.k FROM (VALUES (t.a), (t.b)) d(k) CROSS APPLY (SELECT d.k AS k2) e) z) DELETE q;', 'p>t:delete'],
+    ['WITH q AS (SELECT t.a, t.b FROM dbo.T t CROSS JOIN (SELECT 1 AS k) z) INSERT q VALUES (1, 2);', 'p>t'],
+    // APPLY sees its left operand, then the scopes around it.
+    ['WITH q AS (SELECT z.a, z.c FROM dbo.T t, dbo.U u CROSS APPLY (SELECT a, s.c FROM dbo.S s) z) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.a, z.c FROM dbo.T t JOIN dbo.U u CROSS APPLY (SELECT a, s.c FROM dbo.S s) z ON t.a > 0) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.a FROM dbo.T t, dbo.U u CROSS APPLY (SELECT a) z) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.a FROM dbo.T t CROSS JOIN (dbo.U u CROSS APPLY (SELECT a) z)) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.a FROM dbo.T t, dbo.U u CROSS APPLY (SELECT a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.a FROM dbo.T t CROSS APPLY (SELECT a, s.c FROM (SELECT * FROM dbo.S UNION SELECT * FROM dbo.S) s) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t INNER JOIN (dbo.U u CROSS APPLY (SELECT a, s.c FROM dbo.S s) z) ON 1=1) UPDATE q SET a=50;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.U u CROSS APPLY (SELECT a, s.c FROM dbo.S s) z CROSS JOIN dbo.T t) UPDATE q SET a=50;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (dbo.S s CROSS JOIN (SELECT t.a) z)) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t JOIN dbo.X x JOIN dbo.U u CROSS APPLY (SELECT a FROM dbo.S) z ON 1=1 ON 1=1) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t JOIN dbo.L2 l ON 1=1 CROSS APPLY (SELECT a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM ((dbo.T t CROSS JOIN dbo.L2 l)) CROSS APPLY (SELECT a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS JOIN (dbo.L2 l CROSS JOIN dbo.S s) CROSS APPLY (SELECT a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (dbo.L2 l CROSS JOIN (dbo.S s CROSS JOIN (SELECT t.a) y)) CROSS APPLY (SELECT y.a) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY ((SELECT a FROM dbo.S)) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t, (SELECT a FROM dbo.X) x CROSS APPLY (SELECT a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>x'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t LEFT JOIN dbo.U u OUTER APPLY (SELECT a FROM dbo.S) z ON 1=1) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM (dbo.T t JOIN dbo.U u CROSS APPLY (SELECT a FROM dbo.S) z ON 1=1)) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (dbo.L2 l CROSS APPLY (SELECT a, s.c FROM dbo.S s) z)) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (dbo.U u CROSS APPLY (SELECT a, s.c FROM dbo.S s) z)) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (SELECT x.a, s.c FROM dbo.S s, dbo.U u CROSS APPLY (SELECT a) x) z) UPDATE q SET a = 1;', 'p>u'],
+    ['WITH q AS (SELECT z.* FROM dbo.T t CROSS APPLY (SELECT x.a, s.c FROM dbo.U u, dbo.S s CROSS APPLY (SELECT a) x) z) UPDATE q SET a = 1;', 'p>t'],
+    ['WITH q AS (SELECT z.* FROM {oj dbo.T t LEFT OUTER JOIN dbo.U u ON 1=1} CROSS APPLY (SELECT t.a FROM dbo.S) z) UPDATE q SET a = 1;', 'p>t'],
+  ])('changes the table behind %s', async (sql, changed) =>
+    expect((await links(sql)).filter(link => link.startsWith('p>')).join(' ')).toBe(changed));
+
+  it.each([
+    // Each branch of a set operator has its own tables.
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT x.* FROM dbo.U x UNION ALL SELECT s.i, s.c FROM dbo.S s) q), a = 1 FROM dbo.L2 x;', false],
+    ['UPDATE dbo.T SET @v = (SELECT MAX(b) FROM (SELECT x.* FROM dbo.U x UNION SELECT s.i, s.c FROM dbo.S s) q), a = 1 FROM dbo.S x;', false],
+    ['UPDATE dbo.T SET @v = (SELECT MAX(b) FROM (SELECT x.* FROM dbo.X x EXCEPT SELECT s.i, s.c FROM dbo.S s) q), a = 1 FROM dbo.L2 x;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 (SELECT MAX(b) FROM (SELECT x.* FROM dbo.U x UNION ALL SELECT s.i, s.c FROM dbo.S s) q) FROM dbo.L2 x), a = 1 ;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM dbo.L2 x CROSS APPLY (SELECT x.* FROM dbo.U x UNION ALL SELECT s.i, s.c FROM dbo.S s) q), a = 1 ;', false],
+    ['UPDATE dbo.T SET @v = (SELECT (SELECT TOP 1 b FROM (SELECT x.*,s.c FROM dbo.S s) q) FROM dbo.L2 x UNION SELECT NULL FROM dbo.U x WHERE 1=0), a = 1 ;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT x.* FROM dbo.L2 x UNION ALL SELECT s.c FROM dbo.S s) q), a = 1 ;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM ((SELECT x.* FROM dbo.U x) UNION ALL (SELECT s.i, s.c FROM dbo.S s)) q), a = 1 FROM dbo.L2 x;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM ((SELECT x.* FROM dbo.L2 x) UNION ALL (SELECT s.c FROM dbo.S s)) q), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT u.a FROM dbo.U u WHERE 1=0 UNION ALL SELECT TOP 1 z.k FROM dbo.S s CROSS APPLY (SELECT b AS k) z), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT u.a FROM dbo.U u WHERE 1=0 UNION ALL SELECT TOP 1 z.k FROM dbo.U s CROSS APPLY (SELECT b AS k) z), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT MIN(v) FROM (SELECT (SELECT TOP 1 b FROM (SELECT x.*,s.c FROM dbo.S s) q) AS v FROM dbo.L2 x UNION ALL SELECT x.a FROM dbo.U x) r), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (((SELECT x.* FROM dbo.L2 x) UNION (SELECT s.c FROM dbo.S s)) EXCEPT SELECT u.a FROM dbo.U u) q), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT u.a FROM dbo.U u WHERE 1=0 UNION (SELECT b FROM dbo.S)), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT u.a FROM dbo.U u WHERE 1=0 UNION ALL SELECT b FROM dbo.S), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT * FROM dbo.L2 UNION SELECT a FROM dbo.U) q), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT * FROM dbo.L2 EXCEPT SELECT a FROM dbo.U) q), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT * FROM dbo.L2 INTERSECT SELECT f FROM dbo.L2, dbo.U) q), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 k FROM ((SELECT u.b AS k FROM dbo.U u WHERE 1=0 UNION ALL SELECT b FROM dbo.S)) q), a = 1;', true],
+    // A value behind APPLY.
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u, dbo.S s CROSS APPLY (SELECT b AS k) z), a = 1;', true],
+    ["UPDATE dbo.T SET @v = (SELECT TOP 1 z.value FROM dbo.U u, dbo.S s CROSS APPLY STRING_SPLIT(CAST(b AS varchar(9)), ',') z), a = 1;", true],
+    ["UPDATE dbo.T SET @v = (SELECT TOP 1 z.value FROM dbo.U u CROSS APPLY STRING_SPLIT(CAST(b AS varchar(9)), ',') z), a = 1;", false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.S s CROSS APPLY (SELECT b AS k) z CROSS JOIN dbo.U u), a = 1;', true],
+    ['UPDATE dbo.T SET @v = ((SELECT TOP 1 0 * a FROM dbo.U) + b), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 (SELECT TOP 1 b FROM (SELECT x.*) q) FROM dbo.S s, dbo.U x), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 (SELECT TOP 1 b FROM (SELECT x.*) q) FROM dbo.U u, dbo.L2 x), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u JOIN dbo.S s CROSS APPLY (SELECT b AS k) z ON 1=1), a = 1;', true],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u JOIN dbo.S s ON 1=1 CROSS APPLY (SELECT b AS k) z), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.U u CROSS APPLY (dbo.L2 l CROSS JOIN (SELECT b AS k) z)), a = 1;', false],
+    ['UPDATE dbo.T SET @v = (SELECT TOP 1 z.k FROM dbo.L2 m CROSS APPLY (dbo.L2 l CROSS JOIN (SELECT b AS k) z) CROSS JOIN dbo.U u), a = 1;', true],
+    ['UPDATE dbo.T SET @v = ((SELECT TOP 1 b FROM (SELECT x.*, s.c FROM dbo.S s) q)), a = 1 FROM dbo.L2 x;', true],
+    // MERGE target and source.
+    ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT t.*) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*, s.c FROM dbo.S s) q), a = 1;', true],
+    ['WITH c AS (SELECT a, b FROM dbo.T) MERGE c AS t USING dbo.L2 x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING dbo.L2 AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 k FROM (SELECT b AS k) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING (SELECT x.* FROM dbo.L2 x UNION SELECT s.c FROM dbo.S s) AS x ON x.f = 606 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING (dbo.L2 AS x CROSS APPLY (SELECT x.f AS b2) y) ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*, y.*) q), a = 1;', true],
+    ['MERGE dbo.T AS t USING dbo.U AS x ON 1=1 WHEN MATCHED THEN UPDATE SET @v = (SELECT TOP 1 b FROM (SELECT x.*) q), a = 1;', false],
+  ])('reads the changed table for a value of its own in %s', async (sql, isRead) => {
+    const all = await links(sql);
+    expect([all.includes('p>t'), all.includes('t>p')]).toEqual([true, isRead]);
+  });
+});
+
+it('resolves repeated and chained APPLY, set operators and MERGE values in linear time', () => {
+  const columns: Record<string, string[]> = { T: ['a', 'b'], S: ['i', 'c'], L2: ['f'], U: ['a', 'b'] };
+  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: () => false,
+    columns: (parts: readonly string[]) => columns[parts.at(-1)!] };
+  const each = (n: number, part: (i: number) => string, between = ' ') => Array.from({ length: n }, (_, i) => part(i)).join(between);
+  const forms: [(n: number) => string, string][] = [
+    [n => `WITH q AS (SELECT t.a FROM dbo.T t ${each(n, i => `CROSS APPLY (SELECT t.b AS k) z${i}`)}) DELETE q`, 'T'],
+    [n => `WITH q AS (SELECT z0.a FROM ${each(n, i => `dbo.U u${i} CROSS APPLY (SELECT a FROM dbo.S) z${i}`, ', ')}) UPDATE q SET a = 1`, 'U'],
+    [n => `WITH q AS (SELECT z${n}.* FROM dbo.T z0 ${each(n, i => `CROSS APPLY (SELECT z${i}.* FROM dbo.S) z${i + 1}`)}) UPDATE q SET a = 1`, 'T'],
+    [n => `WITH q AS (SELECT k${n} FROM (SELECT a AS k0 FROM dbo.T) z0 ${each(n, i => `CROSS APPLY (SELECT k${i} AS k${i + 1} FROM dbo.S) z${i + 1}`)}) UPDATE q SET k${n} = 1`, 'T'],
+    [n => `WITH q AS (SELECT z${n}.a FROM dbo.T z0 ${each(n, i => `CROSS APPLY (SELECT z${i}.*, l.* FROM dbo.L2 l) z${i + 1}`)}) UPDATE q SET a = 1`, 'T'],
+    [n => `UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT x.* FROM dbo.U x${each(n, () => ' UNION ALL SELECT s.i, s.c FROM dbo.S s')}) q), a = 1`, 'T'],
+    [n => `MERGE dbo.T AS t USING dbo.U AS x ON 1 = 1 WHEN MATCHED THEN UPDATE SET ${each(n, () => '@v = (SELECT TOP 1 b FROM (SELECT x.*) q)', ', ')}, a = 1;`, 'T'],
+  ];
+  for (const [form, changed] of forms) {
+    const cost = (n: number) => {
+      const sql = form(n), { names, steps } = readSql(sql, false, catalog);
+      expect(names.filter(({ use }) => use === 'write' || use === 'delete').map(({ parts }) => parts.at(-1))).toEqual([changed]);
+      return steps / sql.length;
+    };
+    expect(cost(2_000) / cost(500), form(2)).toBeLessThan(1.1);
+  }
 });
