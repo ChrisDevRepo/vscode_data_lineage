@@ -3,6 +3,8 @@ import katex from 'katex';
 import { Marked, Renderer, type Token, type Tokens } from 'marked';
 import { AI_REPORT_MARKDOWN_MAX_CHARS, FOCUS_NODE_HREF_PREFIX } from '../../engine/shared/bridgeContract';
 import { markedKatexExtension } from './markedKatexExtension';
+import { separateReportFormulas } from './reportFormulaLines';
+import { separateSqlWarningPair } from './reportSqlWarningPair';
 
 /** Opener of the engine-assembled object line; `<small>` keeps it below `##` titles. */
 const OBJECT_LINE_PREFIX = '<small>Objects:';
@@ -192,5 +194,11 @@ export function withoutEmbeds(description: string): string {
 export function renderAiMarkdown(description: string, options?: { sectionIds?: boolean; openExternal?: boolean }): string {
   const keepSectionIds = options?.sectionIds !== false, openExternal = options?.openExternal !== false;
   const purifier = purifiers[`${keepSectionIds} ${openExternal}`] ??= createPurifier(keepSectionIds, openExternal ? WEB_OR_FOCUS_URI : FOCUS_ONLY_URI);
-  return purifier.sanitize(marked.parse(description, { async: false }), SANITIZE_CONFIG);
+  const html = marked.parse(description, { async: false });
+  if (!keepSectionIds) return purifier.sanitize(html, SANITIZE_CONFIG);
+  const report = purifier.sanitize(html, { ...SANITIZE_CONFIG, RETURN_DOM: true });
+  if (!report) return '';
+  separateSqlWarningPair(report);
+  separateReportFormulas(report);
+  return report.innerHTML;
 }

@@ -1101,10 +1101,23 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 .ln-ai-description-body .ln-ai-description-md > p { margin-block: .7em; }
 .ln-ai-description-body .ln-ai-description-md li + li { margin-block-start: .45em; }
-.ln-ai-description-body .ln-ai-description-md code:not(pre code, td code, th code) { padding-inline: .16em; }
+/* An identifier in running prose reads in the body face. SQL and table cells keep code styling. */
+.ln-ai-description-body .ln-ai-description-md code:not(pre code, td code, th code, .ln-report-formula-line code) {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
 .ln-ai-description-body .ln-ai-description-md pre {
   border: 1px solid var(--ln-border-light);
   margin-block: .85em;
+}
+
+.ln-ai-description-body .ln-report-formula-line {
+  display: block;
+  margin-block: .35em;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  padding-block: .12em;
 }
 
 /* Let one viewport scroll a wide equation. Scrolling the typeset child as well adds a
