@@ -68,7 +68,8 @@ function fitPanes(panes: readonly PaneId[], state: DockState, extent: number, re
     const key = sizeKey(pane, state.position);
     const { min, initial, share } = SIZE_RULES[key];
     const limit = Math.max(min, Math.round(extent * MAX_SHARE));
-    const size = Math.round(state.sizes[key] ?? Math.min(initial, extent * share));
+    const preferred = key === 'reportPaneWidth' ? Math.max(initial, extent / 3) : initial;
+    const size = Math.round(state.sizes[key] ?? Math.min(preferred, extent * share));
     return { pane, min, limit, size: Math.min(Math.max(size, min), limit) };
   });
   const total = (of: 'size' | 'min') => wanted.reduce((sum, pane) => sum + pane[of], 0);

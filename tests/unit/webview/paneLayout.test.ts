@@ -21,7 +21,15 @@ const graphWidth = (state: DockState) => {
 describe('pane layout', () => {
   it('opens each pane at its stored size, or at the default without one', () => {
     const state = dock(1442, ['chat', 'report'], { sizes: { chatDockWidth: 500 } });
-    expect(layoutPanes(state)).toMatchObject({ chat: { size: 500 }, report: { size: 440 } });
+    expect(layoutPanes(state)).toMatchObject({ chat: { size: 500 }, report: { size: 481 } });
+  });
+
+  it.each(['left', 'right'] as const)('opens an unsized %s report at a third of a wide dock and remembers an explicit width', position => {
+    const wide = dock(1920, ['report'], { position });
+    expect(layoutPanes(wide).report?.size).toBe(640);
+    expect(layoutPanes({ ...wide, width: 1200 }).report?.size).toBe(440);
+    const resized = resizePane(wide, 'report', 380);
+    expect(layoutPanes(openPane(closePane(resized, 'report'), 'report')).report?.size).toBe(380);
   });
 
   it('shrinks all open panes before one collapses, and leaves the graph 360 px', () => {
@@ -93,6 +101,6 @@ describe('pane layout', () => {
   it('keeps the height of the bottom report apart from its width at the sides', () => {
     const bottom = resizePane(dock(1442, ['report'], { position: 'bottom' }), 'report', 250);
     expect(layoutPanes(bottom).report!.size).toBe(250);
-    expect(layoutPanes({ ...bottom, position: 'right' }).report!.size).toBe(440);
+    expect(layoutPanes({ ...bottom, position: 'right' }).report!.size).toBe(481);
   });
 });
