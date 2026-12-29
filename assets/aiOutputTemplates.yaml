@@ -125,11 +125,15 @@ notes:
 # both. The recipes do not refer to each other; only `shared_capture` applies to both. The final report
 # groups the sections across objects afterwards.
 
-# Analysis step, both recipes: coverage rules (grain, SQL snippets, bullets), sent once ahead of them. Free to change.
+# Analysis step, both recipes, object and column trace: coverage rules (joins, grain, SQL snippets, bullets), sent once ahead of them. Free to change.
 shared_capture:
   stages: [active]
   instruction: >
-    For grouping or ranked-row removal, derive the survivors per grouping or
+    A join matters only when it supplies or decides what is asked, or can drop,
+    add or repeat its rows. Prune the object of any other join, such as a LEFT
+    JOIN lookup by primary key that only supplies other columns, and leave that
+    join out of the sections; do not state that it has no effect. For grouping
+    or ranked-row removal, derive the survivors per grouping or
     partition key from the retained count or rank; ordering selects a survivor,
     not a new partition grain. Equality keys used to delete existing matches
     are deletion criteria, not automatically the output grain.
