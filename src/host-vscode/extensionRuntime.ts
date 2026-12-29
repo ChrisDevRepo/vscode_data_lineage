@@ -18,6 +18,7 @@ import { buildAiToolRegistry } from '../ai/tools/toolProvider';
 import { readStoredRun } from '../ai/session/runStore';
 import { LineageRuntime } from '../ai/runtime/lineageRuntime';
 import { loadLmCatalog, onLmModelsChanged, type LmModelInfo } from './vscodeLmTransport';
+import { MovedDownModels } from './movedDownModels';
 import { MANAGE_VSCODE_COMMAND, vscodeLmLane } from './vscodeLmLane';
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { fileTraceSink } from '../ai/observability/fileTraceSink';
@@ -134,20 +135,25 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   let chat: ChatController | undefined;
   let lmCatalog: readonly LmModelInfo[] | undefined;
   let lmLoads = 0;
-  /** Re-reads the live language models, then re-sends the composer state; the latest load wins. */
+  const movedDown = new MovedDownModels(context.globalState, runStoreLogger);
+  /**
+   * Re-reads the live language models, then re-sends the composer state. The latest load wins; the
+   * catalog in use serves until then.
+   */
   const reloadLmCatalog = (): void => {
     if (!chat) return;
     const load = ++lmLoads;
-    lmCatalog = undefined;
     if (readAiProviderMode() === 'api-key') {
+      lmCatalog = undefined;
       chat.refresh();
       return;
     }
-    loadLmCatalog(runStoreLogger)
-      .then((catalog) => {
+    loadLmCatalog(runStoreLogger, undefined, movedDown.ids())
+      .then(async (catalog) => {
         if (load !== lmLoads) return;
         lmCatalog = catalog;
         chat?.refresh();
+        if (catalog.some(({ vendor }) => vendor === 'copilot') && await movedDown.renew()) reloadLmCatalog();
       })
       .catch((error: unknown) => runStoreLogger.error('Load VS Code language models', error));
   };

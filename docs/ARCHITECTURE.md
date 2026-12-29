@@ -9,7 +9,7 @@ See the [developer guide](DEVELOPER_GUIDE.md) for build and ingestion details an
 - The LangChain model port supports host-managed models and configured endpoints. Named providers (`azure`, `openai`, `anthropic`) use `ChatOpenAI` with the Responses API (Azure v1) or `ChatAnthropic`. Other OpenAI-compatible entries use Chat Completions or Responses. Each entry's `requestBody` is sent as written, except keys the extension fills itself, which are dropped, and names that look like credentials, which are refused.
 - Structured output uses LangChain's `withStructuredOutput`. Named providers use native JSON Schema. Generic OpenAI-compatible entries use function calling and can set `forcedToolChoice` for structured output and required tool calls.
 - `LoadedWorkbench` (`src/components/LoadedWorkbench.tsx`) takes a `HostTransport` and a validated model.
-  Its dock (`src/components/ChatDock.tsx`) shows one strip of tabs at the right edge: chat, the AI
+  Its dock (`src/components/ChatDock.tsx`) shows short tabs on the right edge of the graph: chat, the AI
   report and a pane of the host (`hostPane`: name, content and open state). With `chatEnabled` false
   the chat tab stays and its pane shows `chatUnavailableReason`; without `chatEnabled` there is no
   chat tab. `src/ui/paneLayout.ts` alone decides which panes are open and how large they are.
@@ -98,6 +98,10 @@ The extension renders the graph in a webview. The built-in database driver opens
   endpoint before saving the entry.
 - Microsoft Entra sign-in for database connections goes through VS Code.
   Listing directories for database connections also calls Azure Resource Manager ([`SECURITY.md`](../SECURITY.md#connections)).
+- With AI on, in `vscode-lm` mode and with Copilot models, the extension downloads one public
+  Microsoft file at most once per window, after Copilot models first load, `https://main.vscode-cdn.net/extensions/chat.json`, for the
+  Copilot models that belong under **Other Models**. The request carries no user data. The last list
+  is saved and used until the download is done.
 - The extension has no telemetry and makes no other network calls. LangChain's
   `langsmith` dependency is replaced by an inert local stub and tracing flags
   are rejected.

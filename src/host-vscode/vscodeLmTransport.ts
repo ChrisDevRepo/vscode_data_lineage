@@ -17,18 +17,21 @@ import { parseJson } from '../ai/support/inputNormalization';
 import { LIVE_MODEL_ID_PREFIX } from '../ai/providers/modelEntries';
 import type { Logger } from '../utils/log';
 import type { LiveModel } from '../ai/providers/modelLanes';
+import { leadingModelIds } from './modelLineage';
 
 /** One language model as the host lists it, free of `vscode` types except the handle. */
 export interface LmModelInfo extends LiveModel {
   readonly family: string;
   readonly version: string;
+  /** The provider's display name, as VS Code heads its models. */
+  readonly provider: string;
   /** Opaque to every caller but {@link createVscodeLmChat}. */
   readonly model: vscode.LanguageModelChat;
 }
 
-function toInfo(model: vscode.LanguageModelChat): LmModelInfo {
+function toInfo(model: vscode.LanguageModelChat, provider = model.vendor, secondary = false): LmModelInfo {
   const { id, name, vendor, family, version, maxInputTokens } = model;
-  return { selectionId: `${LIVE_MODEL_ID_PREFIX}${vendor}/${id}`, id, name, vendor, family, version, maxInputTokens, model };
+  return { selectionId: `${LIVE_MODEL_ID_PREFIX}${vendor}/${id}`, id, name, vendor, family, version, maxInputTokens, provider, secondary, model };
 }
 
 /** The vendor in a selection id that {@link toInfo} built. */
@@ -39,14 +42,11 @@ export function vendorOfSelection(selectionId: string): string {
 }
 
 /**
- * Smallest input window a Copilot subscription model may report and still be offered. Applies
- * only to models with known windows; zero means unknown. A too-large request is not refused here:
- * the provider's error passes through.
+ * Copilot models that VS Code's own picker leaves out, named as in Microsoft's Copilot extension
+ * (`languageModelAccess.ts`): its utility and dictation aliases, the model behind the dictation
+ * alias, which it refuses to extensions, and the one it registers for extensions only.
  */
-const MIN_OFFERED_WINDOW_TOKENS = 32_000;
-
-/** Internal VS Code utility and dictation models (including `-luna` aliases) are never offered. */
-const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
+const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation|gpt-5\.6-luna$|gpt-4o-mini$)/i;
 
 /**
  * The Copilot CLI agent host lists models that refuse direct requests and wait on sign-in, so an
@@ -54,16 +54,9 @@ const INTERNAL_COPILOT_ID = /^(?:copilot-utility|copilot-dictation)|-luna$/i;
  */
 const AGENT_HOST_VENDOR = 'copilotcli';
 
-/**
- * Why a listed model is hidden, or `undefined` when it is offered. Copilot models are hidden when
- * internal, or when their reported window, if any, is below {@link MIN_OFFERED_WINDOW_TOKENS}; a
- * window of 0 is unknown and stays offered. Other vendors, such as bring-your-own-key providers,
- * are never hidden.
- */
-function hiddenReason(model: vscode.LanguageModelChat): string | undefined {
-  if (model.vendor !== 'copilot') return undefined;
-  if (model.maxInputTokens > 0 && model.maxInputTokens < MIN_OFFERED_WINDOW_TOKENS) return `window below ${MIN_OFFERED_WINDOW_TOKENS}`;
-  return INTERNAL_COPILOT_ID.test(model.id) || INTERNAL_COPILOT_ID.test(model.family) ? 'internal alias' : undefined;
+/** Whether VS Code keeps the model out of its own picker; it does not tell extensions so. */
+function isInternal({ vendor, id, family }: vscode.LanguageModelChat): boolean {
+  return vendor === 'copilot' && (INTERNAL_COPILOT_ID.test(id) || INTERNAL_COPILOT_ID.test(family));
 }
 
 /**
@@ -85,16 +78,20 @@ function isCopilotAuto(model: { readonly vendor: string; readonly id: string }):
 
 /**
  * Vendors declared in `contributes.languageModelChatProviders` (`languageModels` before VS Code
- * 1.104) by installed extensions. `vscode.lm` has no vendor listing, and VS Code requires the
- * declaration for every registered provider.
+ * 1.104) by installed extensions, with their display names. `vscode.lm` has no vendor listing, and
+ * VS Code requires the declaration for every registered provider.
  */
-function declaredVendors(): string[] {
-  const vendors = vscode.extensions.all.flatMap((extension) => {
+function declaredVendors(): Map<string, string> {
+  const declared = vscode.extensions.all.flatMap((extension) => {
     const contributes: unknown = isRecord(extension.packageJSON) ? extension.packageJSON.contributes : undefined;
     const providers: unknown[] = isRecord(contributes) ? [contributes.languageModelChatProviders, contributes.languageModels].flat() : [];
-    return providers.flatMap((provider) => (isRecord(provider) && typeof provider.vendor === 'string' ? [provider.vendor] : []));
+    return providers.flatMap((provider) => {
+      if (!isRecord(provider) || typeof provider.vendor !== 'string') return [];
+      const { vendor, displayName } = provider;
+      return [[vendor, typeof displayName === 'string' && displayName ? displayName : vendor] as const];
+    });
   });
-  return [...new Set(vendors)].filter((vendor) => vendor !== AGENT_HOST_VENDOR);
+  return new Map(declared.filter(([vendor]) => vendor !== AGENT_HOST_VENDOR));
 }
 
 const LM_VENDOR_TIMEOUT_MS = 10_000;
@@ -109,13 +106,24 @@ function selectVendorModels(vendor: string, timeoutMs: number): Promise<vscode.L
   ]);
 }
 
+function describe(model: vscode.LanguageModelChat): string {
+  const family = isCopilotAuto(model) ? COPILOT_AUTO_ROUTING.family : model.family;
+  return `vendor=${model.vendor} id=${model.id} family=${family} maxInputTokens=${model.maxInputTokens}`;
+}
+
 /**
- * Lists models vendor by vendor, so {@link AGENT_HOST_VENDOR} is never queried. Models that {@link
- * hiddenReason} rejects are left out. Each listed model gets one debug line, offered or hidden;
- * Copilot Auto logs family `auto` because its catalog family can differ from the routed model.
+ * Lists models vendor by vendor, so {@link AGENT_HOST_VENDOR} is never queried. {@link isInternal}
+ * models are left out; Copilot models that VS Code's picker keeps under Other Models are marked
+ * secondary. Each listed model gets one debug line, offered or hidden; Copilot Auto logs family
+ * `auto` because its catalog family can differ from the routed model.
  */
-export async function loadLmCatalog(logger?: Logger, timeoutMs = LM_VENDOR_TIMEOUT_MS): Promise<readonly LmModelInfo[]> {
-  const vendors = declaredVendors();
+export async function loadLmCatalog(
+  logger?: Logger,
+  timeoutMs = LM_VENDOR_TIMEOUT_MS,
+  movedDown: ReadonlySet<string> = new Set(),
+): Promise<readonly LmModelInfo[]> {
+  const declared = declaredVendors();
+  const vendors = [...declared.keys()];
   const settled = await Promise.allSettled(vendors.map((vendor) => selectVendorModels(vendor, timeoutMs)));
   const models: vscode.LanguageModelChat[] = [];
   for (let i = 0; i < settled.length; i++) {
@@ -123,12 +131,17 @@ export async function loadLmCatalog(logger?: Logger, timeoutMs = LM_VENDOR_TIMEO
     if (result.status === 'fulfilled') models.push(...result.value);
     else logger?.warn(`VS Code language model catalog query failed for vendor=${vendors[i]}`);
   }
-  return models.filter((model) => {
-    const reason = hiddenReason(model);
-    const family = isCopilotAuto(model) ? COPILOT_AUTO_ROUTING.family : model.family;
-    logger?.debug(`VS Code language model vendor=${model.vendor} id=${model.id} family=${family} maxInputTokens=${model.maxInputTokens} ${reason ? `hidden (${reason})` : 'offered'}`);
-    return reason === undefined;
-  }).map(toInfo);
+  const shown = models.filter((model) => {
+    const internal = isInternal(model);
+    if (internal) logger?.debug(`VS Code language model ${describe(model)} hidden (not in VS Code's picker)`);
+    return !internal;
+  });
+  const leading = leadingModelIds(shown.filter(({ vendor }) => vendor === 'copilot').map(({ id }) => id), movedDown);
+  return shown.map((model) => {
+    const secondary = model.vendor === 'copilot' && !leading.has(model.id);
+    logger?.debug(`VS Code language model ${describe(model)} ${secondary ? 'offered only when picked (Other Models in VS Code)' : 'offered'}`);
+    return toInfo(model, declared.get(model.vendor), secondary);
+  });
 }
 
 /** The model a live selection id names, if the catalog has it. */

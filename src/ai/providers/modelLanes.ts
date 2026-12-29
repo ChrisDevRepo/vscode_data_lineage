@@ -15,6 +15,8 @@ export interface LiveModel {
   readonly vendor: string;
   /** The input window the model reports. */
   readonly maxInputTokens: number;
+  /** Offered only while it is the saved pick, as the host's own picker tucks it away. */
+  readonly secondary?: boolean;
 }
 
 /**

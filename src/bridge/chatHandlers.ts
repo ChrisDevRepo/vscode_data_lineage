@@ -12,7 +12,7 @@ import { isClearCommand } from '../ai/agent/slashCommands';
 import { renderFullPlanMd, renderScopeCardMd } from '../ai/prompting/scopeSummaryRenderer';
 import { SHOW_FULL_DESCRIPTION_TRIGGER } from '../ai/prompting/prompts';
 import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
-import { isNamedEntry, parseModelEntries, thinkingLevel } from '../ai/providers/modelEntries';
+import { isNamedEntry, parseModelEntries, thinkingLevel, type ModelEntryRead } from '../ai/providers/modelEntries';
 import { laneCommands, liveLaneOf, pickerGroups, type ModelLane } from '../ai/providers/modelLanes';
 import {
   canUseModelEntry,
@@ -42,7 +42,7 @@ interface ModelChoice {
   readonly id: string;
   /** The display name; the picker sorts by it. */
   readonly name: string;
-  /** The picker text: the name and, in brackets, the known thinking level and input capacity. */
+  /** The picker text: the name and, in brackets, the thinking level an own entry sets. */
   readonly label: string;
   /** The source the model comes from. */
   readonly group: string;
@@ -50,18 +50,13 @@ interface ModelChoice {
   readonly maxInputTokens: number;
 }
 
-const COMPACT_TOKENS = new Intl.NumberFormat('en', { notation: 'compact' });
-
 /**
- * Picker text: `name` plus the known thinking level and input capacity in brackets, e.g.
- * `My model (Medium)`. Capacity is the input window, not total context.
+ * Picker text: `name` plus the thinking level an own entry sets, e.g. `My model (Medium)`. VS Code
+ * applies the user's level and context size to its models itself and reports neither, only the
+ * largest input a model can take, so their names stand alone.
  */
-function pickerLabel(name: string, effort: string | undefined, maxInputTokens: number): string {
-  const capacity = Number.isFinite(maxInputTokens) && maxInputTokens > 0
-    ? COMPACT_TOKENS.format(maxInputTokens)
-    : undefined;
-  const known = [effort && effort.charAt(0).toUpperCase() + effort.slice(1), capacity && `${capacity} input`].filter(Boolean);
-  return known.length > 0 ? `${name} (${known.join(' · ')})` : name;
+function pickerLabel(name: string, effort: string | undefined): string {
+  return effort ? `${name} (${effort.charAt(0).toUpperCase()}${effort.slice(1)})` : name;
 }
 
 export interface ChatHostDeps {
@@ -131,6 +126,7 @@ export class ChatController {
   private ready: boolean | 'segment' = false;
   private turn: ActiveTurn | undefined;
   private held?: TurnOwner;
+  private reportedSetting?: string;
   /** A catalog refresh can change the displayed default but cannot retarget an ID-less request. */
   private implicitModelId?: string;
   /** Each model entry's token margin, calibrated from its usage and kept for the session. */
@@ -550,10 +546,22 @@ export class ChatController {
     return this.deps.modelSources().lanes ?? [];
   }
 
+  /** Names each settings entry that cannot be offered and why, once per change of the setting. */
+  private reportInvalidEntries(invalid: ModelEntryRead['invalid'], setting: string): void {
+    if (setting === this.reportedSetting) return;
+    this.reportedSetting = setting;
+    const text = invalid.map(({ name, issues }) => `"${name}" is not offered (${issues.join('; ')})`).join('. ');
+    createNotices(this.deps.notifier).notifyWarningOnce(
+      this.deps.logger,
+      'A model in the settings is not offered: its entry is incomplete or in an older format',
+      `Data Lineage: ${this.deps.settingName?.('ai.models') ?? 'ai.models'}: ${text}.`,
+    );
+  }
+
   /**
    * Picker entries: the live lane's models while a lane is active, otherwise the `ai.models`
-   * entries. Duplicate names get an `[id]` suffix. Invalid entries are warned about once and not
-   * offered.
+   * entries. Duplicate names get an `[id]` suffix. Invalid entries of the settings are named only
+   * while the settings supply the models.
    */
   private choices(): ModelChoice[] {
     const sources = this.deps.modelSources();
@@ -561,13 +569,9 @@ export class ChatController {
     const live = liveLaneOf(lanes, sources.provider);
     const { entries, invalid } = parseModelEntries(sources.models, !!sources.hostFetch);
     const catalog = live?.catalog();
-    if (invalid.length > 0) {
-      createNotices(this.deps.notifier).notifyWarningOnce(
-        this.deps.logger,
-        'Chat model entries',
-        `Data Lineage: ${this.deps.settingName?.('ai.models') ?? 'ai.models'} entry ${invalid.map((entry) => `"${entry.name}"`).join(', ')} is invalid and is not offered.`,
-      );
-    }
+    // The settings entries are not used while a live lane, such as Copilot, supplies the models.
+    if (invalid.length === 0) this.reportedSetting = undefined;
+    else if (!live) this.reportInvalidEntries(invalid, JSON.stringify(sources.models));
     // `shown` is the level the picker text names; `tag` tells a same-named model apart
     // (`Name [tag]`).
     const offered = [
@@ -579,7 +583,7 @@ export class ChatController {
         shown: thinkingLevel(entry.requestBody),
         tag: entry.id,
       }))),
-      ...(catalog ?? []).map((model) => ({
+      ...(catalog ?? []).filter((model) => !model.secondary || model.selectionId === this.picks.modelFor(true)).map((model) => ({
         id: model.selectionId,
         name: model.name,
         group: live!.group(model),
@@ -593,7 +597,7 @@ export class ChatController {
     for (const { name } of offered) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
     return offered.map(({ shown, tag, ...choice }) => {
       const name = (nameCounts.get(choice.name) ?? 0) > 1 ? `${choice.name} [${tag}]` : choice.name;
-      return { ...choice, name, label: pickerLabel(name, shown, choice.maxInputTokens) };
+      return { ...choice, name, label: pickerLabel(name, shown) };
     }).sort((a, b) => groupOrder.get(a.group)! - groupOrder.get(b.group)! || a.name.localeCompare(b.name, 'en'));
   }
 

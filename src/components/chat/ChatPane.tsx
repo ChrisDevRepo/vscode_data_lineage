@@ -1,4 +1,4 @@
-import { Fragment, useMemo } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   AssistantRuntimeProvider,
   AuiConfig,
@@ -104,6 +104,25 @@ function ManageRow({ value, command, label }: { value: string; command: string; 
   return <CommandItem value={value} onSelect={() => { setOpen(false); actions.modelCommand(command); }}>{label}</CommandItem>;
 }
 
+/** A group with more models than this, such as a provider's whole catalogue, opens folded. */
+const FOLD_ABOVE = 20;
+
+/**
+ * The model rows of one group; a folded one opens with the model in use. Its toggle row comes
+ * first and stays mounted, so the keyboard highlight stays on it, one row above the first model.
+ */
+function GroupModels({ id, models, selectedId }: { id: string; models: readonly ModelOption[]; selectedId: string }) {
+  const [open, setOpen] = useState(false);
+  const folds = models.length > FOLD_ABOVE;
+  const shown = open || !folds ? models : models.filter(model => model.id === selectedId);
+  return (
+    <>
+      {folds && <CommandItem value={`show-${id}`} onSelect={() => setOpen(!open)}>{open ? 'Show fewer models' : `Show all ${models.length} models`}</CommandItem>}
+      {shown.map(model => <ModelSelector.Item key={model.id} model={model} title={model.name} />)}
+    </>
+  );
+}
+
 /**
  * Model picker in the composer's action row. Long names are cut with an ellipsis and keep the full
  * text in the title. With no model configured, shows the notice and the Add model button.
@@ -150,7 +169,7 @@ export function ComposerControls() {
             <Fragment key={id}>
               {index > 0 && <ModelSelector.Separator />}
               <ModelSelector.Group heading={heading} data-group={id}>
-                {inGroup.map(model => <ModelSelector.Item key={model.id} model={model} title={model.name} />)}
+                <GroupModels id={id} models={inGroup} selectedId={state.selectedModelId} />
                 {!state.readOnlyCatalog && manage && <ManageRow value={`${manage.command}-${id}`} command={manage.command} label={manage.label} />}
               </ModelSelector.Group>
             </Fragment>

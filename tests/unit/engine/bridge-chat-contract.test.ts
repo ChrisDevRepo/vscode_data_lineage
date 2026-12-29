@@ -9,7 +9,7 @@ import {
 } from '../../../src/engine/shared/bridgeContract';
 
 /** The groups of a host that registers lanes: the base ones and a lane's, in order. */
-const GROUP_IDS = ['copilot', 'vscode-byok', 'azure', 'openai', 'anthropic', 'api-key'];
+const GROUP_IDS = ['copilot', 'vscode:other', 'azure', 'openai', 'anthropic', 'api-key'];
 const GROUPS = GROUP_IDS.map((id, order) => ({ id, heading: id, order }));
 const LONG_TEXT = 'x'.repeat(50_001);
 
