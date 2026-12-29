@@ -154,6 +154,16 @@ Right-click a node and select **Show Details** to open an info bar for it.
 
 ---
 
+## Column analysis view
+
+The result of a column analysis has two views, **Objects** and **Detail**. **Detail** lists the traced columns of each object and opens with the direct lineage lit: the path that carries the value. Point at or click a column to light its own path; <kbd>Esc</kbd> or a click on the canvas clears it.
+
+- Columns under **Indirect** carry no value. They decide the rows or which value is taken, for example as a join key or in a filter.
+- Symbols on a row show what a step does with the column; the hover text names each step.
+- A gray card with a dashed border only joins or filters. The legend explains it in both views.
+
+---
+
 ## Detect graph patterns
 
 The analysis dropdown finds disconnected groups, hubs, unconnected objects,

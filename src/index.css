@@ -1071,8 +1071,7 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
    selection didn't mark `.ln-lit` (the clicked node, its neighbours, or an edge between two lit
    nodes) is de-emphasised by these rules rather than by a per-node/per-edge style, so an
    unrelated node or edge never needs a new object identity just because a different node was
-   clicked. The column view marks its own dimmed cards `.ln-node-dimmed`, as the object view
-   marks an object off the direct lineage of a column analysis. `--ln-edge-w` is each
+   clicked. The column view marks its own dimmed cards `.ln-node-dimmed`. `--ln-edge-w` is each
    edge's own base stroke width, stamped on once when the edge is built (`withEdgeBaseWidthVar` in
    GraphCanvas.tsx) since graphBuilder.ts assigns different edges different base widths. */
 /* A dimmed node stands back by its frame and shadow, never by `opacity`: its text stays opaque in
@@ -1101,8 +1100,14 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 
 .ln-node-indirect {
+  --ln-node-bg: var(--ln-node-indirect-bg);
   --ln-bg-elevated: var(--ln-node-indirect-bg);
   --ln-fg-muted: var(--ln-node-indirect-fg);
+}
+
+.ln-node-indirect .ln-node-card {
+  border-style: dashed;
+  border-left-style: solid;
 }
 
 .ln-indirect-swatch {

@@ -756,6 +756,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const {
     reportOpen, reportPosition, setPaneOpen, setReportTitle, setReportPosition, collapsePane,
   } = usePaneDock();
+  const collapseReport = useCallback(() => collapsePane('report'), [collapsePane]);
   const [activeSection, setActiveSection] = useState<number | null>(null);
   const aiPanelDefaultOpen = !!(
     (aiPreview && aiPreview.nodeIds.size === 0) ||
@@ -1438,7 +1439,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
    * sharing an output. See {@link columnThread}.
    */
   const hoveredColumnPath = useMemo((): Set<string> | null => {
-    const active = pinnedColumn ?? hoveredColumn;
+    // The direct lineage is lit on opening and gives way to a hover; a clicked column does not.
+    const active = pinnedColumn === 'direct' ? hoveredColumn ?? pinnedColumn : pinnedColumn ?? hoveredColumn;
     if (!active || !columnThreadIndex) return null;
     if (active === 'direct') {
       const path = new Set([...columnThreadIndex.up.keys(), ...columnThreadIndex.down.keys()]);
@@ -1550,8 +1552,9 @@ export function GraphCanvas(props: GraphCanvasProps) {
   const columnNodeData = useMemo((): Map<string, ColumnTraceNodeData> => {
     const byNode = new Map<string, ColumnTraceNodeData>();
     if (!columnTraceView) return byNode;
-    const labels = new Map(columnTraceView.nodes.map(node => [node.id, node.label]));
-    const uses = columnUses(activeAiMetadata?.columnAspect?.edges ?? [], id => labels.get(id) ?? id, model?.identifierCaseSensitive);
+    const idKey = (id: string): string => schemaKey(id, model?.identifierCaseSensitive);
+    const labels = new Map(columnTraceView.nodes.map(node => [idKey(node.id), node.label]));
+    const uses = columnUses(activeAiMetadata?.columnAspect?.edges ?? [], id => labels.get(idKey(id)) ?? id, model?.identifierCaseSensitive);
     const decorationInputs = {
       highlightedNodeId,
       level1Neighbors,
@@ -1968,7 +1971,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
             reportId={aiReportId}
             description={aiDescription}
             expanded={reportOpen}
-            onCollapse={() => collapsePane('report')}
+            onCollapse={collapseReport}
             sections={aiSections}
             activeSection={activeSection}
             onFocusSection={handleFocusSection}
@@ -2126,7 +2129,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
           identifierCaseSensitive={model?.identifierCaseSensitive}
           isExpandedSchemaViewActive={!!isExpandedSchemaViewActive}
           expandedSchemas={expandedSchemas}
-          indirectObjects={columnViewActive && indirectNodeIds.size > 0}
+          indirectObjects={indirectNodeIds.size > 0}
           inset={isDetailSearchOpen || analysisMode ? 'sidebar' : isTraceNavigatorOpen ? 'navigator' : showTraceNavigator && isTraceTreeCollapsed ? 'rail' : undefined}
         />
 

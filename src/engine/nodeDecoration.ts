@@ -60,8 +60,8 @@ export function createNodeDecorationCache(): NodeDecorationCache {
  */
 export const LIT_CLASS_NAME = 'ln-lit';
 
-/** Class whose `src/index.css` rules make one node stand back without a selection. */
-const DIMMED_CLASS_NAME = 'ln-node-dimmed';
+/** Class of an object that only joins or filters in a column analysis: a quiet card. */
+const INDIRECT_CLASS_NAME = 'ln-node-indirect';
 
 /**
  * Node count above which React Flow's `onlyRenderVisibleElements` culling pays for itself; below it
@@ -235,7 +235,7 @@ function reuseOrBuild(
 function applyDecoration(node: FlowNode, d: NodeDecoration, indirect: boolean): FlowNode {
   return {
     ...node,
-    className: d.lit ? LIT_CLASS_NAME : indirect ? DIMMED_CLASS_NAME : undefined,
+    className: [d.lit && LIT_CLASS_NAME, indirect && INDIRECT_CLASS_NAME].filter(Boolean).join(' ') || undefined,
     data: {
       ...node.data,
       highlighted: d.highlighted,

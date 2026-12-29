@@ -66,7 +66,7 @@ async function preview(columns: boolean) {
   await vi.waitFor(() => expect(document.querySelectorAll('.react-flow__node')).toHaveLength(4));
 }
 
-const dimmedObjects = () => [...document.querySelectorAll('.react-flow__node.ln-node-dimmed')].map(el => el.getAttribute('data-id'));
+const quietObjects = () => [...document.querySelectorAll('.ln-node-indirect')].map(el => el.closest('.react-flow__node')!.getAttribute('data-id'));
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role="listitem"][aria-label*=" column "]')];
 const rowNames = (off: boolean) => rows().filter(row => row.hasAttribute('data-off-thread') === off)
   .map(row => row.getAttribute('aria-label')!.split(',')[0]);
@@ -74,19 +74,18 @@ const showDetail = () => act(async () => [...document.querySelectorAll('button')
 
 describe('graph of a column analysis', () => {
   it('sets the same objects apart in both views, and explains it in the legend', async () => {
-    const legend = () => document.querySelector('.ln-legend')!.textContent;
     await preview(true);
-    expect(dimmedObjects()).toEqual([id('Region')]);
-    expect(legend()).not.toContain('Only joins or filters');
-    await showDetail();
-    const quiet = [...document.querySelectorAll('.ln-node-indirect')].map(el => el.closest('.react-flow__node')!.getAttribute('data-id'));
-    expect(quiet).toEqual([id('Region')]);
-    expect(legend()).toContain('Only joins or filters');
+    for (const show of [async () => {}, showDetail]) {
+      await show();
+      expect(quietObjects()).toEqual([id('Region')]);
+      expect(document.querySelector('.ln-legend')!.textContent).toContain('Only joins or filters');
+    }
   });
 
   it('leaves an object analysis even', async () => {
     await preview(false);
-    expect(dimmedObjects()).toEqual([]);
+    expect(quietObjects()).toEqual([]);
+    expect(document.querySelector('.ln-legend')!.textContent).not.toContain('Only joins or filters');
   });
 
   it('opens the detail with the direct lineage lit, until a click replaces it or the canvas clears it', async () => {
@@ -95,7 +94,13 @@ describe('graph of a column analysis', () => {
     expect(rowNames(false)).toEqual(['dbo.Price column Amount', 'dbo.List column UnitPrice']);
     expect(rowNames(true)).toEqual(['dbo.Price column RegionCode', 'dbo.Region column Code']);
 
-    await act(async () => rows().find(row => row.textContent === 'Code')!.click());
+    const code = () => rows().find(row => row.textContent === 'Code')!;
+    await act(async () => code().dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+    expect(rowNames(false)).toEqual(['dbo.Region column Code']);
+    await act(async () => code().dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+    expect(rowNames(false)).toHaveLength(2);
+
+    await act(async () => code().click());
     expect(rowNames(false)).toEqual(['dbo.Region column Code']);
 
     await act(async () => document.querySelector<HTMLElement>('.react-flow__pane')!.click());

@@ -42,8 +42,6 @@ export interface ColumnTraceRow {
    * follow the direct rows of their node.
    */
   indirectOnly?: true;
-  /** One-clause model notes of its indirect facts ("ON c.Id = f.CustId"), one per line. */
-  clause?: string;
   /**
    * Declared SQL data type from the extracted model (backend metadata, never an AI claim); absent
    * for borrowed transform-port names and columns the host model declares no type for.
@@ -367,8 +365,8 @@ interface NodeAccumulator {
   rowNames: Map<string, string>;
   /** Row keys a direct relation touches. */
   direct: Set<string>;
-  /** Row key to the indirect classes and notes of the facts naming it. */
-  indirect: Map<string, { classes: Set<ColumnTransformClass>; notes: string[] }>;
+  /** Row key to the indirect classes of the facts naming it. */
+  indirect: Map<string, Set<ColumnTransformClass>>;
   /** Indirect facts of this step with no row to sit on, keyed by neighbour and column. */
   localFacts: Map<string, ColumnTraceStepFact>;
 }
@@ -397,9 +395,8 @@ function buildRows(acc: NodeAccumulator): ColumnTraceRow[] {
     const row: ColumnTraceRow = { name: acc.rowNames.get(rowKey)! };
     const use = acc.indirect.get(rowKey);
     if (use) {
-      row.indirect = COLUMN_TRANSFORM_CLASSES.filter(c => use.classes.has(c));
+      row.indirect = COLUMN_TRANSFORM_CLASSES.filter(c => use.has(c));
       if (!acc.direct.has(rowKey)) row.indirectOnly = true;
-      if (use.notes.length) row.clause = use.notes.join('\n');
     }
     const dataType = acc.object.columnTypes?.get(rowKey);
     if (dataType) row.dataType = dataType;
@@ -500,24 +497,19 @@ export function buildColumnTraceView(input: ColumnTraceViewInput, diagnostics?: 
       fact.classes = COLUMN_TRANSFORM_CLASSES.filter(c => fact.classes.includes(c) || classes.includes(c));
     }
     if (!sourceAcc) return;
-    const addIndirectFact = (use: { classes: Set<ColumnTransformClass>; notes: string[] }): void => {
-      for (const c of classes) use.classes.add(c);
-      if (note && !use.notes.includes(note)) use.notes.push(note);
-    };
     let column = relation.fromCol;
     if (!isColumnTraceTransformNode(sourceAcc.object)) {
       const rowKey = touchRow(sourceAcc, relation.fromCol, input.identifierCaseSensitive, false);
       column = sourceAcc.rowNames.get(rowKey)!;
-      const use = sourceAcc.indirect.get(rowKey) ?? { classes: new Set<ColumnTransformClass>(), notes: [] };
-      sourceAcc.indirect.set(rowKey, use);
-      addIndirectFact(use);
+      sourceAcc.indirect.set(rowKey, new Set([...sourceAcc.indirect.get(rowKey) ?? [], ...classes]));
     }
     if (sourceAcc === stepAcc || ownEdge) return;
     const pair = JSON.stringify([schemaKey(sourceAcc.object.id, input.identifierCaseSensitive), schemaKey(stepObj.id, input.identifierCaseSensitive)]);
     const use = indirectUses.get(pair) ?? { source: sourceAcc, step: stepAcc, columns: new Map<string, string>(), classes: new Set<ColumnTransformClass>(), notes: [] };
     indirectUses.set(pair, use);
     use.columns.set(normalizeColName(column, input.identifierCaseSensitive), column);
-    addIndirectFact(use);
+    for (const c of classes) use.classes.add(c);
+    if (note && !use.notes.includes(note)) use.notes.push(note);
   }
 
   input.relations.forEach((relation, index) => {

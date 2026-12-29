@@ -413,12 +413,7 @@ function ColumnTraceNodeComponent({ id, data }: { id: string; data: ColumnTraceN
           borderWidth: COLUMN_NODE_BORDER_WIDTH,
           ...cardHighlightStyle(highlighted, highlightColor, accentColor),
           boxShadow,
-          ...(view.indirectOnly ? {
-            borderStyle: 'dashed',
-            borderLeftStyle: 'solid',
-            backgroundColor: 'var(--ln-node-indirect-bg)',
-            ...(highlighted ? {} : { boxShadow: dimRing ?? 'none' }),
-          } : {}),
+          ...(view.indirectOnly && !highlighted ? { boxShadow: dimRing ?? 'none' } : {}),
         }),
         display: 'flex',
         flexDirection: 'column',

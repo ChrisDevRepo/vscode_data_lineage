@@ -59,11 +59,11 @@ describe('pane layout', () => {
     }
   });
 
-  it.each([[800, 440], [500, 250]])('keeps the graph above a bottom report in an area %i px high', (height, graph) => {
+  it.each([[800, 200], [500, 125]])('leaves the graph a quarter above a bottom report in an area %i px high', (height, graph) => {
     const state = openPane(dock(1442, ['chat'], { height, position: 'bottom', sizes: { reportPaneHeight: 5000 } }), 'report');
     expect(shown(state)).toEqual(['chat', 'report']);
-    expect(height - layoutPanes(state).report!.size).toBeGreaterThanOrEqual(Math.min(360, height / 2));
-    expect(height - layoutPanes({ ...state, sizes: {} }).report!.size).toBeGreaterThanOrEqual(graph);
+    expect(height - layoutPanes(state).report!.size).toBe(graph);
+    expect(layoutPanes({ ...state, sizes: {} }).report!.size).toBe(Math.round(height * 0.45));
   });
 
   it('holds a resize between the smallest width and 75 % of the window', () => {

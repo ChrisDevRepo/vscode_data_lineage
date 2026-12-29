@@ -109,13 +109,11 @@ describe('column rows of a trace card', () => {
   it('sets a card of indirect columns only apart, in looks and in words', async () => {
     const card = () => mount.querySelector<HTMLElement>('.ln-node-card')!;
     await render('region');
-    expect(card().style.borderStyle).toContain('dashed');
-    expect(card().style.backgroundColor).toBe('var(--ln-node-indirect-bg)');
+    expect(card().closest('.ln-node-indirect')).not.toBeNull();
     expect(card().parentElement!.getAttribute('aria-label')).toBe('dbo.region, indirect only');
     for (const id of ['master', 'list']) {
       await render(id);
-      expect(card().style.borderStyle).not.toContain('dashed');
-      expect(card().style.backgroundColor).toBe('var(--ln-node-bg)');
+      expect(card().closest('.ln-node-indirect')).toBeNull();
       expect(card().parentElement!.hasAttribute('aria-label')).toBe(false);
     }
   });

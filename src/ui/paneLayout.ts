@@ -64,7 +64,7 @@ function sizeKey(pane: PaneId, position: ReportPosition): keyof PaneSizes {
 
 /** Fits panes that lie side by side into `extent`, of which `reserved` px belong to no pane. */
 function fitPanes(panes: readonly PaneId[], state: DockState, extent: number, reserved: number): PaneBoxes {
-  const room = Math.max(0, extent - reserved - Math.ceil(Math.min(GRAPH_MIN, extent / 2)));
+  const room = Math.max(0, extent - reserved);
   const wanted = panes.map(pane => {
     const key = sizeKey(pane, state.position);
     const { min, initial, share } = SIZE_RULES[key];
@@ -92,14 +92,14 @@ function fitPanes(panes: readonly PaneId[], state: DockState, extent: number, re
 }
 
 /**
- * The boxes of the shown panes. The graph keeps its minimum: first all panes shrink, each by its
- * share, then the ones used longest ago collapse. The pane used last always stays.
+ * The boxes of the shown panes. The graph keeps its minimum width: first all panes shrink, each by
+ * its share, then the ones used longest ago collapse. The pane used last always stays.
  */
 export function layoutPanes(state: DockState): PaneBoxes {
   const below = state.position === 'bottom';
   const beside = state.open.filter(pane => !(below && pane === 'report'));
   return {
-    ...fitPanes(beside, state, state.width, STRIP_WIDTH),
+    ...fitPanes(beside, state, state.width, STRIP_WIDTH + Math.ceil(Math.min(GRAPH_MIN, state.width / 2))),
     ...(below && state.open.includes('report') ? fitPanes(['report'], state, state.height, 0) : {}),
   };
 }
