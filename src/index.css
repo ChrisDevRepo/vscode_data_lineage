@@ -964,6 +964,13 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 .ln-ai-description-md li {
   margin: 3px 0;
 }
+/* A loose list can contain a paragraph with the same warning marker. Style its item once. */
+.ln-ai-description-body :is(li.ln-ai-report-warning, p.ln-ai-report-warning:not(li p)) {
+  margin-block: 8px;
+  padding: 6px 10px;
+  border-inline-start: 3px solid var(--ln-warning-border);
+  background: var(--ln-warning-bg);
+}
 .ln-ai-description-md code {
   background: var(--ln-input-bg);
   padding: 1px 5px;

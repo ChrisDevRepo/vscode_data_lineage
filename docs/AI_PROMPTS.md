@@ -33,7 +33,18 @@ Keys by step:
 | Analysis of each object | `business_capture`, `technical_capture`, `shared_capture`, `structural_callouts`, `column_trace_capture` |
 | Final document | `summary`, `title`, `intro`, `closing`, `highlights`, `notes`, `general`, `loading_pattern` |
 
-Each key is used only at its own step:
+### Reading the preview
+
+Object traces and column traces use the same report format. The headline names the finding, and the opening paragraph answers the question. Named stages take the reader from the source to the result. A business stage explains who or what changes and under which conditions. A technical stage identifies the operation, row grain and deciding predicate. Each stage places a formula or a short SQL excerpt beside the claim it supports. A comparison can use a table, and a material warning appears alongside the step it affects.
+
+At each hop, the app asks the model to capture the finding, its conditions and consequences, and the supporting SQL or formula. The final report groups those findings by stage. It can reuse a captured SQL fence by ID so the app inserts the original excerpt. Captured display formulas are grouped by their originating node and appear in the section linked to that node.
+
+A column trace also has an expandable **Column evidence** table directly after the introduction. The app builds its rows from validated column links. The report's written stages explain how those inputs affect the result. The app supplies section numbers and object links in both kinds of trace.
+
+Edit the built-in report format through `title`, `intro`, `general` and `closing`. The stage grouping, depth and ordering instructions are listed under [Definitions by place](#definitions-by-place). An existing version-4 file continues to supply the keys it overrides. Remove an overridden key from the file to inherit the current default.
+
+### When each key is used
+
 
 - `business_capture` and `technical_capture` apply to each visited view,
   procedure or function, according to whether the question is business,

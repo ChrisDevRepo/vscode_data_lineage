@@ -42,6 +42,9 @@ export function alignSqlExcerpt(sql: string): string {
 
 const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, ch => HTML_ESCAPES[ch]);
 
+// A report warning starts its block with the visible marker, optionally in emphasis.
+const WARNING_START = /^(?:\*{1,2}|_{1,2})?⚠\uFE0F?(?=\s|$|\*|_)/u;
+
 const marked = new Marked({ gfm: true, breaks: false })
   .use(markedKatexExtension(katex))
   .use({
@@ -95,8 +98,14 @@ const marked = new Marked({ gfm: true, breaks: false })
         return `<pre><code class="language-sql" data-lang="sql">${escapeHtml(alignSqlExcerpt(token.text))}</code></pre>\n`;
       },
       paragraph(token: Tokens.Paragraph): string | false {
+        if (WARNING_START.test(token.text))
+          return `<p class="ln-ai-report-warning">${this.parser.parseInline(token.tokens)}</p>\n`;
         if (!token.raw.startsWith(OBJECT_LINE_PREFIX)) return false;
         return `<p class="ln-ai-objects">${this.parser.parseInline(token.tokens)}</p>\n`;
+      },
+      listitem(token: Tokens.ListItem): string | false {
+        if (token.task || !WARNING_START.test(token.text)) return false;
+        return Renderer.prototype.listitem.call(this, token).replace(/^<li>/, '<li class="ln-ai-report-warning">');
       },
       heading(token: Tokens.Heading): string {
         const body = this.parser.parseInline(token.tokens);
