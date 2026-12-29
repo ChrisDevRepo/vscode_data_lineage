@@ -35,20 +35,13 @@ import {
   ANTHROPIC_BETA_HEADER, ANTHROPIC_THINKING_BINDING_BETA, anthropicBetas, anthropicStrictSchemaRefused,
 } from './anthropicProtocol';
 import { azureEndpoint, effortOf, levelOf, outputCap, type NamedModelEntry, type NamedProviderId } from './modelEntries';
+import { hostHttpReason } from './hostHttpReason';
 import { AZURE_V1_PATH, OPENAI_BASE_URL, ANTHROPIC_BASE_URL, HOST_ROUTED_ORIGIN,
   canonicalBaseUrl, withoutTrailingSlash, hostOptions } from './hostRoutes';
 import {
   checkFinish, checkResponsesStream, createChatOpenAi, hasOpenAiReasoning, NO_REDIRECT, NO_REQUEST_TIMEOUT,
   ownProviderState, SINGLE_SUBMISSION, submissionPolicy, type InferencePolicy,
 } from './openAiTransport';
-
-/** The host's HTTP reason before the SDK adds diagnostic text. */
-function hostHttpReason(error: unknown): string | undefined {
-  if (!(error instanceof Anthropic.APIError || error instanceof OpenAI.APIError) || !error.status) return;
-  const reason = error instanceof Anthropic.APIError ? error.apiMessage
-    : isRecord(error.error) ? error.error.message : undefined;
-  return typeof reason === 'string' && reason.trim() ? `${error.status} ${reason}` : undefined;
-}
 
 type ApiKeyCredential = { readonly kind: 'api-key'; readonly apiKey: string; readonly fetch?: typeof fetch };
 

@@ -1128,7 +1128,11 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 .ln-ai-description-body .ln-ai-description-md code:not(pre code, td code, th code, .ln-report-formula-line code) {
   font: inherit;
   background: var(--ln-code-bg, transparent);
-  padding: 0;
+  padding-block: 0;
+  padding-inline: .16em;
+}
+.ln-ai-description-body .ln-ai-description-md :is(th, td) {
+  overflow-wrap: anywhere;
 }
 .ln-ai-description-body .ln-ai-description-md pre {
   border: 1px solid var(--ln-border-light);
@@ -1154,16 +1158,15 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   overflow: visible;
 }
 
+/* Display math can also be a direct child of the report. */
+.ln-ai-description-body .ln-ai-description-md > .ln-katex-container:has(.katex-display) {
+  display: block;
+}
+
 @container ln-report (min-width: 800px) {
-  .ln-ai-description-body .ln-ai-description-md > * {
+  .ln-ai-description-body .ln-ai-description-md {
     max-inline-size: calc(var(--ln-report-line-length) * var(--ln-ai-description-font-size));
     margin-inline: auto;
-  }
-  /* A long expression, SQL excerpt or table may use the additional space when maximized. */
-  .ln-ai-description-body .ln-ai-description-md > :is(pre, details, .ln-ai-table-scroll, p:has(.katex-display)) {
-    inline-size: fit-content;
-    min-inline-size: min(100%, calc(var(--ln-report-line-length) * var(--ln-ai-description-font-size)));
-    max-inline-size: 100%;
   }
 }
 

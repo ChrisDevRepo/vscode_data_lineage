@@ -2087,7 +2087,8 @@ export function GraphCanvas(props: GraphCanvasProps) {
                           visibleNodeIds={visibleNodeIds}
                           collapsedSchemaNodeIds={collapsedSchemaNodeIds}
                           onResultClick={(nodeId, searchTerm) => {
-                            if (graphMode === 'overview' && modelNodeMap.has(nodeId)) {
+                            // A trace can show individual objects while Schema View remains active.
+                            if (graphMode === 'overview' && !flowNodeLookup.byId.has(nodeId) && modelNodeMap.has(nodeId)) {
                               openSchemaAndZoom(nodeId, searchTerm);
                               return;
                             }

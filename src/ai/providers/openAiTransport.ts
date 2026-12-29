@@ -9,6 +9,7 @@ import { AIMessage, SystemMessage, type AIMessageChunk, type BaseMessage } from 
 import type { ModelCapabilities } from '@anthropic-ai/sdk/resources/models';
 import { ChatOpenAI, type ChatOpenAICompletions, type ChatOpenAIResponses } from '@langchain/openai';
 import { createBackgroundSynthesis, type BackgroundAccess } from './backgroundSynthesis';
+import { hostHttpReason } from './hostHttpReason';
 import type { hostOptions } from './hostRoutes';
 import { EntryCompletions, EntryResponses } from './entryRequest';
 import { entryBody, outputCap, thinkingLevel, type OpenAiModelEntry } from './modelEntries';
@@ -274,6 +275,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, connection: Connection
     id: `provider:${entry.id}`,
     identity: { id: entry.id, name: entry.name, vendor: 'openai-compatible', family: entry.model, version: entry.apiType },
     apiKey: typeof connection === 'string' ? connection : undefined,
+    errorMessage: typeof connection === 'string' ? undefined : hostHttpReason,
     wire: { lane: 'api-key', ...(level ? { reasoningEffort: level } : {}), maxOutputTokens: outputCap(entry.requestBody) },
     // The description is served once, as the function description; the parameters are the
     // schema alone.
