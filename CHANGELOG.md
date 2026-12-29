@@ -1,14 +1,14 @@
 # Changelog
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-29
 
 ### Added
-- AI chat panel in the graph view: use your GitHub Copilot subscription there. It replaces `@lineage`, which is removed because Microsoft deprecated chat participants.
+- AI chat panel in the graph view: use your GitHub Copilot subscription there. It replaces `@lineage` and the `#lineage` tools, which are removed because Microsoft deprecated chat participants.
 - Your own AI models by API key: Azure AI Foundry, OpenAI, Anthropic or an OpenAI-compatible endpoint. The setting `dataLineageViz.ai.provider` switches between Copilot and your own models.
 
 ### Changed
 - Improved SQL parsing and redesigned custom parse rules (see `docs/PARSE_RULES.md`).
-- The templates for AI output, DMV queries and parse rules have been updated to a newer version. If you use customized templates, please update them.
+- The templates for AI output, DMV queries and parse rules have changed. If you use customized templates, please update them.
 - GUI adjustments across the graph, Detail Search and Draw.io export.
 
 ### Fixed

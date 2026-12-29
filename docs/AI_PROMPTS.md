@@ -88,8 +88,8 @@ after them. The comment above the entry in the file says so.
 | | `passthrough_capture` | A question that reaches an object through another one; completes a sentence. |
 | | `passthrough_ct_grounding` | The same, in a column trace; follows the text above. |
 | Column trace, analysis | `column_trace_procedure_inputs` | How the value written to a column of a procedure is read. |
-| | `column_trace_incoming_tasks` | Opening line of the column task when the object is not a procedure. |
-| | `column_trace_narrow_outputs` | Only the traced columns are recorded as outputs. |
+| | `column_trace_incoming_tasks` | Opening line before `column_trace_narrow_outputs` when the object is not a procedure. |
+| | `column_trace_narrow_outputs` | Only the traced columns and written columns that supply them are recorded as outputs. |
 | | `column_trace_open_outputs` | Any output an incoming column supplies or has an impact on is recorded. |
 | | `column_trace_continuation` | Introduces the open questions of an earlier object; the release adds the list. |
 | | `column_transform_classes` | What each of the five column tags means. |

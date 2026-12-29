@@ -34,7 +34,7 @@ Connections and sessions:
 - The import wizard opens one connection for Phase 1 and a new one for Phase 2. Reopening a saved project runs one phase on one connection: Phase 2 when schemas are stored, otherwise Phase 1. Each statistics request opens its own connection and closes it afterwards.
 - When a query times out, the importer cancels it on the server.
 
-The Phase 2 queries use `{{SCHEMAS}}`, which the importer expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied; the importer does not otherwise change custom SQL.
+The Phase 2 queries use `{{SCHEMAS}}`, which the importer expands to the comma-separated list of selected schemas as N-prefixed string literals (for example `N'dbo', N'Sales'`) before the query is sent. The SQL author decides where the filter is applied.
 
 ## YAML structure
 
@@ -270,7 +270,7 @@ Warehouse. It feeds only the unique keys of a table, not the per-column unique i
 | `referenced_schema` | string | Schema of the referenced object |
 | `referenced_name` | string | Name of the referenced object |
 | `referenced_database` *(optional)* | string/null | Database name for cross-database references. Used to build `[db].[schema].[object]` identifiers. Not validated — omit if your DB engine doesn't expose it. |
-| `referenced_server` *(optional)* | string/null | Server name for a declared cross-server column-expression reference. |
+| `referenced_server` *(optional)* | string/null | Server name for a cross-server reference. |
 | `referencing_column` *(optional)* | string/null | Catalog column name resolved from `referencing_id` and `referencing_minor_id`; absent for object-level dependencies. |
 | `referenced_column` *(optional)* | string/null | Referenced column name resolved from local `referenced_id` and `referenced_minor_id`, when supplied. |
 | `referenced_type` *(optional)* | string/null | Local `sys.objects.type` code, such as `FN` for a SQL scalar function or `IF` for an inline table-valued function. External references remain unclassified. |
@@ -347,4 +347,4 @@ Queries are logged to the **Data Lineage Viz** Output channel under `[DB]` durin
 3. Open the wizard and run an import.
 4. Each query is logged as `[DB] Executing <name> (step/total) — SQL: <first 300 chars>`.
 
-The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml). Validated custom catalog SQL is sent as written.
+The log shows the first 300 characters. The full built-in SQL is in [`assets/dmvQueries.yaml`](../assets/dmvQueries.yaml).

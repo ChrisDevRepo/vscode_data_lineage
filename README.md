@@ -84,7 +84,7 @@ The lineage graph is built from database DDL/catalog metadata only and covers re
 
 - **Dynamic SQL and cursors** — links can be missing; the object shows a warning.
 - **Temp tables, triggers and synonyms** — not shown; a temp table is followed only inside one procedure.
-- **Names without a schema** — linked only if the name is unique in the database.
+- **Names without a schema** — linked only if the name is unique or the database lists the object.
 - **Encrypted or hidden procedures** — shown with a warning, without their dependencies.
 - **ETL pipelines** (ADF, SSIS, Spark) — not shown; only their target tables appear.
 - **Other databases** — tables named as `Db.schema.table` are shown as external nodes, without their content.
@@ -100,7 +100,7 @@ No. Connect directly to a database or extract a `.dacpac` with [SqlPackage](http
 Only dependencies visible in catalog metadata or in SQL that can be read are detected; see [Limitations](#limitations). The tooltip of an object lists the names it refers to that are not in the loaded model.
 
 **Why are unqualified references unreliable?**
-Unqualified names can depend on the caller’s default schema and context, so a name that several schemas hold is not linked. An object your account may not see is not counted. Qualify the names to get every link.
+Unqualified names can depend on the caller’s default schema and context, so a name that several schemas hold is not linked unless the database lists the object. An object your account may not see is not counted. Qualify the names to get every link.
 
 ## Documentation
 

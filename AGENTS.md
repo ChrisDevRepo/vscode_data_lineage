@@ -25,7 +25,7 @@ npm run test:parser        # parser, DACPAC and DMV extraction; run after any pa
 npm run test:bfs           # graph engine
 npm run test:webview       # webview component unit tests
 npm run test:runtime       # AI runtime, tools and security
-npm run gate               # every deterministic check, the same as CI; run before a push
+npm run gate               # every gate check, the same as CI; run before a push
 npm run package            # build and write the VSIX
 ```
 
@@ -61,4 +61,4 @@ Deeper docs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/DEVELOPER_GU
 - Untrusted input (workspace files, database metadata, model output, tool arguments, webview messages) is validated at the receiving boundary. A check accepts or rejects; it never repairs a model-supplied value.
 - Credentials live in VS Code SecretStorage. Logging goes through `src/utils/log.ts`, single-line, with no database identifiers or SQL at info level and above. There is no telemetry SDK, and LangSmith is replaced by an inert stub (`stubs/langsmith`).
 - The `lineage_*` AI tools read the loaded model only; they cannot connect to a database, run SQL, import or profile.
-- Tests are `*.test.ts` and `*.test.tsx` and use the demo DACPAC or synthetic SQL. Optional settings live in `.env`.
+- Tests are `*.test.ts` and `*.test.tsx` and use the DACPACs in this repository or synthetic SQL. Optional settings live in `.env`.

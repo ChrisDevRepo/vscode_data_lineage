@@ -18,8 +18,8 @@ platforms: [SQL Server 2016+, Azure SQL, Fabric Data Warehouse, Synapse Dedicate
 #   Phase 2 — nodes/columns/constraints/dependencies run after the user selects schemas,
 #             then unique-indexes (unfiltered).
 #             Each Phase 2 query uses {{SCHEMAS}} placeholders that expand to the
-#             selected schema list (e.g. 'dbo', 'Sales'). The SQL author controls
-#             where filtering happens — no SQL manipulation in TypeScript.
+#             selected schema list (e.g. N'dbo', N'Sales'). The SQL author controls
+#             where filtering happens.
 #             DDL bodies (nodes) and column metadata are fetched for selected schemas
 #             only — keeping Phase 2 fast even in large warehouses.
 

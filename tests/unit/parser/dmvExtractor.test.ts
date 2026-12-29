@@ -553,8 +553,8 @@ function testCrossDbSameDbSuppression() {
   };
 
   const model = buildModelFromDmv(PARSE_RULES, results, 'MyDB');
-  const crossDbNode = model.nodes.find(n => n.externalType === 'db');
-  expect(crossDbNode === undefined, 'CrossDB-SameDB: no virtual node when referenced_database = currentDatabase').toBe(true);
+  expect(model.nodes.some(n => n.externalType === 'db'), 'CrossDB-SameDB: no virtual node when referenced_database = currentDatabase').toBe(false);
+  expect(model.edges).toContainEqual(expect.objectContaining({ source: '[dbo].[archivedsales]', target: '[dbo].[spload]' }));
   expect(model.nodes.length, 'CrossDB-SameDB: only 3 real nodes').toBe(3);
 }
 
