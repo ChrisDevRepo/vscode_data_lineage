@@ -108,19 +108,23 @@ export function defaultTenantId(account: vscode.AuthenticationSessionAccountInfo
  *
  * @param logger - Receives a sign-in milestone at info level and directory/account diagnostics at
  *   debug level, never the token.
+ * @param signal - Aborted when nobody waits for the token any more: no further dialog opens.
  * @throws {@link MicrosoftSignInError} when the user cancels, the sign-in fails or the saved
  *   account is no longer signed in to VS Code.
  */
 export async function acquireSqlToken(
   connection: { accountId?: string; tenantId?: string },
   logger: Pick<Logger, 'info' | 'warn' | 'debug'>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { tenantId } = connection;
   const account = connection.accountId ? await savedAccount(connection.accountId) : undefined;
   let session = await signInForSql(tenantId, { createIfNone: true, ...(account ? { account } : {}) });
   let used = tenantId;
   if (!tenantId) {
+    signal?.throwIfAborted();
     used = defaultTenantId(session.account, await listTenants(session.account, logger));
+    signal?.throwIfAborted();
     if (used) session = await signInForSql(used, { createIfNone: true, account: session.account });
   }
   logger.info('Entra sign-in completed');

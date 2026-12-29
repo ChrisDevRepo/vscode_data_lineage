@@ -9,9 +9,11 @@ import { vscodeConfigLoader } from './configFiles';
 import type { DmvQuery } from '../engine/connectionManager';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { DbConnectionError, type DbSession } from '../engine/db/dbSession';
+import { untilAborted } from '../engine/db/signInWait';
 import { usesMssqlExtension } from './mssqlRetiring';
 import { openBuiltInSession } from '../engine/db/builtInProvider';
 import { findBuiltInMatch, type BuiltInConnection } from '../engine/db/connectionSettings';
+import { cancellationToken } from './bridgeHost';
 import { runAddConnectionFlow, type VsCodeDbEnv } from './connectionCommands';
 import { builtInTarget, type ConnectionErrorHooks } from './connectionErrors';
 import { connectionPickItem, readBuiltInConnections } from './connectionStore';
@@ -73,6 +75,9 @@ export function createDmvQueryCache(load: () => Promise<DmvQuery[]>): DmvQueryCa
   };
 }
 
+/** What a load waits for while the add wizard is open. */
+const ADD_CONNECTION_LABEL = 'Add the database connection.';
+
 const MANAGE_ITEMS = [
   { label: '$(edit) Edit Connection…', command: 'dataLineageViz.editDatabaseConnection' },
   { label: '$(key) Update Password…', command: 'dataLineageViz.updateDatabasePassword' },
@@ -82,15 +87,18 @@ const MANAGE_ITEMS = [
 /**
  * Shows saved connections, an add item and the manage commands; returns the chosen or added
  * connection. A manage command runs and the list is shown again. The add flow starts from the
- * server, port, user and database of `stored`.
+ * server, port, user and database of `stored`. An aborted `signal` closes the list or the add flow.
  */
 async function pickBuiltInConnection(
   env: VsCodeDbEnv,
   connections: BuiltInConnection[],
   stored?: StoredConnectionInfo,
+  signal?: AbortSignal,
+  onConnecting?: (label: string) => void,
 ): Promise<BuiltInConnection | undefined> {
   let current = connections;
   for (;;) {
+    onConnecting?.('Choose a connection from the list.');
     const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { connection?: BuiltInConnection; command?: string }>(
       [
         ...current.map(connectionPickItem),
@@ -103,15 +111,19 @@ async function pickBuiltInConnection(
         placeHolder: 'Select a database connection',
         ignoreFocusOut: true, matchOnDescription: true,
       },
+      cancellationToken(signal),
     );
     if (!picked) return undefined;
     if (picked.connection) return picked.connection;
     if (!picked.command) {
+      onConnecting?.(ADD_CONNECTION_LABEL);
       return runAddConnectionFlow(env, undefined, stored
         ? { server: stored.server, port: stored.port, user: stored.user, database: stored.database }
-        : undefined);
+        : undefined, signal);
     }
-    await vscode.commands.executeCommand(picked.command);
+    await untilAborted(vscode.commands.executeCommand(picked.command), signal);
+    // A load cancelled meanwhile must not open its list over that of the next load.
+    if (signal?.aborted) return undefined;
     current = readBuiltInConnections();
   }
 }
@@ -121,8 +133,8 @@ async function pickBuiltInConnection(
  * database (contained or Entra users on Azure SQL, Fabric, Synapse) cannot list the server's
  * databases.
  */
-async function pickDatabase(connection: BuiltInConnection): Promise<string | undefined> {
-  const typed = await vscode.window.showInputBox({ prompt: `Database on ${connection.server}`, placeHolder: 'Database name', ignoreFocusOut: true });
+async function pickDatabase(connection: BuiltInConnection, signal?: AbortSignal): Promise<string | undefined> {
+  const typed = await vscode.window.showInputBox({ prompt: `Database on ${connection.server}`, placeHolder: 'Database name', ignoreFocusOut: true }, cancellationToken(signal));
   return typed?.trim() || undefined;
 }
 
@@ -133,7 +145,9 @@ async function pickDatabase(connection: BuiltInConnection): Promise<string | und
  * Connection prefilled, so the project stores the new connection only after the user creates it.
  *
  * @param stored - Connection saved with a project, when reconnecting.
- * @param signal - Aborts a connect in progress.
+ * @param signal - Closes the connection list, the add wizard and the database prompt, and aborts a
+ *   sign-in or connect in progress.
+ * @param onConnecting - Told what the wait is for: a choice, the sign-in or the server.
  * @returns The open session, or `undefined` when the user cancelled.
  * @throws {@link DbConnectionError} when the connection cannot be opened.
  */
@@ -151,7 +165,8 @@ export async function connectDatabase(
     void vscode.window.showWarningMessage(
       'Microsoft deprecated the SQL Server (mssql) extension connection, which Data Lineage no longer supports. Add Database Connection opens with the saved server and database; the project keeps its schemas.',
     );
-    connection = await runAddConnectionFlow(env, undefined, { server: stored.server, port: stored.port, user: stored.user, database: stored.database });
+    onConnecting?.(ADD_CONNECTION_LABEL);
+    connection = await runAddConnectionFlow(env, undefined, { server: stored.server, port: stored.port, user: stored.user, database: stored.database }, signal);
   } else {
     const connections = readBuiltInConnections(logger);
     if (stored) {
@@ -161,15 +176,18 @@ export async function connectDatabase(
         logger.debug(`Unmatched reconnect server: ${stored.server}`);
       }
     }
-    connection ??= await pickBuiltInConnection(env, connections, stored);
+    if (!connection) {
+      logger.info('Waiting for a connection choice');
+      connection = await pickBuiltInConnection(env, connections, stored, signal, onConnecting);
+    }
   }
   if (!connection) {
-    logger.info('User cancelled connection picker');
+    logger.info(signal?.aborted ? 'Connection list closed: the load was cancelled' : 'No connection chosen');
     return undefined;
   }
-  const database = stored?.database || connection.database || await pickDatabase(connection);
+  const database = stored?.database || connection.database || await pickDatabase(connection, signal);
   if (!database) {
-    logger.info('User cancelled database selection');
+    logger.info('No database chosen');
     return undefined;
   }
   try {

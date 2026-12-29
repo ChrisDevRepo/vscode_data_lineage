@@ -1,6 +1,7 @@
 /**
- * Classifies SQL connection and query failures from driver numbers, codes and text. The remedy a
- * host offers for each kind (buttons, commands, wording) stays with the host.
+ * Classifies SQL connection and query failures from driver numbers, codes and text, and tells
+ * who sent them. The remedy a host offers for each kind (buttons, commands) and the labels stay
+ * with the host.
  */
 
 import { errorMessage } from '../../utils/errorMessage';
@@ -20,6 +21,9 @@ const NETWORK_CODES: ReadonlySet<string> = new Set(['ETIMEOUT', 'ETIMEDOUT', 'ES
 const CERTIFICATE_TEXT = /self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate|certificate chain|certificate (?:is not trusted|has expired)|CERT_[A-Z_]+/i;
 const NETWORK_TEXT = /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|Failed to connect to .+ in \d+ms/i;
 const UNAVAILABLE_TEXT = /is not currently available|service is currently busy|encountered an error processing your request|requested by the login\.\s+The login failed/i;
+/** Login refusals that name no cause: Azure SQL with a token, and Fabric. */
+const UNEXPLAINED_LOGIN_TEXT = /Login failed for user '<token-identified principal>'|Could not login because the authentication failed/i;
+const UNKNOWN_HOST_TEXT = /ENOTFOUND/;
 const PERMISSION_TEXT = /permission was denied|permission denied|does not have permission to perform this action/i;
 const TOKEN_REJECTED_TEXT = /not currently configured to accept this token/i;
 const SIGN_IN_TEXT = /Microsoft sign-in did not complete|User did not consent to login/i;
@@ -28,6 +32,10 @@ const CANNOT_OPEN_DATABASE_TEXT = /Cannot open database\s+["'].+["']\s+requested
 function singleErrorCode(err: unknown): string | undefined {
   const code = (err as { code?: unknown } | undefined)?.code;
   return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
+function errorText(err: unknown): string {
+  return flattenErrors(err).map(errorMessage).filter(Boolean).join('\n');
 }
 
 /** The driver's string error code, e.g. `ETIMEOUT`, or `undefined`. */
@@ -50,14 +58,6 @@ export function isDriverError(err: unknown): boolean {
 }
 
 /**
- * Whether the error is the user cancelling a Microsoft sign-in (including declining consent), not a
- * failure.
- */
-export function isSignInCancelled(err: unknown): boolean {
-  return classifyConnectionError(err) === 'signInCancelled';
-}
-
-/**
  * Whether the connect failure is transient, so one automatic retry can succeed: the server is
  * unavailable or still starting (an `unavailable` error, or a connect that timed out or dropped).
  * A failed login, a missing permission, an unknown host and any other error are not.
@@ -65,18 +65,32 @@ export function isSignInCancelled(err: unknown): boolean {
 export function isTransientConnectionError(err: unknown): boolean {
   const kind = classifyConnectionError(err);
   return kind === 'unavailable'
-    || (kind === 'network' && flattenErrors(err).some((cause) => STARTING_CODES.has(singleErrorCode(cause) ?? '')));
+    || (kind === 'network' && !UNKNOWN_HOST_TEXT.test(errorText(err))
+      && flattenErrors(err).some((cause) => STARTING_CODES.has(singleErrorCode(cause) ?? '')));
+}
+
+/** Who sent an error: a system outside this extension, or the extension itself (`app`). */
+export type ConnectionErrorSender = 'server' | 'network' | 'signIn' | 'app';
+
+/** The codes the driver gives an answer of the server; its other codes are of the connection. */
+const SERVER_CODES: ReadonlySet<string> = new Set(['ELOGIN', 'EREQUEST']);
+
+/** Names the sender of a connection or query error, so the user knows whom its text is from. */
+export function connectionErrorSender(err: unknown): ConnectionErrorSender {
+  if (classifyConnectionError(err) === 'signInCancelled') return 'signIn';
+  if (sqlErrorNumber(err) !== undefined || SERVER_CODES.has(errorCode(err) ?? '')) return 'server';
+  return isDriverError(err) ? 'network' : 'app';
 }
 
 /** Classifies a connection or query error from its SQL number, driver code and text. */
 export function classifyConnectionError(err: unknown): ConnectionErrorKind {
   const causes = flattenErrors(err);
-  const text = causes.map(errorMessage).filter(Boolean).join('\n');
+  const text = errorText(err);
   const number = sqlErrorNumber(err);
   const codes = causes.map(singleErrorCode).filter((c): c is string => c !== undefined);
   if (causes.some((cause) => cause instanceof MicrosoftSignInError) || SIGN_IN_TEXT.test(text)) return 'signInCancelled';
   if (TOKEN_REJECTED_TEXT.test(text)) return 'tokenRejected';
-  if (number === 18456 || /Login failed for user/i.test(text)) return 'loginFailed';
+  if (number === 18456 || /Login failed for user/i.test(text) || UNEXPLAINED_LOGIN_TEXT.test(text)) return 'loginFailed';
   if (number === 4060 || number === 916 || CANNOT_OPEN_DATABASE_TEXT.test(text)) return 'cannotOpenDatabase';
   if ((number !== undefined && UNAVAILABLE_NUMBERS.has(number)) || UNAVAILABLE_TEXT.test(text)) return 'unavailable';
   if (CERTIFICATE_TEXT.test(text)) return 'certificate';

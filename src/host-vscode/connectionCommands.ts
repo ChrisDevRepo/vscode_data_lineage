@@ -8,17 +8,17 @@ import * as vscode from 'vscode';
 import { Logger, type LogChannel } from '../utils/log';
 import { readDeclaredNumericSetting } from '../configCore';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
+import { untilAborted, untilSignedIn } from '../engine/db/signInWait';
 import { builtInTarget, CONNECTION_ERROR_LABELS, describeConnectionError } from './connectionErrors';
-import { isSignInCancelled } from '../engine/db/connectionErrorKind';
 import { connectionPickItem, deleteBuiltInConnection, readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
-import { acquireSqlToken, defaultTenantId, listTenants, pickAccount } from './entraSignIn';
+import { acquireSqlToken, defaultTenantId, listTenants, pickAccount, type EntraTenant } from './entraSignIn';
 import {
   BuiltInConnectionSchema, describeConnection, parseServerInput,
   MAX_NAME_LENGTH, MAX_SERVER_LENGTH, MAX_SYSNAME_LENGTH, passwordSecretKey,
   savePassword, type BuiltInConnection,
 } from '../engine/db/connectionSettings';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
-import { withCancellableProgress } from './bridgeHost';
+import { cancellationToken, withCancellableProgress } from './bridgeHost';
 import { errorMessage } from '../utils/errorMessage';
 import { notifyError } from './notices';
 import { vscodeSettingName } from './settingName';
@@ -41,8 +41,6 @@ const AddConnectionArgsSchema = z.object({
   connection: BuiltInConnectionSchema.extend({ id: BuiltInConnectionSchema.shape.id.optional() }),
   password: z.string().max(MAX_PASSWORD_LENGTH).optional(),
 });
-
-const { askInput, askPick } = wizardPrompts(WIZARD_TITLE);
 
 interface WizardState {
   server?: string;
@@ -112,14 +110,18 @@ async function reconcilePassword(
  *   changed server or port resets certificate trust and requires the password again; a changed user
  *   does the same for the password.
  * @param initial - Values the steps start with when adding, e.g. from a saved project.
+ * @param outer - Aborted when the load that opened the wizard was cancelled: the open prompt closes
+ *   and nothing is saved.
  * @returns The saved connection, or `undefined` when the user cancelled.
  */
 export async function runAddConnectionFlow(
   env: VsCodeDbEnv,
   existing?: BuiltInConnection,
   initial?: Pick<WizardState, 'server' | 'port' | 'user' | 'database'>,
+  outer?: AbortSignal,
 ): Promise<BuiltInConnection | undefined> {
   const logger = Logger.create(env.outputChannel, 'DB');
+  const { askInput, askPick } = wizardPrompts(WIZARD_TITLE, outer);
   const id = existing?.id ?? randomUUID();
   const state: WizardState = existing
     ? { ...existing }
@@ -179,18 +181,20 @@ export async function runAddConnectionFlow(
       applies: () => true,
       run: async (step, totalSteps) => {
         if (state.authenticationType === 'entraId') {
-          let account: vscode.AuthenticationSessionAccountInformation;
+          let signedIn: { account: vscode.AuthenticationSessionAccountInformation; tenants: EntraTenant[] } | undefined;
           try {
-            account = await pickAccount();
+            signedIn = await untilSignedIn(async (ended) => {
+              const picked = await pickAccount();
+              return { account: picked, tenants: ended.aborted ? [] : await listTenants(picked, logger) };
+            }, outer);
           } catch (err) {
-            const message = errorMessage(err);
-            if (isSignInCancelled(err)) logger.info('Account pick cancelled');
-            else notifyError(logger, 'Pick Microsoft account', message, err);
+            notifyError(logger, 'Pick Microsoft account', errorMessage(err), err);
             return 'back';
           }
+          if (!signedIn) return 'cancel';
+          const { account, tenants } = signedIn;
           if (account.id !== state.accountId) state.tenantId = undefined;
           state.accountId = account.id;
-          const tenants = await listTenants(account, logger);
           const preferred = tenants.find((t) => t.tenantId === state.tenantId)?.tenantId ?? defaultTenantId(account, tenants);
           if (tenants.length <= 1) {
             state.tenantId = tenants[0]?.tenantId ?? state.tenantId;
@@ -245,9 +249,12 @@ export async function runAddConnectionFlow(
   if (!await runSteps(steps)) return undefined;
   while (true) {
     const connection = toConnection(state, id);
-    const failure = await withCancellableProgress(`Testing ${describeConnection(connection)}…`, async (signal) => {
+    logger.info('Testing the connection before saving it');
+    const failure = await withCancellableProgress(`Testing ${describeConnection(connection)}…`, async (signal, report) => {
       try {
-        const session = await openBuiltInSession(connection, env, { ...testOptions(), signal });
+        const session = await openBuiltInSession(connection, env, {
+          ...testOptions(), signal: outer ? AbortSignal.any([signal, outer]) : signal, onConnecting: report,
+        });
         if (!session) return 'cancelled' as const;
         await session.dispose();
         return undefined;
@@ -255,11 +262,14 @@ export async function runAddConnectionFlow(
         return describeConnectionError(err, builtInTarget(connection, connection.database));
       }
     });
-    if (failure === 'cancelled') return undefined;
+    if (failure === 'cancelled' || outer?.aborted) return undefined;
     if (failure) {
       const offerTrust = !state.trustServerCertificate && failure.actions.some((a) => a.id === 'trustServerCertificate');
       const trustLabel = CONNECTION_ERROR_LABELS.trustServerCertificate;
-      const choice = await vscode.window.showErrorMessage(failure.message, ...(offerTrust ? [trustLabel] : []), 'Edit', 'Cancel');
+      const choice = await untilAborted(
+        vscode.window.showErrorMessage(failure.message, ...(offerTrust ? [trustLabel] : []), 'Edit', 'Cancel'), outer,
+      );
+      if (outer?.aborted) return undefined;
       if (choice === trustLabel) {
         state.trustServerCertificate = true;
         continue;
@@ -313,14 +323,14 @@ function connectionFromArg(arg: unknown, placeholder: string, filter?: Connectio
 }
 
 /** Asks for a SQL login password once, and whether to keep it in the secret store. */
-async function promptForPassword(connection: BuiltInConnection): Promise<{ password: string; save: boolean } | undefined> {
+async function promptForPassword(connection: BuiltInConnection, signal?: AbortSignal): Promise<{ password: string; save: boolean } | undefined> {
   const password = await vscode.window.showInputBox({
     title: `Password for ${connection.user} on ${connection.server}`,
     prompt: `No saved password for "${connection.name}".`,
     password: true,
     ignoreFocusOut: true,
     validateInput: passwordTooLong,
-  });
+  }, cancellationToken(signal));
   if (password === undefined) return undefined;
   const choice = await vscode.window.showQuickPick(
     [
@@ -328,6 +338,7 @@ async function promptForPassword(connection: BuiltInConnection): Promise<{ passw
       { label: 'Use once', description: 'Ask again next time', save: false },
     ],
     { placeHolder: 'Save this password?', ignoreFocusOut: true },
+    cancellationToken(signal),
   );
   return { password, save: choice?.save === true };
 }

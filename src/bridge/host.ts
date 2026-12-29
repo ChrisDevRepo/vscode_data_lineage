@@ -32,10 +32,11 @@ export interface BridgeHost {
   /** Opens a URL in the user's default external browser. */
   openExternal?(url: string): PromiseLike<boolean>;
   /**
-   * Runs `task` under a cancellable progress notification; the signal aborts on user cancel.
-   * Absent: the task runs without progress UI.
+   * Runs `task` under a cancellable progress notification; the signal aborts on user cancel and
+   * `report`, when the host gives one, shows what the task waits for. Absent: the task runs without
+   * progress UI.
    */
-  withProgress?(title: string, task: (signal: AbortSignal) => PromiseLike<void>): PromiseLike<void>;
+  withProgress?(title: string, task: (signal: AbortSignal, report?: (message: string) => void) => PromiseLike<void>): PromiseLike<void>;
   /**
    * Saves an export where the user decides; `defaultName` is a bare file name to offer. A cancel
    * writes nothing.
@@ -226,7 +227,7 @@ export interface HandlerPorts {
       hooks: {
         retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void;
         grant?: string;
-        /** Operation label to show in place of driver text for numbered SQL failures. */
+        /** Names the query in the log, which then leaves out the text of a numbered failure. */
         queryOperation?: string;
       },
     ): { message: string; transient: boolean } | undefined;

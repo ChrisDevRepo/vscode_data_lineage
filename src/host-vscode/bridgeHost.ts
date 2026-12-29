@@ -50,13 +50,28 @@ export function postToDetail(panel: vscode.WebviewPanel, msg: HostToDetailMsg, l
   return postValidated((frame) => panel.webview.postMessage(frame), HostToDetailMsgSchema, msg, 'postToDetail', logger, dropNotice);
 }
 
-/** Runs `task` under a progress notification that aborts its signal on cancellation. */
-export function withCancellableProgress<T>(title: string, task: (signal: AbortSignal) => PromiseLike<T>): Thenable<T> {
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (_progress, token) => {
+/**
+ * Runs `task` under a progress notification that aborts its signal on cancellation; `report` shows
+ * what the task waits for after the title.
+ */
+export function withCancellableProgress<T>(
+  title: string,
+  task: (signal: AbortSignal, report: (message: string) => void) => PromiseLike<T>,
+): Thenable<T> {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, token) => {
     const abort = new AbortController();
     token.onCancellationRequested(() => abort.abort());
-    return task(abort.signal);
+    return task(abort.signal, (message) => progress.report({ message }));
   });
+}
+
+/** A cancellation token that follows `signal`, so an aborted load closes the prompt it opened. */
+export function cancellationToken(signal: AbortSignal | undefined): vscode.CancellationToken | undefined {
+  if (!signal) return undefined;
+  const source = new vscode.CancellationTokenSource();
+  if (signal.aborted) source.cancel();
+  else signal.addEventListener('abort', () => source.cancel(), { once: true });
+  return source.token;
 }
 
 /** The bridge host plus the file access the VS Code adapter itself uses for DACPACs. */

@@ -45,8 +45,24 @@ export interface WizardStep {
   run: (stepNumber: number, totalSteps: number) => Promise<StepOutcome>;
 }
 
-/** The prompts of one wizard, titled `title`. */
-export function wizardPrompts(title: string) {
+/**
+ * The prompts of one wizard, titled `title`. An aborted `signal` closes the open one, as if the
+ * user left the wizard.
+ */
+export function wizardPrompts(title: string, signal?: AbortSignal) {
+  /** Shows a prompt that also ends on abort; returns how its events answer it. */
+  function present<T>(prompt: vscode.QuickInput, resolve: (answer: Answer<T>) => void) {
+    const onAbort = () => done(undefined);
+    const done = (answer: Answer<T>) => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(answer);
+      prompt.dispose();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    prompt.onDidHide(() => done(undefined));
+    return { done, show: () => { if (signal?.aborted) done(undefined); else prompt.show(); } };
+  }
+
   function askInput(options: InputOptions): Promise<Answer<string>> {
     return new Promise((resolve) => {
       const box = vscode.window.createInputBox();
@@ -59,15 +75,14 @@ export function wizardPrompts(title: string) {
       box.password = options.password === true;
       box.ignoreFocusOut = true;
       box.buttons = options.canGoBack ? [vscode.QuickInputButtons.Back] : [];
-      const done = (answer: Answer<string>) => { resolve(answer); box.dispose(); };
+      const { done, show } = present(box, resolve);
       box.onDidTriggerButton((button) => { if (button === vscode.QuickInputButtons.Back) done(BACK); });
       box.onDidAccept(() => {
         const problem = options.validate?.(box.value);
         if (problem) { box.validationMessage = problem; return; }
         done(box.value);
       });
-      box.onDidHide(() => done(undefined));
-      box.show();
+      show();
     });
   }
 
@@ -83,11 +98,10 @@ export function wizardPrompts(title: string) {
       pick.items = options.items;
       if (options.active) pick.activeItems = [options.active];
       pick.buttons = options.canGoBack ? [vscode.QuickInputButtons.Back] : [];
-      const done = (answer: Answer<T>) => { resolve(answer); pick.dispose(); };
+      const { done, show } = present(pick, resolve);
       pick.onDidTriggerButton((button) => { if (button === vscode.QuickInputButtons.Back) done(BACK); });
       pick.onDidAccept(() => done(pick.selectedItems[0]));
-      pick.onDidHide(() => done(undefined));
-      pick.show();
+      show();
     });
   }
 

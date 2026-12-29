@@ -3,14 +3,16 @@
  * results as the mssql extension does so the DMV consumers need no provider branch.
  */
 
+import type { EventEmitter } from 'node:events';
 import type { Connection } from 'tedious';
 import type { DbCellValue, IDbColumn, IServerInfo, SimpleExecuteResult } from '../../types/database';
 import { Logger, type LogChannel } from '../../utils/log';
 import { StoredConnectionInfoSchema, type StoredConnectionInfo } from '../shared/bridgeContract';
-import { readSavedPassword, savePassword, describeConnection, resolveConnectionEndpoint, AZURE_SQL_HOST, type BuiltInConnection } from './connectionSettings';
+import { readSavedPassword, savePassword, describeConnection, resolveConnectionEndpoint, type BuiltInConnection } from './connectionSettings';
 import type { SecretStore } from '../../ports';
 import { redactSecrets } from '../../utils/redact';
 import type { DbQueryOptions, DbSession } from './dbSession';
+import { untilSignedIn } from './signInWait';
 import { validateCatalogQuerySql } from '../catalogQueryGuard';
 import type { DmvQuery } from '../connectionManager';
 
@@ -27,10 +29,16 @@ export interface BuiltInEnv {
   timeoutAdvice?: string;
   /** The host's name for a setting key in text that points the user to it; absent: the bare key. */
   settingName?: (key: string) => string;
-  /** Asks for a SQL login password once, and whether to keep it; `undefined` when cancelled. */
-  promptPassword?: (connection: BuiltInConnection) => Promise<{ password: string; save: boolean } | undefined>;
-  /** Signs in with a Microsoft account and returns the access token for the connection. */
-  acquireSqlToken?: (connection: BuiltInConnection, logger: Logger) => Promise<string>;
+  /**
+   * Asks for a SQL login password once, and whether to keep it; `undefined` when cancelled. An
+   * aborted `signal` closes the prompt.
+   */
+  promptPassword?: (connection: BuiltInConnection, signal?: AbortSignal) => Promise<{ password: string; save: boolean } | undefined>;
+  /**
+   * Signs in with a Microsoft account and returns the access token for the connection. It may
+   * never settle: the caller ends the wait on cancel and after some minutes.
+   */
+  acquireSqlToken?: (connection: BuiltInConnection, logger: Logger, signal?: AbortSignal) => Promise<string>;
 }
 
 /** Per-open overrides of a saved connection. */
@@ -39,9 +47,9 @@ export interface BuiltInOpenOptions {
   password?: string;
   /** Database to open instead of the saved one. */
   database?: string;
-  /** Aborts a connect in progress; the socket is closed and the open resolves `undefined`. */
+  /** Aborts a sign-in or connect in progress; the open resolves `undefined`. */
   signal?: AbortSignal;
-  /** Told, once the sign-in is done and before the first attempt, what the wait is for. */
+  /** Told what the wait is for: the Microsoft sign-in, the connect, each repeated attempt. */
   onConnecting?: (label: string) => void;
 }
 
@@ -50,8 +58,9 @@ const APP_NAME = 'Data Lineage Viz';
 
 const MS_PER_SECOND = 1000;
 /**
- * Connect retries on the transient errors the driver recognises (the SqlClient list: 4060, 10928,
- * 10929, 40197, 40501, 40613), waiting at least the five seconds Microsoft recommends.
+ * Connect retries on the transient errors the driver recognises (the SqlClient list: 10928, 10929,
+ * 40197, 40501, 40613, and 4060, which {@link CANNOT_OPEN_DATABASE} takes out), waiting at least
+ * the five seconds Microsoft recommends.
  */
 const CONNECT_RETRY_INTERVAL_MS = 10 * MS_PER_SECOND;
 /**
@@ -64,11 +73,19 @@ const CONNECT_RETRY_INTERVAL_MS = 10 * MS_PER_SECOND;
  */
 const CONNECT_RETRY_WINDOW_MS = 60 * MS_PER_SECOND;
 const CONNECT_MAX_RETRIES = CONNECT_RETRY_WINDOW_MS / CONNECT_RETRY_INTERVAL_MS;
+/**
+ * The database does not exist or the login has no access to it. A paused database answers 40613, so
+ * a retry cannot help and the user hears it at once.
+ */
+const CANNOT_OPEN_DATABASE = 4060;
 /** Login budget of one connect attempt; Microsoft recommends 30 s for Azure SQL and Synapse. */
 const CONNECT_TIMEOUT_MS = 30 * MS_PER_SECOND;
 
-/** Progress text while an idle Azure SQL database resumes (source: CONNECT_RETRY_WINDOW_MS). */
+/** The answer of a paused Azure SQL database (source: CONNECT_RETRY_WINDOW_MS). */
+const DATABASE_UNAVAILABLE = 40613;
 const WAKING_LABEL = 'Waking up the database. An idle Azure SQL database can take about a minute to resume.';
+
+const SIGN_IN_LABEL = 'Waiting for the Microsoft sign-in. It may have opened a window or a browser tab.';
 
 /** The part of `tedious` column metadata that decides how a value is rendered. */
 interface CellMetadata {
@@ -235,8 +252,9 @@ class BuiltInSession implements DbSession {
   }
 
   private run(sql: string, options?: DbQueryOptions): Promise<SimpleExecuteResult> {
+    // The driver also ends a connection that failed; the failure is the cause.
+    if (this.failure) return Promise.reject(Object.assign(new Error(redactSecrets(this.failure.message)), { code: 'ESOCKET' }));
     if (this.closed) return Promise.reject(new Error(`The connection to ${this.label} is closed.`));
-    if (this.failure) return Promise.reject(new Error(`The connection to ${this.label} was lost: ${redactSecrets(this.failure.message)}`));
     const timeoutMs = options?.timeoutMs ?? this.queryTimeoutSeconds() * MS_PER_SECOND;
     const timeoutMessage = options?.timeoutMessage
       ?? `Query timed out after ${timeoutMs / MS_PER_SECOND}s.${this.timeoutAdvice ? ` ${this.timeoutAdvice}` : ''}`;
@@ -301,31 +319,37 @@ class BuiltInSession implements DbSession {
   }
 }
 
-/** Builds the `tedious` authentication block, or `undefined` when the user cancels a prompt. */
+/** Builds the `tedious` authentication block, or `undefined` when the user cancels. */
 async function resolveAuthentication(
   connection: BuiltInConnection,
   env: BuiltInEnv,
-  passwordOverride: string | undefined,
+  options: BuiltInOpenOptions,
   logger: Logger,
 ): Promise<{ type: 'default'; options: { userName: string; password: string } }
   | { type: 'azure-active-directory-access-token'; options: { token: string } } | undefined> {
   if (connection.authenticationType === 'entraId') {
-    if (!env.acquireSqlToken) throw new Error('Microsoft Entra ID authentication requires a host token acquisition service.');
-    return { type: 'azure-active-directory-access-token', options: { token: await env.acquireSqlToken(connection, logger) } };
+    const { acquireSqlToken } = env;
+    if (!acquireSqlToken) throw new Error('Microsoft Entra ID authentication requires a host token acquisition service.');
+    if (!options.signal?.aborted) {
+      options.onConnecting?.(SIGN_IN_LABEL);
+      logger.info('Waiting for the Microsoft sign-in');
+    }
+    const token = await untilSignedIn(ended => acquireSqlToken(connection, logger, ended), options.signal);
+    return token === undefined ? undefined : { type: 'azure-active-directory-access-token', options: { token } };
   }
 
   if (!connection.user) {
     throw new Error('The SQL login has no user name. Edit the connection to add one.');
   }
-  if (passwordOverride !== undefined) {
-    return { type: 'default', options: { userName: connection.user, password: passwordOverride } };
+  if (options.password !== undefined) {
+    return { type: 'default', options: { userName: connection.user, password: options.password } };
   }
   if (!env.secrets) throw new Error('SQL login requires a secret store or a per-open password.');
   let password = await readSavedPassword(env.secrets, connection, logger);
   if (password === undefined) {
     if (!env.promptPassword) throw new Error('SQL login requires a password prompt when no password is saved.');
     logger.debug(`No saved password for connection ${connection.id} — prompting`);
-    const prompted = await env.promptPassword(connection);
+    const prompted = await env.promptPassword(connection, options.signal);
     if (!prompted) return undefined;
     password = prompted.password;
     if (prompted.save) await savePassword(env.secrets, connection, password);
@@ -345,8 +369,8 @@ async function resolveAuthentication(
  * @param options - Per-open overrides.
  * @returns The open session, or `undefined` when the user cancelled a prompt or the connect.
  * @throws The driver's own error, unchanged, when login or the network fails;
- *   `MicrosoftSignInError` when Entra sign-in does not complete; an `Error` before any sign-in when
- *   an Entra ID connection sets `encrypt` to `false`.
+ *   `MicrosoftSignInError` when Entra sign-in fails or does not answer in time; an `Error` before
+ *   any sign-in when an Entra ID connection sets `encrypt` to `false`.
  */
 export async function openBuiltInSession(
   connection: BuiltInConnection,
@@ -361,9 +385,9 @@ export async function openBuiltInSession(
     throw new Error(`Microsoft Entra ID sign-in needs an encrypted connection. Remove "encrypt": false from this connection in ${env.settingName?.('database.connections') ?? 'database.connections'}.`);
   }
 
-  const authentication = await resolveAuthentication(connection, env, options.password, logger);
+  const authentication = await resolveAuthentication(connection, env, options, logger);
   if (!authentication) {
-    logger.info('Password prompt cancelled');
+    logger.info('Sign-in cancelled');
     return undefined;
   }
   if (options.signal?.aborted) return undefined;
@@ -405,9 +429,18 @@ export async function openBuiltInSession(
   });
   const session = new BuiltInSession(raw, lib, connectionInfo, label, logger, env.loadQueries, env.queryTimeoutSeconds, env.timeoutAdvice);
 
-  options.onConnecting?.(AZURE_SQL_HOST.test(address.host) ? WAKING_LABEL : `Connecting to ${address.host}…`);
+  options.onConnecting?.(`Connecting to ${address.host}…`);
+  let attempt = 1;
+  let answer: number | undefined;
+  // Emitted by the driver before each repeated attempt; its type declaration omits the event.
+  (raw as EventEmitter).on('retry', () => {
+    attempt++;
+    logger.info(`Connect attempt ${attempt} of ${CONNECT_MAX_RETRIES + 1}`);
+    const waitLabel = answer === DATABASE_UNAVAILABLE ? WAKING_LABEL : `Connecting to ${address.host}…`;
+    options.onConnecting?.(`${waitLabel} Attempt ${attempt} of ${CONNECT_MAX_RETRIES + 1}.`);
+  });
   logger.debug(`Connecting (${connection.authenticationType})`);
-  logger.debug(`Connection target: ${label}${database ? ` / ${database}` : ''}`);
+  logger.debug(`Connection target: ${label}${database && database !== connection.database ? ` / ${database}` : ''}`);
   const started = Date.now();
   const onDatabaseChange = (name: string) => { connectionInfo.database = name; };
   raw.on('databaseChange', onDatabaseChange);
@@ -416,12 +449,20 @@ export async function openBuiltInSession(
     cancelled = await new Promise<boolean>((resolve, reject) => {
       const cleanup = () => {
         raw.removeListener('databaseChange', onDatabaseChange);
+        raw.removeListener('errorMessage', onServerError);
         options.signal?.removeEventListener('abort', onAbort);
       };
       const onAbort = () => {
         cleanup();
         resolve(true);
       };
+      const onServerError = ({ number, message }: { number: number; message: string }) => {
+        answer = number;
+        if (number !== CANNOT_OPEN_DATABASE) return;
+        cleanup();
+        reject(Object.assign(new Error(message), { code: 'ELOGIN', number }));
+      };
+      raw.on('errorMessage', onServerError);
       options.signal?.addEventListener('abort', onAbort, { once: true });
       try {
         raw.connect((err?: Error) => {
@@ -435,6 +476,7 @@ export async function openBuiltInSession(
       }
     });
   } catch (err) {
+    logger.debug(`Connect failed after ${Date.now() - started}ms`);
     await session.dispose();
     throw err;
   }

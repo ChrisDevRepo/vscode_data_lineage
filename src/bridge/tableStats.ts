@@ -6,13 +6,12 @@
 
 import { readDeclaredNumericSetting, type SettingReader } from '../configCore';
 import { DEFAULT_CONFIG, type DatabaseModel, type LineageNode } from '../engine/types';
-import { sqlErrorNumber } from '../engine/db/dbSession';
+import { connectionErrorMessage, sqlErrorNumber } from '../engine/db/dbSession';
 import type { profileTable } from '../engine/profilingEngine';
 import { projectObject, type NodeSnapshotStore } from '../engine/shared/objectDetail';
 import type {
   DetailToHostMsg, HostToDetailMsg, TableStats,
 } from '../engine/shared/bridgeContract';
-import { errorMessage } from '../utils/errorMessage';
 import type { Logger } from '../utils/log';
 import { redactSecrets } from '../utils/redact';
 import { schemaKey } from '../utils/sql';
@@ -51,7 +50,7 @@ export interface TableStatsResponderDeps {
   settingName?: (key: string) => string;
   /**
    * Text for a failure the host owns and already reported, such as a cancelled connection;
-   * `undefined` leaves the failure to the SQL-number and generic mapping.
+   * `undefined` shows the text of the error itself.
    */
   failure?: (err: unknown, objectRef: { schema: string; objectName: string }) => string | undefined;
   logger: Logger;
@@ -136,10 +135,10 @@ export async function answerTableStats(
     const number = sqlErrorNumber(err);
     if (number !== undefined) {
       logger.error('Table profiling failed', { code: 'SQL', number });
-      return { type: 'table-stats-error', objectRef, message: `Table profiling failed (SQL error ${number}).` };
+    } else {
+      logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
+      logger.debug(`Profiling failed — ${redactSecrets(connectionErrorMessage(err))}`);
     }
-    logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
-    logger.debug(`Profiling failed — ${redactSecrets(errorMessage(err))}`);
-    return { type: 'table-stats-error', objectRef, message: redactSecrets(errorMessage(err)) };
+    return { type: 'table-stats-error', objectRef, message: redactSecrets(connectionErrorMessage(err)) };
   }
 }

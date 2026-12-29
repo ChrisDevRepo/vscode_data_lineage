@@ -1,11 +1,10 @@
 /** Database import service: a session in, a schema preview or a lineage model out; no host. */
 
 import type { SimpleExecuteResult } from '../types/database';
-import { errorMessage } from '../utils/errorMessage';
 import { Logger, type LogChannel } from '../utils/log';
 import { assertPermittedCatalogSql } from './catalogQueryGuard';
 import { executeDmvQueries, executeDmvQueriesFiltered, isPhase2Query, REQUIRED_DMV_QUERIES, type DmvQuery } from './connectionManager';
-import { sqlErrorNumber, type DbImportSession, type DbQuerySession } from './db/dbSession';
+import { connectionErrorMessage, sqlErrorNumber, type DbImportSession, type DbQuerySession } from './db/dbSession';
 import type { CompiledParseRules } from './sqlBodyParser';
 import { buildModelFromDmv, buildSchemaPreview, isWarehouseEngine, platformQueries, validateQueryResult, type DmvResults } from './dmvExtractor';
 import type { DatabaseModel, SchemaPreview } from './types';
@@ -61,7 +60,7 @@ async function loadDatabasePlatform(
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
       logger.warn(`Platform query failed${reason} — platform will be explicit unknown`);
-      if (number === undefined) logger.debug(`Platform query failed — ${errorMessage(err)}`);
+      logger.debug(`Platform query failed — ${connectionErrorMessage(err)}`);
     }
   } else {
     logger.debug('Custom DMV configuration has no platform-info query — platform will be explicit unknown');
@@ -140,7 +139,7 @@ export async function importDatabase(
       const number = sqlErrorNumber(err);
       const reason = number === undefined ? '' : ` (SQL error ${number})`;
       logger.warn(`${label} unavailable${reason} — ${consequence}`);
-      if (number === undefined) logger.debug(`${label} failed — ${errorMessage(err)}`);
+      logger.debug(`${label} failed — ${connectionErrorMessage(err)}`);
       return undefined;
     }
   };

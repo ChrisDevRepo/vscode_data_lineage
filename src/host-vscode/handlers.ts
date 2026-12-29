@@ -21,6 +21,7 @@ import {
 import { errorMessage } from '../utils/errorMessage';
 import { isRecord } from '../utils/isRecord';
 import { createDbEnv } from './connectionCommands';
+import { readBuiltInConnections } from './connectionStore';
 import { connectionFailure, reportConnectionError } from './connectionErrors';
 import { isTransientConnectionError } from '../engine/db/connectionErrorKind';
 import { withReloadGuard, type ReloadGuard } from './reloadGuard';
@@ -168,8 +169,12 @@ export function createMessageHandlers(
         if (!failure) return undefined;
         // A retry reconnects the connection that failed, so a record stored by the retired mssql
         // extension is not asked to reconnect twice.
-        const failed: Partial<StoredConnectionInfo> | undefined = failure.target.connectionId
-          ? { provider: 'builtIn', connectionId: failure.target.connectionId }
+        const { connectionId, server, database } = failure.target;
+        // A connection saved without a database was asked for one: the retry keeps that answer.
+        const savedDatabase = connectionId && readBuiltInConnections().find((c) => c.id === connectionId)?.database;
+        const typedDatabase = savedDatabase ? undefined : database;
+        const failed: Partial<StoredConnectionInfo> | undefined = connectionId
+          ? { provider: 'builtIn', connectionId, server, ...(typedDatabase && { database: typedDatabase }) }
           : undefined;
         const hostRetry = retry && failed
           ? (patch?: Partial<StoredConnectionInfo>) => retry({ ...failed, ...patch })

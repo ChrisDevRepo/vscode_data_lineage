@@ -76,7 +76,8 @@ export function sqlErrorNumber(err: unknown): number | undefined {
   return undefined;
 }
 
-function connectionErrorMessage(err: unknown): string {
+/** The original text of an error; one that bundles several and has no text gives all of theirs. */
+export function connectionErrorMessage(err: unknown): string {
   const own = err instanceof Error ? err.message : String(err);
   if (own || !(err instanceof AggregateError)) return own;
   return flattenErrors(err)
@@ -103,7 +104,7 @@ export interface ConnectionErrorTarget {
 
 /**
  * A failed connect that keeps the driver error untouched: `message` is the driver's text;
- * presentation (name prefix, actions) comes from `describeConnectionError`, never a rewrite.
+ * presentation (sender, name, actions) comes from `describeConnectionError`, never a rewrite.
  */
 export class DbConnectionError extends Error {
   constructor(readonly target: ConnectionErrorTarget, readonly original: unknown) {

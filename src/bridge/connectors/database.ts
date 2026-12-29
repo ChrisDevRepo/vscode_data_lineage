@@ -110,9 +110,12 @@ export function createDatabaseConnector(
     ) => Promise<DbSession | undefined>,
     phaseFn: (session: DbSession, inputs: DmvInputs, signal: AbortSignal) => Promise<void>,
   ) {
-    const onConnecting = (label: string) => { void host.postMessage({ type: 'db-progress', label }); };
     const dbLogger = Logger.create(channel, 'DB');
-    await host.withProgress(title, async (signal) => {
+    await host.withProgress(title, async (signal, report) => {
+      const onConnecting = (label: string) => {
+        report?.(label);
+        void host.postMessage({ type: 'db-progress', label });
+      };
       let session: DbSession | undefined;
       try {
         const inputs = await dmvInputs(host);
@@ -123,10 +126,11 @@ export function createDatabaseConnector(
         }
         session = await connectFn(undefined, signal, onConnecting);
         if (session && !signal.aborted) {
+          report?.('Reading the database metadata.');
           await phaseFn(session, inputs, signal);
           if (!signal.aborted) return;
         }
-        dbLogger.info(`${title} cancelled or failed to connect`);
+        dbLogger.info(`${title} cancelled`);
         host.postMessage({ type: 'load-cancelled' });
       } catch (err) {
         if (lifetime?.aborted) return;
@@ -135,7 +139,8 @@ export function createDatabaseConnector(
           host.postMessage({ type: 'load-cancelled' });
           return;
         }
-        const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (_patch, signal, onConnecting) => connectFn(patch, signal, onConnecting), phaseFn);
+        const retry = (patch?: Partial<StoredConnectionInfo>) => withDbProgressHost(host, title, (next, signal, onConnecting) => (
+          connectFn({ ...patch, ...next }, signal, onConnecting)), phaseFn);
         const reported = db().report?.(err, session, dbLogger, { retry: signal.aborted ? undefined : retry });
         if (reported) {
           host.postMessage({ type: 'load-error', message: reported.message, transient: reported.transient });
@@ -201,7 +206,9 @@ export function createDatabaseConnector(
       });
     }),
     'db-connect': loadHandler((host) => {
-      return withDbProgressHost(host, 'Connecting', (_patch, signal, onConnecting) => db().connect(undefined, signal, onConnecting),
+      // A retry names the connection that failed; only the first attempt asks for one.
+      return withDbProgressHost(host, 'Connecting', (patch, signal, onConnecting) => (
+        db().connect(patch?.server ? { database: '', ...patch, server: patch.server } : undefined, signal, onConnecting)),
         (conn, inputs, signal) => runDbPhase1Host(host, conn, inputs, signal));
     }),
   };

@@ -7,8 +7,10 @@ import * as vscode from 'vscode';
 import type { Logger } from '../utils/log';
 import type { StoredConnectionInfo } from '../engine/shared/bridgeContract';
 import { describeConnection, type BuiltInConnection } from '../engine/db/connectionSettings';
-import { DbConnectionError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
-import { classifyConnectionError, errorCode, isDriverError } from '../engine/db/connectionErrorKind';
+import { connectionErrorMessage, DbConnectionError, sqlErrorNumber, type ConnectionErrorTarget, type DbSession } from '../engine/db/dbSession';
+import {
+  classifyConnectionError, connectionErrorSender, errorCode, isDriverError, type ConnectionErrorSender,
+} from '../engine/db/connectionErrorKind';
 import { readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { pickAccount, signInForSql } from './entraSignIn';
 import { redactSecrets } from '../utils/redact';
@@ -36,7 +38,7 @@ export interface ConnectionErrorHooks {
   showLog?: () => void;
   /** The permission clause the failed operation needs; `VIEW DEFINITION` when absent. */
   grant?: string;
-  /** A query label replaces server text for numbered errors while preserving action selection. */
+  /** Names the failed query in the log, which then leaves out the text of a numbered error. */
   queryOperation?: string;
 }
 
@@ -53,14 +55,21 @@ export const CONNECTION_ERROR_LABELS: Readonly<Record<ConnectionErrorActionId, s
   showLog: 'Show Log',
 };
 
+/** How a message names its sender. A sign-in error names Microsoft in its own text. */
+const SENDER_LABELS: Readonly<Record<Exclude<ConnectionErrorSender, 'signIn'>, string>> = {
+  server: 'Database server',
+  network: 'Network',
+  app: 'Data Lineage Viz',
+};
+
 function grantStatement(grant: string, user: string | undefined): string {
   const principal = user ? quoteIdentifier(user) : '[user_or_group]';
   return `GRANT ${grant} TO ${principal};`;
 }
 
 /**
- * Describes a connection or query failure: a safe query summary when requested, else the
- * credential-redacted driver text. Retry is offered only when the caller supplies a retry hook.
+ * Describes a connection or query failure: its sender and connection, then the original text,
+ * with credentials removed. Retry is offered only when the caller supplies a retry hook.
  * Each action runs on the user's click; a retry is a single attempt, never a loop.
  *
  * @param hooks - Caller-supplied capabilities the actions use.
@@ -71,12 +80,9 @@ export function describeConnectionError(
   hooks: ConnectionErrorHooks = {},
 ): { message: string; actions: ConnectionErrorAction[] } {
   const kind = classifyConnectionError(err);
-  const number = sqlErrorNumber(err);
-  const hint = kind === 'permission' ? ' Permission denied.' : '';
-  const detail = hooks.queryOperation && number !== undefined
-    ? `${hooks.queryOperation} failed (SQL error ${number}).${hint}`
-    : redactSecrets(errorMessage(err));
-  const message = `${target.name}: ${detail}`;
+  const sender = connectionErrorSender(err);
+  const from = sender === 'signIn' ? target.name : `${SENDER_LABELS[sender]} (${target.name})`;
+  const message = `${from}: ${redactSecrets(connectionErrorMessage(err))}`;
   const connectionId = target.connectionId;
 
   const make = (id: ConnectionErrorActionId, run: () => Promise<void>): ConnectionErrorAction => ({
@@ -90,8 +96,13 @@ export function describeConnectionError(
       if (stored) await retry();
     }),
     editConnection: () => make('editConnection', async () => {
+      const databaseOf = () => readBuiltInConnections().find((c) => c.id === connectionId)?.database;
+      const before = databaseOf();
       const saved = await vscode.commands.executeCommand<string | undefined>('dataLineageViz.editDatabaseConnection', connectionId);
-      if (saved) await retry();
+      if (!saved) return;
+      const database = databaseOf();
+      // A project keeps the database it was saved with, so an edited one goes along.
+      await retry(database && database !== before ? { database } : undefined);
     }),
     signInAnotherAccount: () => make('signInAnotherAccount', async () => {
       const account = await pickAccount();
@@ -165,9 +176,10 @@ export function describeConnectionError(
 }
 
 /**
- * Logs a connection error once, shows it with its actions, and runs the picked action. A labelled
- * query with a SQL error number hides driver text in the log and the toast. `answered` settles once
- * the toast is answered or dismissed; `message` is for callers that also show the text inline.
+ * Logs a connection error once, shows it with its actions, and runs the picked action. The text of
+ * a labelled query with a SQL error number stays out of the log, since it can hold table values.
+ * `answered` settles once the toast is answered or dismissed; `message` is for callers that also
+ * show the text inline.
  */
 export function reportConnectionError(
   err: unknown,
@@ -182,11 +194,12 @@ export function reportConnectionError(
     logger.error(`${hooks.queryOperation} failed`, { code: 'SQL', number });
   } else {
     logger.error('Database connection failed', { code: errorCode(err) ?? '-', number });
-    logger.debug(`Connection error on ${target.name} — code=${errorCode(err) ?? '-'} number=${number ?? '-'} raw="${redactSecrets(errorMessage(err))}"`);
+    logger.debug(`Connection error on ${target.name} — code=${errorCode(err) ?? '-'} number=${number ?? '-'} raw="${redactSecrets(connectionErrorMessage(err))}"`);
   }
   const answered = (async () => {
     const choice = await present(message, ...actions.map((a) => a.label));
     const chosen = actions.find((a) => a.label === choice);
+    logger.debug(`Connection error answered: ${chosen?.id ?? 'dismissed'}`);
     if (!chosen) return;
     try {
       await chosen.run();

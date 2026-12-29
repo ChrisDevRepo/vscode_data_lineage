@@ -216,15 +216,15 @@ export const VisualizingScreen = memo(function VisualizingScreen({
                       </span>
                     )}
                   </div>
-                  {subText && (
-                    <div
-                      className="text-xs mt-1 ml-7"
-                      style={{
-                        color: isError
-                          ? 'var(--ln-editor-error-fg)'
-                          : 'var(--ln-wizard-fg-muted)',
-                      }}
-                    >
+                  {subText && isError && (
+                    <Tooltip content={subText} delay={300} multiline asChild className="ln-tooltip--wizard">
+                      <div tabIndex={0} className="text-xs mt-1 ml-7 wrap-break-word line-clamp-3" style={{ color: 'var(--ln-editor-error-fg)' }}>
+                        {subText}
+                      </div>
+                    </Tooltip>
+                  )}
+                  {subText && !isError && (
+                    <div className="text-xs mt-1 ml-7" style={{ color: 'var(--ln-wizard-fg-muted)' }}>
                       {subText}
                       {isActive && key === 'load' && progressText && elapsed > 2 ? ` (${elapsed}s)` : ''}
                     </div>

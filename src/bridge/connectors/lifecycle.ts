@@ -131,7 +131,7 @@ export function createLoadLifecycle(
           if (!loadId || !(LOAD_RESULT_TYPES as readonly string[]).includes(out.type)) return host.postMessage(out);
           return host.postMessage({ ...out, loadId } as HostToUiMsg);
         },
-        withProgress: (title: string, task: (signal: AbortSignal) => PromiseLike<void>) => {
+        withProgress: (title: string, task: (signal: AbortSignal, report?: (message: string) => void) => PromiseLike<void>) => {
           const isRetry = ended;
           if (isRetry) {
             if (signal.aborted || retrying) {
@@ -143,9 +143,9 @@ export function createLoadLifecycle(
             signal = withLifetime();
           }
           const mySignal = signal;
-          const run = async (progressSignal: AbortSignal) => {
+          const run = async (progressSignal: AbortSignal, report?: (message: string) => void) => {
             try {
-              return await task(AbortSignal.any([progressSignal, mySignal]));
+              return await task(AbortSignal.any([progressSignal, mySignal]), report);
             } finally {
               if (isRetry) retrying = false;
             }
