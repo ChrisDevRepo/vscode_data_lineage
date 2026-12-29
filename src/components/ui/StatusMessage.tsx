@@ -40,7 +40,7 @@ function extractTitle(text: string, type: StatusType): string {
 const MAX_BODY = 120;
 
 /**
- * Typed status banner (loading, success, error). An error is cut after three lines, other types
+ * Typed status banner (loading, success, error). A long error is cut after three lines, other types
  * shorten long text; the full text is in a hover tooltip.
  */
 export const StatusMessage = memo(function StatusMessage({
@@ -70,7 +70,7 @@ export const StatusMessage = memo(function StatusMessage({
       </svg>
       <div className="min-w-0">
         <div className="text-xs font-semibold">{title}</div>
-        <div className={`text-xs mt-0.5 wrap-break-word ln-status-body${isError ? ' line-clamp-3' : ''}`}>
+        <div className={`text-xs mt-0.5 wrap-break-word ln-status-body${isError && needsTooltip ? ' line-clamp-3' : ''}`}>
           {body}
         </div>
       </div>
