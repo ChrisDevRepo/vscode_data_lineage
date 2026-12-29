@@ -194,6 +194,8 @@
   --ln-validation-info-border: #007acc;
   --ln-success-fg: #73c991;
   --ln-chat-font-size: 13px;
+  --ln-report-font-size: calc(var(--ln-chat-font-size) + 1px);
+  --ln-report-line-length: 52; /* in units of the scaled report font */
   --ln-toolbar-active-bg: rgba(0, 0, 0, 0.1);
   --ln-ai-bu: var(--ln-analysis-border);
   --ln-ai-gn: var(--ln-success-border);
@@ -850,6 +852,8 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
   background: var(--ln-hover-bg);
 }
 .ln-ai-description-body {
+  /* The report opts into its host font. Chat uses the shared Markdown fallback. */
+  --report-base-size: var(--ln-report-font-size);
   overflow-y: auto;
   padding: 12px 16px;
 }
@@ -925,9 +929,9 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 
 /* Markdown content styling */
 .ln-ai-description-md {
-  /* Sizes derive from the chat font size; the overlay's A-/A+ add a step (font-0, font-1, font-2).
-     Code and headings are relative to the text, so each follows it. */
-  --ln-ai-description-font-size: calc(var(--ln-chat-font-size) + var(--ln-ai-description-step));
+  /* The report and chat each inherit their host font size. The report's A-/A+ step also
+     scales headings and code. */
+  --ln-ai-description-font-size: calc(var(--report-base-size, var(--ln-chat-font-size)) + var(--ln-ai-description-step));
   --ln-ai-description-code-font-size: calc(var(--ln-ai-description-font-size) * 0.92);
   --ln-ai-description-h1-font-size: calc(var(--ln-ai-description-font-size) * 1.33);
   --ln-ai-description-h2-font-size: calc(var(--ln-ai-description-font-size) * 1.17);
@@ -1075,11 +1079,8 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 
 /* Let the report read as a document. Chat shares the Markdown renderer and has its own sizing. */
-.ln-ai-description-body .ln-ai-description-md {
-  --ln-ai-description-font-size: calc(var(--ln-chat-font-size) + var(--ln-ai-description-step) + 1px);
-  --ln-ai-description-h1-font-size: 1.45em;
-  --ln-ai-description-h2-font-size: 1.28em;
-}
+.ln-ai-description-body .ln-ai-description-md h1 { font-size: 1.45em; }
+.ln-ai-description-body .ln-ai-description-md h2 { font-size: 1.28em; }
 .ln-ai-description-body .ln-ai-description-md > :is(h1, h2, h3) {
   line-height: 1.3;
   text-wrap: balance;
@@ -1108,15 +1109,14 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
 }
 
 @container ln-report (min-width: 800px) {
-  .ln-ai-description-body .ln-ai-description-md { --ln-report-measure: calc(52 * var(--ln-ai-description-font-size)); }
   .ln-ai-description-body .ln-ai-description-md > * {
-    max-inline-size: var(--ln-report-measure);
+    max-inline-size: calc(var(--ln-report-line-length) * var(--ln-ai-description-font-size));
     margin-inline: auto;
   }
   /* A long expression, SQL excerpt or table may use the additional space when maximized. */
   .ln-ai-description-body .ln-ai-description-md > :is(pre, details, .ln-ai-table-scroll, p:has(.katex-display)) {
     inline-size: fit-content;
-    min-inline-size: min(100%, var(--ln-report-measure));
+    min-inline-size: min(100%, calc(var(--ln-report-line-length) * var(--ln-ai-description-font-size)));
     max-inline-size: 100%;
   }
 }
