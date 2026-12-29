@@ -44,9 +44,9 @@ function replyFailure(text: string, apiType: OpenAiModelEntry['apiType'], apiKey
  * skips parsing a 204, and 204/205 cannot carry a body, so those two are sent as 200 and the empty
  * body gets the same diagnostic as other replies.
  */
-function validatedFetch(apiType: OpenAiModelEntry['apiType'], apiKey?: string): typeof fetch {
+function validatedFetch(apiType: OpenAiModelEntry['apiType'], apiKey?: string, send?: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const response = await globalThis.fetch(input, init);
+    const response = await (send ?? globalThis.fetch)(input, init);
     if (!response.ok) return response;
     const { status } = response;
     const headers = new Headers(response.headers);
@@ -104,9 +104,11 @@ type ChatOpenAiOptions = NonNullable<ConstructorParameters<typeof ChatOpenAI>[0]
  * client with retries off, so `configuration.maxRetries` restores the SDK's default of 2, and
  * `maxRetries: 0` turns off LangChain's second layer, which would also retry other 4xx. No
  * request timeout is set: a plain request is one response whose length the generation sets, so
- * only the turn's signal ends a stalled call. `ChatOpenAI` itself picks Responses for some model
- * names, so Chat Completions has its own class. `organization` and `project` are `null` so ambient
- * OpenAI env vars never attach headers to another endpoint.
+ * only the turn's signal ends a stalled call. Node's `fetch` has a limit of its own (300 s without
+ * headers), so a Node host supplies one without it (`ModelPortSources.keyedFetch`). `ChatOpenAI`
+ * itself picks Responses for some model names, so Chat Completions has its own class.
+ * `organization` and `project` are `null` so ambient OpenAI env vars never attach headers to
+ * another endpoint.
  */
 export function createChatOpenAi(
   { configuration, ...options }: ChatOpenAiOptions, policy: InferencePolicy = {},
@@ -141,7 +143,7 @@ export function createChatOpenAi(
  */
 function createChatModel(
   entry: OpenAiModelEntry, apiKey: string, requestBody: Record<string, unknown>,
-  streaming: boolean, retries?: number,
+  streaming: boolean, retries?: number, send?: typeof fetch,
 ): ReturnType<typeof createChatOpenAi> {
   const responses = entry.apiType === 'responses';
   return createChatOpenAi({
@@ -150,7 +152,7 @@ function createChatModel(
     configuration: {
       baseURL: entry.url,
       ...(entry.requestHeaders ? { defaultHeaders: entry.requestHeaders } : {}),
-      ...(streaming ? {} : { fetch: validatedFetch(entry.apiType, apiKey) }),
+      ...(streaming ? send && { fetch: send } : { fetch: validatedFetch(entry.apiType, apiKey, send) }),
     },
     useResponsesApi: responses,
     streaming,
@@ -262,14 +264,14 @@ export function hasOpenAiReasoning(message: AIMessage): boolean {
  * level is a `requestBody` key like any other.
  * @internal test seam: tests pass call options such as `response_format` to the chat it returns.
  */
-export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retries?: number): ProviderChat {
+export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retries?: number, send?: typeof fetch): ProviderChat {
   const body = entryBody(entry);
   const level = thinkingLevel(entry.requestBody);
   // Streamed only for text the user reads as it arrives; tool and structured calls are plain
   // requests.
   const models = {
-    streamed: createChatModel(entry, apiKey, body, true, retries),
-    plain: createChatModel(entry, apiKey, body, false, retries),
+    streamed: createChatModel(entry, apiKey, body, true, retries, send),
+    plain: createChatModel(entry, apiKey, body, false, retries, send),
   };
   return {
     id: `provider:${entry.id}`,
@@ -302,7 +304,7 @@ export function createOpenAiChat(entry: OpenAiModelEntry, apiKey: string, retrie
 
 /** The model port over one entry: the connection a turn runs on once the user picked the entry. */
 export function createProviderModelPort(
-  entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions, retries?: number,
+  entry: OpenAiModelEntry, apiKey: string, options: ProviderModelPortOptions, retries?: number, send?: typeof fetch,
 ): ProviderModelPort {
-  return new ProviderModelPort(createOpenAiChat(entry, apiKey, retries), options);
+  return new ProviderModelPort(createOpenAiChat(entry, apiKey, retries, send), options);
 }

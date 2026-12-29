@@ -49,7 +49,7 @@ function hostHttpReason(error: unknown): string | undefined {
   return typeof reason === 'string' && reason.trim() ? `${error.status} ${reason}` : undefined;
 }
 
-type ApiKeyCredential = { readonly kind: 'api-key'; readonly apiKey: string };
+type ApiKeyCredential = { readonly kind: 'api-key'; readonly apiKey: string; readonly fetch?: typeof fetch };
 
 /** A stored key or a host-owned submission capability for a named model. */
 export type Credential = ApiKeyCredential | { readonly kind: 'host'; readonly send: HostFetch };
@@ -233,10 +233,13 @@ const hostOptions = (entry: NamedModelEntry, send: HostFetch, baseURL: string) =
   { baseURL, fetch: hostedFetch(entry, send, baseURL), dangerouslyAllowBrowser: true }
 );
 
+/** The client options of a stored key: the host's `fetch` when it supplies one. */
+const keyedOptions = ({ fetch }: ApiKeyCredential, baseURL: string) => ({ baseURL, ...(fetch && { fetch }) });
+
 /** The client options of an entry's endpoint; a host-routed entry keeps the provider's `base`. */
 function endpoint(entry: NamedModelEntry, credential: Credential, base: string) {
   const baseURL = canonicalBaseUrl(entry.url ?? base);
-  if (credential.kind !== 'host') return { baseURL };
+  if (credential.kind !== 'host') return keyedOptions(credential, baseURL);
   if (baseURL !== canonicalBaseUrl(base)) throw new ModelPortError('no_permission', 'A custom endpoint is not authorized.');
   return hostOptions(entry, credential.send, baseURL);
 }
@@ -248,7 +251,7 @@ function createAzure(entry: NamedModelEntry, credential: Credential, streaming: 
     apiKey: keyOf(credential),
     configuration: credential.kind === 'host'
       ? hostOptions(entry, credential.send, baseURL)
-      : { baseURL },
+      : keyedOptions(credential, baseURL),
     useResponsesApi: true,
     streaming,
     modelKwargs: entry.requestBody,

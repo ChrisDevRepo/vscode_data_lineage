@@ -20,6 +20,7 @@ import { errorMessage } from '../utils/errorMessage';
 import { isRecord } from '../utils/isRecord';
 import type { Logger } from '../utils/log';
 import { withCancellableProgress } from './bridgeHost';
+import { modelFetch } from './modelFetch';
 import { notifyWarning } from './notices';
 import { rawId, readRawList, withRawListWrite } from './rawSettingList';
 import { parseAiProviderMode, type AiProviderMode } from './vscodeLmLane';
@@ -139,6 +140,7 @@ function testConnection(entry: ModelEntry, written: object, apiKey: string, logg
         {
           provider: 'api-key', environment: 'node', models: [written],
           secrets: { get: async (name) => name === apiKeySecretName(entry) ? apiKey : undefined },
+          keyedFetch: modelFetch,
         },
         { entryId: entry.id, signal, budget: calibrateTurnBudget(0, readTurnSettings(vscode.workspace.getConfiguration('dataLineageViz'))) },
       );

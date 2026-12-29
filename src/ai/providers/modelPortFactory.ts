@@ -59,6 +59,11 @@ export interface ModelPortSources {
    */
   readonly hostFetch?: HostFetch;
   readonly secrets?: Pick<SecretStore, 'get'>;
+  /**
+   * Sends the model requests that carry a stored key; absent: the global `fetch`. Node's own gives
+   * up on a reply that takes more than 300 s, so a Node host supplies one without that limit.
+   */
+  readonly keyedFetch?: typeof fetch;
 }
 
 /** Whether a configured entry has a supported transport on this host. */
@@ -145,6 +150,6 @@ export async function createConfiguredModelPort(
     );
   }
   return isNamedEntry(entry)
-    ? named(entry, { kind: 'api-key', apiKey })
-    : createProviderModelPort(entry, apiKey, portOptions, submissionRetries);
+    ? named(entry, { kind: 'api-key', apiKey, fetch: sources.keyedFetch })
+    : createProviderModelPort(entry, apiKey, portOptions, submissionRetries, sources.keyedFetch);
 }

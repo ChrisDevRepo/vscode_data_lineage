@@ -22,6 +22,7 @@ import { MANAGE_VSCODE_COMMAND, vscodeLmLane } from './vscodeLmLane';
 import { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { fileTraceSink } from '../ai/observability/fileTraceSink';
 import { migrateFromWorkspaceState } from './migration';
+import { modelFetch } from './modelFetch';
 import { vscodeSettingName } from './settingName';
 import { buildExtensionConfig, normalizeSetting, readTurnSettings, settingGroups } from '../configCore';
 import { SHARED_SETTING_GROUPS } from '../settingsCatalog';
@@ -182,6 +183,7 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
             environment: 'node' as const,
             models: cfg.get('models'),
             secrets: context.secrets,
+            keyedFetch: modelFetch,
             lanes,
           };
         },

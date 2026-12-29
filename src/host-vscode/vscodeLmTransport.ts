@@ -274,11 +274,19 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
     const cancellation = new vscode.CancellationTokenSource();
     // LangChain drops an aborted stream without closing it, so the host stream is closed here.
     let host: AsyncIterator<unknown> | undefined;
-    const cancel = () => {
-      cancellation.cancel();
+    // A provider may ignore the token, so a stopped turn does not wait for its answer.
+    let stop!: (reason: Error) => void;
+    const stopped = new Promise<never>((_resolve, reject) => { stop = reject; });
+    stopped.catch(() => undefined);
+    const close = () => {
       const active = host;
       host = undefined;
       void active?.return?.().catch(() => undefined);
+    };
+    const cancel = () => {
+      stop(cancelledError());
+      cancellation.cancel();
+      close();
     };
     signal?.addEventListener('abort', cancel, { once: true });
     const chunk = (message: AIMessageChunk) => new ChatGenerationChunk({ message, text: typeof message.content === 'string' ? message.content : '' });
@@ -286,20 +294,21 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
       if (signal?.aborted) throw cancelledError();
       // No tool mode: VS Code's default (Auto) applies. A Required mode reaches the provider as a
       // forced tool choice, which Anthropic rejects.
-      const response = await this.model.sendRequest(messages.map(toVscodeMessage), {
+      const opening = this.model.sendRequest(messages.map(toVscodeMessage), {
         justification: ACCESS_JUSTIFICATION,
         ...(tools.length > 0 ? { tools: tools.map(toHostTool) } : {}),
-      }, cancellation.token);
+      }, cancellation.token).then((response) => {
+        const opened = response.stream[Symbol.asyncIterator]();
+        host = opened;
+        if (signal?.aborted) close(); // Answered after Stop: nobody reads this stream.
+        return opened;
+      });
+      const iterator = await Promise.race([stopped, opening]);
       let calls = 0;
       let usage: UsageMetadata | undefined;
       let ended = false;
-      const iterator = response.stream[Symbol.asyncIterator]();
-      host = iterator;
-      if (signal?.aborted) {
-        cancel();
-        throw cancelledError();
-      }
-      for (let next = await iterator.next(); !next.done; next = await iterator.next()) {
+      const read = () => Promise.race([stopped, iterator.next()]);
+      for (let next = await read(); !next.done; next = await read()) {
         const part = next.value;
         if (signal?.aborted) throw cancelledError();
         if (part instanceof vscode.LanguageModelTextPart) {
