@@ -903,6 +903,11 @@ body[data-ln-reduce-motion]:has(.ln-root) [data-slot$="-content"] *:not(.animate
     font-size: 12px;
   }
   .ln-ai-section-select ~ .ln-ai-section-chip { display: none; }
+  /* Reflow SQL at normal break points; a long identifier can still scroll inside its excerpt. */
+  .ln-ai-description-body pre:has(> code.language-sql) {
+    white-space: pre-wrap;
+    overflow-wrap: normal;
+  }
 }
 .ln-ai-section-chip {
   font-size: 10px;
