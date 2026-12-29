@@ -66,6 +66,13 @@ describe('pane layout', () => {
     expect(layoutPanes({ ...state, sizes: {} }).report!.size).toBe(Math.round(height * 0.45));
   });
 
+  it('keeps graph tabs reachable above a bottom report in a short webview', () => {
+    const state = dock(1442, ['report'], { height: 154, position: 'bottom' });
+    // The toolbar and banner have already taken their space out of this height.
+    expect(layoutPanes(state).report!.size).toBe(77);
+    expect(layoutPanes(resizePane(state, 'report', 5000)).report!.max).toBe(77);
+  });
+
   it('holds a resize between the smallest width and 75 % of the window', () => {
     const state = dock(3000, ['report']);
     expect(layoutPanes(resizePane(state, 'report', 9000)).report!.size).toBe(2250);

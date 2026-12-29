@@ -11,6 +11,8 @@ export type ReportPosition = 'right' | 'left' | 'bottom';
 
 /** The least the graph keeps (px); in an area below twice this size it keeps half. */
 const GRAPH_MIN = 360;
+/** Height for the pane tabs on the graph when the report docks below it (px). */
+const GRAPH_TAB_HEIGHT = 96;
 const MAX_SHARE = 0.75;
 
 /** Sizes the user chose (px), under the names the host's view state keeps them. */
@@ -95,9 +97,10 @@ function fitPanes(panes: readonly PaneId[], state: DockState, extent: number, re
 export function layoutPanes(state: DockState): PaneBoxes {
   const below = state.position === 'bottom';
   const beside = state.open.filter(pane => !(below && pane === 'report'));
+  const tabRoom = Math.min(GRAPH_TAB_HEIGHT, Math.ceil(state.height / 2));
   return {
     ...fitPanes(beside, state, state.width, Math.ceil(Math.min(GRAPH_MIN, state.width / 2))),
-    ...(below && state.open.includes('report') ? fitPanes(['report'], state, state.height, 0) : {}),
+    ...(below && state.open.includes('report') ? fitPanes(['report'], state, state.height, tabRoom) : {}),
   };
 }
 
