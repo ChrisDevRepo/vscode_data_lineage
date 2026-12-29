@@ -41,7 +41,7 @@ const cases: [string, string][] = [
   [`UPDATE c SET val=9 FROM (SELECT a.v N'val', b.k ${joined}) c`, both],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=COALESCE(k,1), v=9`, both],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=k=9`, 'a>p, b>p, p>b'],
-  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, 'a>p, b>p'],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, both],
   ["UPDATE dbo.A SET v.WRITE(N'new',0,NULL) OUTPUT inserted.v INTO dbo.H", archive],
   ['UPDATE dbo.A SET v+=1 OUTPUT inserted.v INTO dbo.H', archive],
   ['UPDATE dbo.A WITH (ROWLOCK) SET v=v+1 OUTPUT (inserted.v) INTO dbo.H', archive],

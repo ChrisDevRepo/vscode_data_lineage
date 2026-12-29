@@ -1099,9 +1099,8 @@ class SqlReader {
   private baseTable(member: Member | undefined, { column: written, byAlias }: Change): readonly string[] | undefined {
     // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
     if (member?.query?.members.length === 0) return;
-    // Where only variables change, no column tells which table it is.
-    const only = member && written === VARIABLE && this.onlyTable([member], false);
-    if (only) return only;
+    // Where only variables change, the server takes the first table.
+    if (member?.query && written === VARIABLE) return this.tablesBehind([member]).find(({ call }) => !call)?.parts;
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (byAlias ? undefined : 0);
     const seen = new Set<Query>();
@@ -1118,18 +1117,24 @@ class SqlReader {
 
   /** The one table behind `members`, if any; a column that is `named` can be a function's. */
   private onlyTable(members: readonly Member[], named: boolean): readonly string[] | undefined {
-    const open = [...members], seen = new Set<Query>(), tables: Member[] = [];
-    for (const member of open) {
+    const tables = this.tablesBehind(members);
+    const sure = named || tables.length === 1 ? tables : tables.filter(({ call }) => !call);
+    return sure.length === 1 ? sure[0].parts : undefined;
+  }
+
+  /** The tables and functions behind `members`, in the order of the text. */
+  private tablesBehind(members: readonly Member[]): readonly Member[] {
+    const open = [...members].reverse(), seen = new Set<Query>(), tables: Member[] = [];
+    for (let member = open.pop(); member; member = open.pop()) {
+      this.steps++;
       const { query, parts, pivoted } = member;
       if (pivoted) continue;
       if (parts && !query) tables.push(member);
       if (!query || query.readOnly || seen.has(query)) continue;
       seen.add(query);
-      open.push(...query.members);
+      open.push(...[...query.members].reverse());
     }
-    this.steps += open.length;
-    const sure = named || tables.length === 1 ? tables : tables.filter(({ call }) => !call);
-    return sure.length === 1 ? sure[0].parts : undefined;
+    return tables;
   }
 }
 
