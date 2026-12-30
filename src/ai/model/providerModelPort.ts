@@ -224,6 +224,11 @@ export interface ProviderModelPortOptions {
    * it and each reply's usage calibrates it.
    */
   readonly budget: TurnTokenBudget;
+  /**
+   * Told while a streamed reply reports reasoning, at most once per second; never given the text.
+   * Adds nothing to a request: a reply that does not stream reports nothing.
+   */
+  readonly onThinking?: () => void;
 }
 
 /**
@@ -246,6 +251,8 @@ export class ProviderModelPort implements ModelPort {
   /** {@inheritDoc SingleGenerationModelPort.stablePrefixCache} */
   public readonly stablePrefixCache?: true;
 
+  private readonly thinking?: BaseCallbackHandler;
+
   public constructor(
     private readonly chat: ProviderChat,
     private readonly options: ProviderModelPortOptions,
@@ -254,6 +261,7 @@ export class ProviderModelPort implements ModelPort {
     this.id = chat.id;
     this.identity = chat.identity;
     if (chat.stablePrefixCache) this.stablePrefixCache = true;
+    if (options.onThinking) this.thinking = thinkingSignal(options.onThinking);
     const { id, vendor, family, version } = this.identity;
     this.options.logger?.debug(`model id=${id} vendor=${vendor} family=${family} version=${version}`
       + (chat.wire?.reasoningEffort ? ` effort=${chat.wire.reasoningEffort}` : ''));
@@ -503,11 +511,15 @@ export class ProviderModelPort implements ModelPort {
           { name: structured.name, includeRaw: true, ...structuredOutput },
         )
         : tools.length > 0 ? request.model.bindTools([...tools]) : request.model;
+      const callbacks = [
+        ...(emitWire ? [wireRequestCapture(emitWire, tools)] : []),
+        ...(this.thinking ? [this.thinking] : []),
+      ];
       const callOptions = {
         ...request.options,
         ...(offersTool ? { tool_choice: request.toolChoice } : {}),
         signal,
-        ...(emitWire ? { callbacks: [wireRequestCapture(emitWire, tools)] } : {}),
+        ...(callbacks.length > 0 ? { callbacks } : {}),
       };
       // Only text the user reads as it arrives streams. A plain request keeps the SDK's retry for a
       // connection reset or 5xx; a started stream is never retried.
@@ -675,6 +687,26 @@ const messageTokens = (messages: readonly BaseMessage[], wire?: readonly WireMes
     if (text || !wire) return rawTokens(text);
     return rawTokens(wire[index].parts.map(part => part.type === 'text' ? part.value : '').join(''));
   });
+
+/** Reports a streamed chunk that holds a `reasoning` block, at most once per second. */
+function thinkingSignal(onThinking: () => void): BaseCallbackHandler {
+  let reportedAt = -Infinity;
+  const handler = BaseCallbackHandler.fromMethods({
+    handleLLMNewToken: (_token, _indices, _runId, _parentRunId, _tags, fields) => {
+      const chunk = fields?.chunk;
+      if (!chunk || !('message' in chunk)) return;
+      if (!chunk.message.contentBlocks.some((block) => block.type === 'reasoning')) return;
+      const now = Date.now();
+      if (now - reportedAt < THINKING_INTERVAL_MS) return;
+      reportedAt = now;
+      onThinking();
+    },
+  });
+  handler.awaitHandlers = true;
+  return handler;
+}
+
+const THINKING_INTERVAL_MS = 1_000;
 
 /**
  * Captures the request as the model sends it. `handleChatModelStart` runs before the HTTP request

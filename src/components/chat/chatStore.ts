@@ -23,12 +23,22 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   parts: ChatPart[];
+  /** Set on a user message the user typed, not one a follow-up button added. */
+  typed?: true;
+  /** Set on an answer whose turn was stopped. */
+  cancelled?: true;
 }
 
 export interface ChatState {
   messages: ChatMessage[];
   /** The running turn, as the host reports it; undefined when none runs. */
   turnId: string | undefined;
+  /** When the running turn's clock started, moved on by the time its approval cards waited. */
+  startedAt?: number;
+  /** Since when an approval card has been waiting; the clock stands still while set. */
+  waitingSince?: number;
+  /** When the model last reported that it is thinking; cleared by any other turn event. */
+  thinkingAt?: number;
   /**
    * True once the host has sent its first `chat.state`; before it the model list is unknown, not
    * empty.
@@ -50,10 +60,10 @@ export interface ChatState {
 export type ChatAction =
   | { type: 'send'; text: string }
   | { type: 'clear-followups' }
-  | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean }
-  | { type: 'host-state'; readOnlyCatalog?: boolean; live?: ChatStateFrame['live']; groups: ChatStateFrame['groups']; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
+  | { type: 'host-event'; turnId: string; event: TurnEvent; replacesAnalysis?: boolean; at: number }
+  | { type: 'host-state'; at: number; readOnlyCatalog?: boolean; live?: ChatStateFrame['live']; groups: ChatStateFrame['groups']; models: ChatModelOption[]; selectedModelId: string; turnId?: string; followups: ChatFollowup[]; acceptedFollowup?: string }
   | { type: 'host-history'; messages: ChatHistoryMessage[] }
-  | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision };
+  | { type: 'gate-decided'; turnId: string; gateId: string; decision: GateDecision; at: number };
 
 export const initialChatState: ChatState = {
   messages: [],
@@ -74,18 +84,33 @@ export function awaitingApproval(state: ChatState): boolean {
   return turn?.parts.some(part => part.type === 'gate' && part.decision === undefined) ?? false;
 }
 
+/**
+ * The failed or stopped answer to a typed question, while it is the last message, and that
+ * question, which Try again sends.
+ */
+export function retryOffer(state: ChatState): { answerId: string; text: string } | undefined {
+  const [question, answer] = state.messages.slice(-2);
+  if (!answer || !question.typed) return undefined;
+  if (!answer.cancelled && !answer.parts.some(part => part.type === 'error')) return undefined;
+  return { answerId: answer.id, text: question.parts.map(part => (part.type === 'text' ? part.text : '')).join('') };
+}
+
 /** Applies `update` to the turn's assistant message, creating it on the turn's first event. */
-function updateTurn(state: ChatState, turnId: string, update: (parts: ChatPart[]) => ChatPart[]): ChatState {
+function updateTurn(
+  state: ChatState, turnId: string, update: (parts: ChatPart[]) => ChatPart[], marks?: Pick<ChatMessage, 'cancelled'>,
+): ChatState {
   const index = state.messages.findIndex(m => m.id === turnId);
   if (index < 0) {
-    return { ...state, messages: [...state.messages, { id: turnId, role: 'assistant', parts: update([]) }] };
+    return { ...state, messages: [...state.messages, { id: turnId, role: 'assistant', parts: update([]), ...marks }] };
   }
   const messages = state.messages.slice();
-  messages[index] = { ...messages[index], parts: update(messages[index].parts) };
+  messages[index] = { ...messages[index], parts: update(messages[index].parts), ...marks };
   return { ...state, messages };
 }
 
-function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replacesAnalysis: boolean | undefined): ChatState {
+function applyEvent(
+  state: ChatState, turnId: string, event: Exclude<TurnEvent, { type: 'thinking' }>, replacesAnalysis: boolean | undefined,
+): ChatState {
   switch (event.type) {
     case 'status':
       return updateTurn(state, turnId, parts => [...withoutStatus(parts), { type: 'status', label: event.label }]);
@@ -112,7 +137,7 @@ function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replaces
       const settled = updateTurn(state, turnId, parts => withoutStatus(parts).map(part =>
         event.status === 'cancelled' && part.type === 'gate' && part.decision === undefined
           ? { ...part, decision: 'cancel' }
-          : part));
+          : part), event.status === 'cancelled' ? { cancelled: true } : undefined);
       return settled.turnId === undefined || settled.turnId === turnId
         ? { ...settled, turnId: undefined }
         : settled;
@@ -120,11 +145,11 @@ function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replaces
   }
 }
 
-function appendUserMessage(state: ChatState, text: string): ChatState {
+function appendUserMessage(state: ChatState, text: string, typed?: true): ChatState {
   return {
     ...state,
     nextLocalId: state.nextLocalId + 1,
-    messages: [...state.messages, { id: `local-${state.nextLocalId}`, role: 'user', parts: [{ type: 'text', text }] }],
+    messages: [...state.messages, { id: `local-${state.nextLocalId}`, role: 'user', parts: [{ type: 'text', text }], ...(typed && { typed }) }],
   };
 }
 
@@ -132,11 +157,16 @@ function appendUserMessage(state: ChatState, text: string): ChatState {
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case 'send':
-      return appendUserMessage(state, action.text);
+      return appendUserMessage(state, action.text, true);
     case 'clear-followups':
       return { ...state, followups: [] };
-    case 'host-event':
-      return applyEvent(state, action.turnId, action.event, action.replacesAnalysis);
+    case 'host-event': {
+      const { event, at } = action;
+      // A thinking signal is no content: it creates no message.
+      if (event.type === 'thinking') return { ...state, thinkingAt: at };
+      const next = { ...applyEvent(state, action.turnId, event, action.replacesAnalysis), thinkingAt: undefined };
+      return event.type === 'gate' ? { ...next, waitingSince: state.waitingSince ?? at } : next;
+    }
     case 'host-state':
       return {
         ...(action.acceptedFollowup === undefined ? state : appendUserMessage(state, action.acceptedFollowup)),
@@ -146,6 +176,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         models: action.models,
         selectedModelId: action.selectedModelId,
         turnId: action.turnId,
+        ...(action.turnId !== state.turnId && { startedAt: action.at, waitingSince: undefined, thinkingAt: undefined }),
         followups: action.followups,
         ready: true,
       };
@@ -160,9 +191,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           parts: [{ type: 'text', text: m.text }],
         })),
       };
-    case 'gate-decided':
+    case 'gate-decided': {
       if (!state.messages.some(m => m.id === action.turnId)) return state;
-      return updateTurn(state, action.turnId, parts => parts.map(part =>
+      const decided = updateTurn(state, action.turnId, parts => parts.map(part =>
         part.type === 'gate' && part.gateId === action.gateId ? { ...part, decision: action.decision } : part));
+      const { startedAt, waitingSince } = state;
+      if (startedAt === undefined || waitingSince === undefined) return decided;
+      return { ...decided, startedAt: startedAt + action.at - waitingSince, waitingSince: undefined };
+    }
   }
 }

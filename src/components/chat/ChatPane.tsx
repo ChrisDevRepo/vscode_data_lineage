@@ -21,7 +21,7 @@ import { ChatContext, useChatContext } from './ChatContext';
 import { ChatThread } from './ChatThread';
 import { GateCard, GATE_TOOL, type GateArgs } from './GateCard';
 import { NoticePart, StatusPart } from './StatusPart';
-import type { ChatMessage, ChatPart, ChatState } from './chatStore';
+import { retryOffer, type ChatMessage, type ChatPart, type ChatState } from './chatStore';
 import { useChat } from './useChat';
 import { Tooltip } from '../ui/Tooltip';
 
@@ -78,7 +78,7 @@ export function toContent(parts: readonly ChatPart[], turnId: string): Exclude<T
 
 /**
  * Maps a store message to the library's message shape; an error part becomes the message's error
- * status.
+ * status, a stopped turn its cancelled status.
  * @internal
  */
 export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
@@ -87,7 +87,8 @@ export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
     id: message.id,
     role: message.role,
     content: toContent(message.parts, message.id),
-    ...(error?.type === 'error' ? { status: { type: 'incomplete', reason: 'error', error: error.message } } : {}),
+    ...(error?.type === 'error' ? { status: { type: 'incomplete', reason: 'error', error: error.message } }
+      : message.cancelled ? { status: { type: 'incomplete', reason: 'cancelled' } } : {}),
   };
 }
 
@@ -260,6 +261,11 @@ export default function ChatPane({ onCollapse }: { onCollapse?: () => void } = {
     convertMessage: toThreadMessage,
     onNew: async (message) => { actions.send(textOf(message)); },
     onCancel: async () => { actions.cancel(); },
+    // Try again, offered on the last answer only: the same question as a new turn.
+    onReload: async () => {
+      const retry = retryOffer(state);
+      if (retry) actions.send(retry.text);
+    },
   });
   return (
     <ChatContext.Provider value={chat}>

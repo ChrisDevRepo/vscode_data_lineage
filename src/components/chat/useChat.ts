@@ -30,10 +30,10 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
     const unsubscribe = subscribeMainView(host, msg => {
       switch (msg.type) {
         case 'chat.event':
-          dispatch({ type: 'host-event', turnId: msg.turnId, event: msg.event, replacesAnalysis: msg.replacesAnalysis });
+          dispatch({ type: 'host-event', turnId: msg.turnId, event: msg.event, replacesAnalysis: msg.replacesAnalysis, at: Date.now() });
           break;
         case 'chat.state':
-          dispatch({ ...msg, type: 'host-state' });
+          dispatch({ ...msg, type: 'host-state', at: Date.now() });
           break;
         case 'chat.history':
           dispatch({ type: 'host-history', messages: msg.messages });
@@ -60,7 +60,7 @@ export function useChat(): { state: ChatState; actions: ChatActions } {
     if (turnId !== undefined) host.post({ type: 'chat.cancel', turnId });
   }, [host, turnId]);
   const decideGate = useCallback<ChatActions['decideGate']>((gateTurnId, gateId, decision, text) => {
-    dispatch({ type: 'gate-decided', turnId: gateTurnId, gateId, decision });
+    dispatch({ type: 'gate-decided', turnId: gateTurnId, gateId, decision, at: Date.now() });
     host.post({ type: 'chat.gate', turnId: gateTurnId, gateId, decision, ...(text ? { text } : {}) });
   }, [host]);
   const newChat = useCallback(() => {

@@ -97,6 +97,8 @@ export class AgentRuntime {
    */
   private readonly settleRunningNodes: () => Promise<void>;
   private readonly pendingGates = new Map<string, (d: GateDecision) => void>();
+  /** The `/trace` question open when the turn started; the graph takes it from the session. */
+  private openTrace: AiSession['openTrace'] = null;
 
   constructor(deps: AgentRuntimeDeps) {
     this.segment = deps.segment;
@@ -141,6 +143,7 @@ export class AgentRuntime {
     prompt: string, executionTrigger: 'free_text' | DiscoveryFollowupTrigger = 'free_text',
   ): Promise<TurnResultStatus | PausedTurn> {
     const session = this.getSession();
+    this.openTrace = session.openTrace;
     const config = {
       configurable: { thread_id: this.threadId },
       callbacks: [],
@@ -259,6 +262,8 @@ export class AgentRuntime {
     if (status === 'cancelled' || status === 'error') {
       const sess = this.getSession();
       if (sess.phase.kind === 'exploring') sess.cancelPendingExploration();
+      // The turn did not finish, so the same text is still read as the answer.
+      if (this.openTrace) sess.openTrace = this.openTrace;
     }
     if (sinkFailure) throw sinkFailure.cause;
     return status;

@@ -423,6 +423,7 @@ export class ChatController {
         signal: turn.abort.signal,
         requestId,
         logger: turnLogger,
+        onThinking: () => { sink.thinking(); },
         wireLog: trace && ((record) => { void trace.write(record).catch(() => {}); }),
         traceVerbose: trace?.isVerbose(),
         budget: calibrateTurnBudget(entry.maxInputTokens, { ...this.deps.turnSettings(), tokenMargin: this.tokenMargin(entry.id), settingName: this.deps.settingName }),

@@ -17,6 +17,7 @@ import {
   CopyIcon,
   DownloadIcon,
   MoreHorizontalIcon,
+  RotateCwIcon,
   SquareIcon,
 } from 'lucide-react';
 import { TooltipIconButton } from './vendor/components/assistant-ui/elements/tooltip-icon-button';
@@ -25,7 +26,8 @@ import { cn } from './vendor/lib/utils';
 import { ChatMarkdown } from '../markdown/ChatMarkdown';
 import { useChatContext } from './ChatContext';
 import { ChatFollowups } from './ChatFollowups';
-import { awaitingApproval } from './chatStore';
+import { TurnActivity } from './StatusPart';
+import { awaitingApproval, retryOffer } from './chatStore';
 
 const ungroupedParts = groupPartByType({});
 
@@ -76,6 +78,7 @@ export function ChatThread({ children }: PropsWithChildren) {
               </TooltipIconButton>
             </ThreadPrimitive.ScrollToBottom>
             <ChatFollowups />
+            <TurnActivity />
             <ChatComposer>{children}</ChatComposer>
           </ThreadPrimitive.ViewportFooter>
         </div>
@@ -207,6 +210,8 @@ function MessageError() {
 }
 
 function AssistantActions() {
+  const { state } = useChatContext();
+  const offersRetry = useAuiState(s => s.message.id) === retryOffer(state)?.answerId;
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
@@ -223,6 +228,16 @@ function AssistantActions() {
           </AuiIf>
         </TooltipIconButton>
       </ActionBarPrimitive.Copy>
+      {offersRetry && (
+        // Disabled during a turn, while the chat loads and without a model: it could only fail.
+        <AuiIf condition={s => !s.thread.isDisabled}>
+          <ActionBarPrimitive.Reload asChild>
+            <TooltipIconButton tooltip="Try again">
+              <RotateCwIcon />
+            </TooltipIconButton>
+          </ActionBarPrimitive.Reload>
+        </AuiIf>
+      )}
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
           <TooltipIconButton tooltip="More" className="data-[state=open]:bg-accent">

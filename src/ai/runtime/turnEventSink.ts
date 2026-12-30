@@ -60,6 +60,11 @@ export class TurnEventSink {
     return this.emit({ type: 'text', delta });
   }
 
+  /** Emits the model's thinking signal unless the turn is closed. */
+  public thinking(): boolean {
+    return this.emit({ type: 'thinking' });
+  }
+
   /** Emits a consent gate unless the turn is closed. */
   public gate(gate: GateEvent): boolean {
     return this.emit({ type: 'gate', ...gate });

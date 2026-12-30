@@ -287,9 +287,19 @@ interface VscodeLmCallOptions extends BaseChatModelCallOptions {
 }
 
 /**
+ * VS Code's proposed thinking part, known by its shape: a `value` of text or text pieces on a part
+ * that is not a text part (checked first). The one that only marks the end of reasoning is none.
+ */
+function isThinking(part: unknown): boolean {
+  if (!isRecord(part) || (typeof part.value !== 'string' && !Array.isArray(part.value))) return false;
+  return !(isRecord(part.metadata) && part.metadata.vscode_reasoning_done);
+}
+
+/**
  * A `vscode.lm` model as a LangChain chat model. The reply streams as text chunks and whole tool
  * calls, then one final chunk carrying the last readable usage part, and a `finish_reason` only
- * when a usage part arrived. Failures are {@link ModelPortError}s.
+ * when a usage part arrived. A thinking part is no chunk of the reply: callbacks are told of it
+ * with an empty `reasoning` block, never its text. Failures are {@link ModelPortError}s.
  * @internal
  */
 export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
@@ -319,7 +329,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
   public override async *_streamResponseChunks(
     messages: BaseMessage[],
     options: this['ParsedCallOptions'],
-    _runManager?: CallbackManagerForLLMRun,
+    runManager?: CallbackManagerForLLMRun,
   ): AsyncGenerator<ChatGenerationChunk> {
     const { signal, tools = [] } = options;
     const cancellation = new vscode.CancellationTokenSource();
@@ -373,6 +383,9 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
         } else if (isRecord(part) && part.mimeType === 'usage') {
           ended = true;
           usage = parseUsageData(part.data) ?? usage;
+        } else if (isThinking(part)) {
+          const signalled = chunk(new AIMessageChunk({ content: [{ type: 'reasoning', reasoning: '' }] }));
+          await runManager?.handleLLMNewToken('', undefined, undefined, undefined, undefined, { chunk: signalled });
         }
       }
       if (signal?.aborted) throw cancelledError();

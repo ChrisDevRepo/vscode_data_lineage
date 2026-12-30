@@ -33,6 +33,8 @@ const TurnEventSchema = z.discriminatedUnion('type', [
     label: z.string(),
   }),
   z.object({ type: z.literal('text'), delta: z.string() }),
+  /** The model reports that it is thinking; no reasoning text goes with it. */
+  z.object({ type: z.literal('thinking') }),
   z.object({
     type: z.literal('gate'),
     gateId: z.string(),
