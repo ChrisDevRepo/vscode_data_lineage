@@ -18,7 +18,6 @@
 - AI analysis: column traces, questions mixed up between chats or projects.
 - Database: import checks, paused Azure SQL databases, connecting again after a failed sign-in. Errors show the original text and who sent it.
 - GUI: bookmarks, loading and cancelling, contrast, accessibility.
-- AI chat: models of a VS Code provider that starts slowly appear without reloading the window.
 
 ### Dependencies
 - Security updates: dompurify, tedious.
