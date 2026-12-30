@@ -88,7 +88,7 @@ export function linksOf(model: DatabaseModel): string[] {
 export const bracket = (name: string) => name.split('.').map(part => `[${part}]`).join('.');
 const CATALOG = ([
   ['table', 'dbo.T1 dbo.T2 dbo.S1 dbo.S2 dbo.S3 dbo.D dbo.N1 dbo.N2 s.b model.Customer'],
-  ['function', 'dbo.fn dbo.ag'],
+  ['function', 'dbo.fn dbo.fnN dbo.ag'],
   ['procedure', 'dbo.P1 dbo.uspA'],
 ] as const).flatMap(([type, names]) => names.split(' ').map(name => ({ fullName: bracket(name), type })));
 

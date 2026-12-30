@@ -199,12 +199,10 @@ describe('a write through a CTE or derived table that joins goes to the table of
   ])('no write link: %s', expectLinks);
 });
 
-describe('OPENROWSET(BULK ..), OPENXML and words that name no table', () => {
+describe('OPENROWSET(BULK ..) and words that name no table', () => {
   it.each<Row>([
     ['one file in parentheses', "SELECT * FROM OPENROWSET(BULK ('https://x/a.parquet'), FORMAT = 'PARQUET') r", 'https://x/a.parquet>p'],
     ['a list of files', "SELECT * FROM OPENROWSET(BULK ('a.csv', 'b.csv'), FORMAT = 'CSV') r", 'a.csv>p b.csv>p'],
-    // the table only lends its columns and supplies no rows
-    ['OPENXML .. WITH a table', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.S1", ''],
     ['the queue of RECEIVE, first in the body', 'RECEIVE TOP (1) message_body FROM S1', ''],
     ['the queue of RECEIVE behind a statement, INTO a variable', 'SELECT a FROM dbo.S2; RECEIVE a FROM S1 INTO @t; INSERT INTO dbo.T1 SELECT * FROM @t JOIN dbo.S3 ON 1 = 1', 'p>t1 s2>p s3>p'],
     ['the queue of RECEIVE in WAITFOR and behind BEGIN', 'BEGIN RECEIVE dbo.fn(a) FROM S1 END; WAITFOR (RECEIVE * FROM S2), TIMEOUT 1', 'fn>p'],

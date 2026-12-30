@@ -490,14 +490,27 @@ const KEPT: Row[] = [
   ['SET IDENTITY_INSERT around an INSERT', 'SET IDENTITY_INSERT dbo.T1 ON INSERT dbo.T1 (a) SELECT a FROM dbo.S1 SET IDENTITY_INSERT dbo.T1 OFF', 'p>t1 s1>p', 'S1 T1'],
   ['SET IDENTITY_INSERT of a table also read', 'SET IDENTITY_INSERT dbo.T1 ON; SELECT a FROM dbo.T1', 't1>p', 'T1'],
   ['CREATE TABLE and INSERT', 'CREATE TABLE dbo.T1 (a int); INSERT dbo.T1 VALUES (1)', 'p>t1', 'T1'],
-  ['OPENXML WITH a table that gives the columns', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.T1", '', 'T1'],
-  ['a table behind OPENXML WITH a table', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.T1 x, dbo.S1 s", 's1>p', 'S1 T1'],
   ['OPENXML WITH a column list', "SELECT * FROM OPENXML(@h, '/r', 1) WITH (a int) x JOIN dbo.S1 s ON s.a = x.a", 's1>p', 'S1'],
   ['a listed table the SQL does not name', 'SELECT 1', 't1>p', 'T1'],
 ];
 
 /** Statements, names and clauses as SQL Server writes them. */
 const FORMS: Row[] = [
+  // SQL Server 2025 reports the table that gives the columns as selected.
+  ['OPENXML WITH a table that gives the columns', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.T1", 't1>p', 'T1'],
+  ['a table behind OPENXML WITH a table', "SELECT * FROM OPENXML(@h, '/r', 1) WITH dbo.T1 x, dbo.S1 s", 's1>p t1>p', 'S1 T1'],
+  ['OPENXML WITH a table named like a CTE', "WITH T1 AS (SELECT a FROM dbo.S1) SELECT * FROM OPENXML(@h, '/r') WITH T1", 's1>p t1>p'],
+  ['INSERT OVER', 'INSERT OVER dbo.T1 DEFAULT VALUES', 'p>t1'],
+  ['INSERT OVER with a column list', 'INSERT OVER dbo.T1 (a) SELECT a FROM dbo.S1', 'p>t1 s1>p'],
+  ['INSERT TOP OVER', 'INSERT TOP (1) OVER dbo.T1 (a) SELECT a FROM dbo.S1', 'p>t1 s1>p'],
+  ['UPDATETEXT WITH LOG from another table', 'UPDATETEXT dbo.T1.a @p 0 0 WITH LOG dbo.S1.a @q', 'p>t1 s1>p'],
+  ['UPDATETEXT WITH LOG from a name with an empty first part', 'UPDATETEXT dbo.T1.a @p 0 0 WITH LOG .dbo.S1.a @q', 'p>t1 s1>p'],
+  ['a function in the options of ALTER TABLE', 'ALTER TABLE dbo.T1 SET (REMOTE_DATA_ARCHIVE = ON (FILTER_PREDICATE = dbo.fn(a), MIGRATION_STATE = OUTBOUND))', ''],
+  ['a function behind the options of ALTER TABLE', 'ALTER TABLE dbo.T1 SET (REMOTE_DATA_ARCHIVE = ON (FILTER_PREDICATE = dbo.fn(a))); SELECT dbo.fn(a) FROM dbo.S1', 'fn>p s1>p'],
+  ['a method of a type property', 'SELECT [udt]::dbo.fn(1) FROM dbo.S1', 's1>p'],
+  ['a method behind a property of a call', 'SELECT dbo.fnN(1).dbo.fn(2) FROM dbo.S1', 'fnn>p s1>p'],
+  ['a method behind a property of a query', 'SELECT (SELECT a FROM dbo.S1).dbo.fn(1)', 's1>p'],
+  ['a method behind a property of a variable', 'SELECT @g.dbo.fn(1) FROM dbo.S1', 's1>p'],
   ['a schema named like a system database', 'SELECT * FROM model.Customer', 'model.customer>p'],
   ['db..T of another database, whose schema would be a guess', 'INSERT INTO Db1..Gone (a) SELECT a FROM dbo.S1', 's1>p'],
   ['VECTOR_SEARCH', "SELECT * FROM VECTOR_SEARCH(TABLE = dbo.S1 AS t, COLUMN = v, SIMILAR_TO = @q, METRIC = 'cosine', TOP_N = 5) AS s", 's1>p'],

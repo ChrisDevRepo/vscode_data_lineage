@@ -94,6 +94,8 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
   const goesOn = (at: number, word: string): boolean => {
     const behind = key(at - 1);
     if (GOES_ON.some(([w, b, verb]) => w.test(word) && b.test(behind) && (!verb || verb.test(current.verb)))) return true;
+    // `ALTER TABLE T SET (..)`
+    if (word === 'SET' && key(at + 1) === '(') return true;
     if (word === 'IF' && current.verb === 'DROP') return key(at + 1) === 'EXISTS' && key(at + 2) !== '(';
     if (word !== 'WITH') return false;
     // `TOP (1) WITH TIES`
@@ -116,7 +118,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
         if (main) Object.assign(current, { verb: 'SELECT', at });
         else if (current.verb === 'INSERT' && selects > 0) froms = selects = 0;
         else if (!cases && (prev === ')' || NO_DATA.has(current.verb) || /^(NULL|ASC|DESC)$/.test(prev)
-          || tokens[at - 1]?.text.startsWith('@') || current.verb === 'SELECT' && key(at - 2) === 'AS'
+          || tokens[at - 1]?.text.startsWith('@') || current.verb === 'SELECT' && current.at < at - 2 && key(at - 2) === 'AS'
           || tokens[at - 1]?.kind === 'number' || tokens[at - 1]?.kind === 'string')) end(at);
       }
       at = close.get(at) ?? at;

@@ -16,6 +16,8 @@ export interface SqlToken {
   /** Decoded name parts; an omitted part (`db..T`) is empty, a variable is `VARIABLE`. */
   parts: readonly string[];
   text: string;
+  /** A period stands in front of it. */
+  period?: boolean;
 }
 
 // A closing delimiter that is doubled is an escape, so it never ends the quoted text.
@@ -131,7 +133,7 @@ export function tokenizeSql(sql: string): SqlToken[] {
     }
     // No name stands before this period: `.dbo.T` omits the database, `.T` the schema too.
     // The empty schema stays, as `.T` is no CTE and no alias.
-    if (token.key !== '.') tokens.push(omitted && token.parts.length === 1 ? { ...token, parts: ['', ...token.parts] } : token);
+    if (token.key !== '.') tokens.push(omitted ? { ...token, period: true, parts: token.parts.length === 1 ? ['', ...token.parts] : token.parts } : token);
     omitted = token.key === '.';
   }
   return tokens;
