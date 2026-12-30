@@ -310,6 +310,20 @@ describe('a call in three parts is a method of a column in sight, else a functio
   ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
 });
 
+describe('a name that ends in Pivot is an alias, and so is the keyword in delimiters', () => {
+  it.each([
+    ['WITH q AS (SELECT k1 FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT x.c, t.b) MyPivot(k1, k2)) UPDATE q SET k1 = 1;', 's < s t'],
+    ['WITH q AS (SELECT k1 FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT x.c, t.b) MyPivot(k2, k1)) UPDATE q SET k1 = 1;', 't < s t'],
+    ['WITH q AS (SELECT k1 FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT x.c, t.b) AS MyUnpivot(k2, k1)) UPDATE q SET k1 = 1;', 't < s t'],
+    ['WITH q AS (SELECT b FROM dbo.S x JOIN dbo.T RowPivot (NOLOCK) ON 1=1) UPDATE q SET b = 1;', 't < s t'],
+    ['WITH q AS (SELECT * FROM (SELECT id, a, b FROM dbo.T) TPivot (i, j, l) JOIN dbo.S ON sid = i) UPDATE q SET l = 1;', 't < s t'],
+    ['WITH q AS (SELECT * FROM dbo.S x CROSS APPLY (SELECT x.c, x.g, x.sid) MyPivot(k1, k2, k3) JOIN dbo.T ON 1=1) UPDATE q SET k1 = 1;', 's < s t'],
+    ['WITH q AS (SELECT k1 FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT x.c, t.b) [Pivot](k2, k1)) UPDATE q SET k1 = 1;', 't < s t'],
+    ['WITH q AS (SELECT k1 FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT x.c, t.b) "UNPIVOT"(k2, k1)) UPDATE q SET k1 = 1;', 't < s t'],
+    ['WITH q AS (SELECT b FROM dbo.S x JOIN dbo.T [PIVOT] WITH (NOLOCK) ON 1=1) UPDATE q SET b = 1;', 't < s t'],
+  ])('%s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
+});
+
 it('reads many of these forms in one statement in linear time', () => {
   const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: (parts: readonly string[]) => /^X/.test(parts.at(-1)!),
     columns: (parts: readonly string[]) => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns };

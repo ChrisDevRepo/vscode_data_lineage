@@ -826,7 +826,7 @@ class SqlReader {
         || (word === 'WINDOW' && this.key(at + 2) === 'AS' && this.key(at + 3) === '(')))) return at;
       if (word === '(') {
         let input = own;
-        if (/PIVOT$/.test(this.key(at - 1))) {
+        if (/^(UN)?PIVOT$/.test(this.key(at - 1))) {
           const { members } = own, { start, outer } = operands.at(-1)!;
           input = { members, start, end: members.length, outer };
           member = this.readPivot(at, input);
