@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.3.0] - 2026-12-29
+## [1.3.0] - 2026-12-30
 
 ### Added
 - AI chat panel in the graph view: use your GitHub Copilot subscription there. It replaces `@lineage` and the `#lineage` tools, which are removed because Microsoft deprecated chat participants.
@@ -10,10 +10,11 @@
 ### Changed
 - Improved SQL parsing and redesigned custom parse rules (see `docs/PARSE_RULES.md`).
 - The templates for AI output, DMV queries and parse rules have changed. If you use customized templates, please update them.
+- AI reports: each chapter opens with its finding, switches are shown as tables or lists, and SQL excerpts are introduced.
 - GUI adjustments across the graph, Detail Search and Draw.io export.
 
 ### Fixed
-- Lineage: optimized engine for more precise lineage results.
+- Lineage: optimized engine for more precise lineage results, also for changes through `APPLY`, `UNION`, `MERGE` and CTEs.
 - AI analysis: column traces, questions mixed up between chats or projects.
 - Database: import checks, paused Azure SQL databases, connecting again after a failed sign-in. Errors show the original text and who sent it.
 - GUI: bookmarks, loading and cancelling, contrast, accessibility.
