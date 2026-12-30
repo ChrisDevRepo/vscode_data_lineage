@@ -473,7 +473,7 @@ class SqlReader {
     // The value and its open parentheses: what a name sees there, whether it stands in a query and
     // whether in its table list.
     const open: { end?: number; sources?: Sources; query?: boolean; listing?: boolean }[] = [{ sources }];
-    // Behind `TOP (1)`, `AT TIME ZONE`, `{fn` and `TRIM(BOTH` a value starts.
+    // Behind `SELECT TOP (1)`, `AT TIME ZONE`, `{fn` and `TRIM(BOTH` a value starts.
     let start = -1;
     at += this.compound(at) ? 3 : 2;
     // `@v = field += 1` also takes the old value of the field.
@@ -493,12 +493,12 @@ class SqlReader {
         // In Fabric the tables can stand first: `(FROM dbo.T SELECT a)`.
         Object.assign(inside, { query: true, listing: word === 'FROM' }, own && { sources: own });
         if (inside.listing) at = this.behindTableName(at);
+        else if (word === 'SELECT') start = at = this.selectList(at) - 1;
       } else if (inside.listing && (word === ',' || word === 'JOIN')) at = this.behindTableName(at);
       else if (inside.query && CONDITION.test(word)) {
         const stop = word === 'ON' ? BEHIND_ON : BEHIND_WHERE;
         while (at + 1 < end && !stop.test(this.key(at + 1))) at = this.behind(at + 1) - 1;
-      } else if (word === 'TOP') start = at = this.behindTop(at) - 1;
-      else if (word === 'TIME' && this.key(at + 1) === 'ZONE') start = ++at;
+      } else if (word === 'TIME' && this.key(at + 1) === 'ZONE') start = ++at;
       else if (word === 'NEXT' && this.key(at + 1) === 'VALUE') at += 3;
       else if (this.key(at - 2) === 'TRIM' && /^(BOTH|LEADING|TRAILING)$/.test(word) && this.key(at + 1) !== 'FROM') start = at;
       else if (this.isOperand(at, start)) {
@@ -530,7 +530,7 @@ class SqlReader {
     // `{d '2026-01-01'}` and `geometry::Parse(..)` start with a word of their own.
     if (!name || name[0] === VARIABLE || next?.kind === 'string' || (next?.key === ':' && this.key(at + 2) === ':')) return false;
     // `SELECT label = value`
-    if (next?.key === '=' && (at === start + 1 || /^(SELECT|,)$/.test(before.key))) return false;
+    if (next?.key === '=' && (at === start + 1 || before.key === ',')) return false;
     return at === start + 1 || (!this.nameAt(at - 1) && !/^(string|number)$/.test(before.kind)
       && !/^(\)|AS|END|NULL|COLLATE|FOR|ON|OVER)$/.test(before.key) && !(before.key === '(' && TAKES_WORD.test(this.key(at - 2))));
   }
@@ -552,8 +552,10 @@ class SqlReader {
     return known ?? entries(own).every(member => member === target || this.hasColumn(member, ref[0]) === false);
   }
 
-  /** Behind `TOP (1) PERCENT WITH TIES`. */
-  private behindTop(at: number): number {
+  /** The first entry behind the `SELECT` at `at`: behind `DISTINCT TOP (1) PERCENT WITH TIES`. */
+  private selectList(at: number): number {
+    if (/^(ALL|DISTINCT)$/.test(this.key(++at))) at++;
+    if (this.key(at) !== 'TOP') return at;
     at = this.behind(at + 1);
     if (this.key(at) === 'PERCENT') at++;
     return this.key(at) === 'WITH' ? at + 2 : at;
@@ -932,15 +934,15 @@ class SqlReader {
       if (start >= end) outputs.push({ star: true });
     }
     // The first row of `VALUES (..), (..)` has a value for every column.
-    if (this.key(start) === 'VALUES') end = this.close.get(++start)!;
-    else if (this.key(start) !== 'SELECT') {
+    if (this.key(start) === 'VALUES') {
+      end = this.close.get(start + 1)!;
+      start += 2;
+    } else if (this.key(start) === 'SELECT') start = this.selectList(start);
+    else {
       // `(UPDATE .. OUTPUT ..) d` gives columns of its own.
       outputs.push({ star: true });
       return outputs;
     }
-    start++;
-    if (/^(ALL|DISTINCT)$/.test(this.key(start))) start++;
-    if (this.key(start) === 'TOP') start = this.behindTop(start);
     for (let at = start; at <= end; at = this.behind(at)) {
       const key = this.key(at), ends = at === end || key === 'FROM' || CONDITION.test(key) || SET_OPERATOR.test(key);
       if (key !== ',' && !ends) continue;

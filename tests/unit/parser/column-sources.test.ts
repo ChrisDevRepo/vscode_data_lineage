@@ -324,6 +324,25 @@ describe('a name that ends in Pivot is an alias, and so is the keyword in delimi
   ])('%s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
 });
 
+describe('the first entry behind DISTINCT, ALL and TOP can start with its label', () => {
+  it.each([
+    ['TOP 1 b FROM (SELECT DISTINCT b = sid, c FROM dbo.S) q', 's'],
+    ['TOP 1 b FROM (SELECT ALL b = 1) q', ''],
+    ['DISTINCT b = 5', ''],
+    ['ALL b = sid FROM dbo.S WHERE sid = 201', 's'],
+    ['DISTINCT/**/[b]/*x*/=/**/sid FROM dbo.S WHERE sid = 201', 's'],
+    ['TOP 1 b FROM (SELECT TOP 1 b = sid FROM dbo.S) q', 's'],
+    ['TOP 1 b FROM (SELECT TOP (1) PERCENT b = sid FROM dbo.S) q', 's'],
+    ['TOP 1 b FROM (SELECT DISTINCT TOP 50 PERCENT WITH TIES b = sid, c FROM dbo.S ORDER BY c) q', 's'],
+    ['TOP 1 b FROM (SELECT ALL TOP (1) WITH TIES b = sid, c FROM dbo.S ORDER BY c) q', 's'],
+    ['DISTINCT sid = b FROM dbo.S', 's t'],
+    ['DISTINCT b', 't'],
+    ['DISTINCT TOP 1 b FROM dbo.S', 's t'],
+    ['TOP 1 q FROM (SELECT DISTINCT q = b, c FROM dbo.S) z', 's t'],
+  ])('SELECT %s', async (value, reads) =>
+    expect(await flow(`UPDATE dbo.T SET @v = (SELECT ${value}), a = 1;`)).toBe(`t < ${reads}`));
+});
+
 it('reads many of these forms in one statement in linear time', () => {
   const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: (parts: readonly string[]) => /^X/.test(parts.at(-1)!),
     columns: (parts: readonly string[]) => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns };
