@@ -10,7 +10,9 @@ import { lineageOf, load, type SourceObject } from '../helpers/loadPaths';
 const OBJECTS: SourceObject[] = [
   { name: 'dbo.T', columns: ['id', 'a', 'b', 'd'] }, { name: 'dbo.S', columns: ['sid', 'c', 'g'] },
   { name: 'dbo.U', columns: ['uid', 'k', 'v'] }, { name: 'dbo.R', columns: ['rid', 'x', 'y'] },
-  { name: 'dbo.W', columns: ['wid', 'b', 'm'] }, { name: 'dbo.N' }, { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
+  { name: 'dbo.W', columns: ['wid', 'b', 'm'] }, { name: 'dbo.N' },
+  { name: 'dbo.Xa', columns: ['aid', 'xa:xml'] }, { name: 'dbo.Xb', columns: ['bid', 'xb:xml'] }, { name: 'dbo.Sp', columns: ['id', 's1', 's2', 'cs:xml'] },
+  { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
 ];
 
 /** `t < s u`: the procedure changes T and reads S and U. */
@@ -220,6 +222,7 @@ describe('a set operator, DISTINCT and GROUP BY keep the names and pass on an ou
     ['WITH q AS (SELECT z.b FROM dbo.T t CROSS APPLY (SELECT DISTINCT b, k FROM dbo.U) z) UPDATE q SET b = 1;', 't < t u'],
     ['WITH q AS (SELECT z.b FROM dbo.S x, dbo.T t CROSS APPLY (SELECT DISTINCT b, k FROM dbo.U) z) UPDATE q SET b = 1;', 't < s t u'],
     ['WITH q AS (SELECT z.k FROM dbo.S x, dbo.T t CROSS APPLY (SELECT DISTINCT b AS k FROM dbo.N) z) UPDATE q SET k = 1;', 't < n s t'],
+    ['WITH q AS (SELECT z.k FROM dbo.T t CROSS APPLY (SELECT i.id AS k FROM (SELECT t.*, p.* FROM (SELECT 1 AS v, 2 AS g) s UNPIVOT (x FOR y IN (v, g)) p INTERSECT SELECT NULL, NULL, NULL, NULL, NULL, NULL) i) z) UPDATE q SET k = 1;', 't < t'],
     // SQL Server rejects the rest: UNION takes no change, the others none to their own tables.
     ['WITH q AS (SELECT z.k FROM dbo.S x, dbo.T t CROSS APPLY (SELECT t.b AS k UNION ALL SELECT 1) z) UPDATE q SET k = 1;', ' < s t'],
     ['WITH q AS (SELECT b FROM dbo.T EXCEPT SELECT uid FROM dbo.U) UPDATE q SET b = 1;', ' < t u'],
@@ -233,8 +236,38 @@ describe('a set operator, DISTINCT and GROUP BY keep the names and pass on an ou
   ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
 });
 
+describe('a column list proves how many columns a `*` over an xml column gives', () => {
+  it.each([
+    ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p3 = NULL;', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p1 = NULL;', 'xa < xa xb'],
+    ['WITH q (p1,p2,p3,p4,p5) AS (SELECT a.*, U.uid, x.* FROM dbo.Xa a, dbo.U, dbo.Xb x) UPDATE q SET p3 = NULL;', 'u < u xa xb'],
+    ['WITH b AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x), q (p1,p2,p3,p4) AS (SELECT * FROM b) UPDATE q SET p3 = 1;', 'xb < xa xb'],
+    ['UPDATE d SET p3 = 1 FROM (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) d (p1,p2,p3,p4);', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT*FROM dbo.Xa/**/,/**/dbo.Xb) UPDATE q SET p3 = NULL;', 'xb < xa xb'],
+    ['with[q](P1,[p2],"p3",p4)as(select A.*,x.*from dbo.xa a,dbo.XB x)update Q set[P3]=null;', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT x.*, a.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p3 = NULL;', 'xa < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT * FROM dbo.Xa a CROSS JOIN dbo.Xb x) UPDATE q SET p2 = NULL;', 'xa < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) INSERT q (p3) VALUES (1);', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) MERGE q USING dbo.U ON 1=1 WHEN MATCHED THEN UPDATE SET p3 = 1;', 'xb < u xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) MERGE q USING dbo.U ON 1=0 WHEN NOT MATCHED THEN INSERT (p1) VALUES (1);', 'xa < u xa xb'],
+    ['UPDATE d SET d.p3 = 1 FROM (SELECT*FROM(SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x)i(a1,a2,a3,a4))d(p1,p2,p3,p4);', 'xb < xa xb'],
+    ['WITH b(a1,a2,a3,a4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x), q (p1,p2,p3,p4) AS (SELECT b.* FROM b) UPDATE q SET p1 = 1;', 'xa < xa xb'],
+    ['WITH q (p1,p2,p3,p4,p5) AS (SELECT 1, a.*, x.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p4 = 1;', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4,p5,p6,p7,p8) AS (SELECT * FROM dbo.Xa a, dbo.T t, dbo.Xb x) UPDATE q SET p4 = 1;', 't < t xa xb'],
+    ['WITH q (p1,p2,p3,p4,p5) AS (SELECT p.*, x.* FROM dbo.Xb x, dbo.S PIVOT (MAX(c) FOR g IN ([1],[2])) p) UPDATE q SET p4 = 1;', 'xb < s xb'],
+    ['WITH q (p1,p2,p3,p4,p5) AS (SELECT a.*, z.*, x.* FROM dbo.Xa a CROSS JOIN dbo.Xb x CROSS APPLY (SELECT a.aid AS m EXCEPT SELECT 1) z) UPDATE q SET p3 = 1;', 'xa < xa xb'],
+    ['WITH q (p1,p2,p3,p4) AS (SELECT TOP 5 WITH TIES a.*, x.* FROM dbo.Xa a, dbo.Xb x ORDER BY a.aid) UPDATE q SET p4 = NULL;', 'xb < xa xb'],
+    ['WITH q (p1,p2,p3,p4,p5,p6) AS (SELECT a.*, x.*, a2.* FROM dbo.Xa a, dbo.Xb x, dbo.Xa a2) UPDATE q SET p3 = 1;', 'xb < xa xb'],
+    ['WITH q (p0,p1,p2,p3,p4) AS (SELECT t.a, h.*, n.* FROM dbo.T t, dbo.Sp h, dbo.N n) UPDATE q SET p0 = NULL;', 't < n sp t'],
+    ['WITH q (p1,p2,p3,p4,p5) AS (SELECT z.*, T.d FROM (SELECT h.*, S.c, S.g FROM dbo.Sp h, dbo.S) z, dbo.T) UPDATE q SET p5 = NULL;', 't < s sp t'],
+    // The column set `cs` of Sp stands for `s1` and `s2` in a `*`, so no table is proved.
+    ['WITH q (p1,p2,p3,p4,p5,p6) AS (SELECT a.*, h.*, x.* FROM dbo.Xa a, dbo.Sp h, dbo.Xb x) UPDATE q SET p5 = NULL;', ' < sp xa xb'],
+    ['WITH q (n0,n1,n2,n3) AS (SELECT z.* FROM dbo.R r CROSS JOIN dbo.Sp p CROSS APPLY (SELECT p.*, r.x AS k0, r.y AS k1 FROM dbo.S) z) UPDATE q SET n1 = NULL;', ' < r s sp'],
+  ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
+});
+
 it('reads many of these forms in one statement in linear time', () => {
-  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: () => false,
+  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: (parts: readonly string[]) => /^X/.test(parts.at(-1)!),
     columns: (parts: readonly string[]) => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns };
   const each = (n: number, part: (i: number) => string, between = ' ') => Array.from({ length: n }, (_, i) => part(i)).join(between);
   const forms: ((n: number) => string)[] = [
@@ -244,6 +277,8 @@ it('reads many of these forms in one statement in linear time', () => {
       each(n, i => ` EXCEPT SELECT ${i}) z${i}`, '')}) z) UPDATE q SET k = 1`,
     n => `WITH q AS (SELECT z.k${n} FROM dbo.S x, dbo.T t CROSS APPLY (SELECT DISTINCT t.b AS k0) y ${
       each(n, i => `CROSS APPLY (SELECT k${i} AS k${i + 1} EXCEPT SELECT 1) z${i}`)} CROSS APPLY (SELECT k${n}) z) UPDATE q SET k${n} = 1`,
+    n => `WITH q (a, b) AS (${'SELECT *, * FROM ('.repeat(n)}SELECT c FROM dbo.S${each(n, i => `) z${i}`, '')}) UPDATE q SET b = 1`,
+    n => `WITH q (a, b, c, d) AS (${'SELECT * FROM ('.repeat(n)}SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x${each(n, i => `) z${i}`, '')}) UPDATE q SET c = 1`,
     n => `UPDATE dbo.T SET @v = (SELECT TOP 1 k${n} FROM (SELECT c AS k0 FROM dbo.S) z ${
       each(n, i => `CROSS APPLY (SELECT k${i} AS k${i + 1}, 1 AS v, 2 AS g) z${i} PIVOT (MAX(v) FOR g IN ([a${i}])) p${i}`)})`,
   ];

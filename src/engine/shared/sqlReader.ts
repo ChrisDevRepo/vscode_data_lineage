@@ -97,12 +97,23 @@ interface Operand {
 interface Query extends Sources {
   readOnly: boolean;
   union?: boolean;
+  /** Whether a column list shows that each `*` in it gives all columns the catalog has. */
+  exact?: boolean;
   from: number;
   outputs?: readonly Output[];
+  /** All its columns; `null` when one is unknown. */
+  columns?: Columns | null;
   /** The columns looked for behind a `*`: `true` for one it has, `false` for one it may have. */
   found?: Map<string, boolean>;
   /** The columns looked for and not found. */
   lacks?: Set<string>;
+}
+
+/** The columns of a source in their order, as far as they have a name. */
+interface Columns {
+  names: (string | undefined)[];
+  /** A table has an `xml` column, which can be a column set: its `*` leaves out others. */
+  xml: boolean;
 }
 
 /** A query with those whose `*` led to it. */
@@ -1085,23 +1096,42 @@ class SqlReader {
     return false;
   }
 
-  /** The columns of the member in their order, as far as they have a name, if all are known. */
-  private columnNames(member: Member): (string | undefined)[] | undefined {
-    const names: (string | undefined)[] = [];
-    const open: { member?: Member; label?: string; uses: readonly ReadonlySet<string>[] }[] = [{ member, uses: [] }];
-    for (let next = open.pop(); next; next = open.pop()) {
-      const { member: { parts, query } = {}, label, uses } = next;
-      if (parts && this.catalog?.hasXmlColumn(parts)) return;
-      const columns = !next.member ? [label] : query ? this.columnList(query) : this.columnsOf(next.member);
-      if (columns) names.push(...columns.filter(name => name === undefined || !uses.some(used => used.has(name))));
-      else if (!query) return;
-      else for (const output of [...this.outputs(query)].reverse()) {
-        if (!output.star) open.push({ label: output.label, uses });
-        else for (const each of this.starred(query, output).reverse()) open.push({ member: each, uses: output.uses ? [...uses, output.uses] : uses });
+  /** The columns of the member in their order, if all are known. */
+  private columnsIn(member: Member): Columns | undefined {
+    const open = [member];
+    for (let next = open.at(-1); next; next = open.at(-1)) {
+      this.steps++;
+      const { query } = next;
+      if (query && query.columns === undefined) {
+        // Unknown until those behind it are known, so a query that names itself stays unknown.
+        query.columns = null;
+        for (const output of this.outputs(query)) if (output.star) for (const each of this.starred(query, output)) open.push(each);
+        continue;
       }
-      if (open.length + names.length > 2 * MAX_COLUMNS) return;
+      open.pop();
+      if (query?.columns === null) query.columns = this.gathered(query);
     }
-    return names;
+    return this.keptColumns(member);
+  }
+
+  /** The columns of a query from those its members keep. */
+  private gathered(query: Query): Columns | null {
+    const all: Columns = { names: [], xml: false };
+    for (const output of this.outputs(query)) {
+      for (const each of output.star ? this.starred(query, output) : [undefined]) {
+        const columns = each ? this.keptColumns(each) : { names: [output.label], xml: false };
+        if (!columns || all.names.length > MAX_COLUMNS) return null;
+        for (const name of columns.names) if (!output.uses?.has(name ?? '')) all.names.push(name);
+        all.xml ||= columns.xml;
+      }
+    }
+    return all;
+  }
+
+  /** The columns of the member as its column list, its query or the catalog tells them. */
+  private keptColumns(member: Member): Columns | undefined {
+    const { parts, query } = member, names = query ? this.columnList(query) : this.columnsOf(member);
+    return names ? { names, xml: Boolean(parts && this.catalog?.hasXmlColumn(parts)) } : query?.columns ?? undefined;
   }
 
   /**
@@ -1114,14 +1144,22 @@ class SqlReader {
     let ref: readonly string[] | undefined;
     let sources: Sources = query;
     if (at >= 0) {
-      const parts = this.outputs(query).flatMap((output): { member?: Member; ref?: readonly string[]; width?: number }[] => (output.star
-        ? this.starred(query, output).map(member => ({ member, width: this.columnNames(member)?.length }))
-        : [{ ref: output.ref, width: 1 }]));
+      const parts = this.outputs(query).flatMap((output): { member?: Member; ref?: readonly string[]; width?: number; xml?: boolean }[] => {
+        if (!output.star) return [{ ref: output.ref, width: 1 }];
+        return this.starred(query, output).map(member => {
+          const columns = this.columnsIn(member);
+          return { member, width: columns?.names.length, xml: columns?.xml };
+        });
+      });
+      const sum = () => parts.reduce((all, { width }) => all + (width ?? NaN), 0);
+      // As a `*` never gives more than the catalog has, widths that add up to the list are right.
+      if (names) query.exact = sum() === names.length;
+      if (!query.exact) for (const part of parts) if (part.xml) part.width = undefined;
       if (names) {
         // The list names every column: it gives the width from the first unknown star to the last.
         const unknown = parts.flatMap(({ width }, i) => (width === undefined ? [i] : []));
         const stars = unknown.length ? parts.splice(unknown[0], unknown.at(-1)! - unknown[0] + 1) : [];
-        const width = names.length - parts.reduce((sum, part) => sum + part.width!, 0);
+        const width = names.length - sum();
         // Another length than the list has means that a `*` gives other columns than the catalog.
         if (stars.length ? width < stars.length : width) return;
         if (stars.length) parts.splice(unknown[0], 0, { member: stars.length === 1 ? stars[0].member : undefined, width });
@@ -1129,6 +1167,7 @@ class SqlReader {
       for (const { member, width, ref: source } of parts) {
         if (width === undefined) return;
         if (at < width) {
+          if (member?.query) member.query.exact = query.exact;
           if (member) return [[member], at];
           ref = source;
           break;
@@ -1139,7 +1178,7 @@ class SqlReader {
       const outputs = this.outputs(query), direct = outputs.find(({ label }) => label === wanted);
       ref = direct ? direct.ref : [wanted];
       if (!direct) {
-        const stars = [...new Set(outputs.flatMap(output => (output.star ? this.starred(query, output) : [])))];
+        const stars = [...new Set(outputs.flatMap(output => (output.star ? this.starred(query, output) : [])))].filter(member => this.passes(member, wanted));
         if (stars.length === 1) return [stars, wanted];
         sources = { members: stars };
       }
@@ -1178,8 +1217,10 @@ class SqlReader {
       // A CTE stands elsewhere, but its tables belong to the query that names it.
       if (closed ? !this.isOwn(query.from, closed) : query.readOnly) closed = query;
       // A pivot leaves out columns of the tables it reads, so a position in it is none in them.
-      if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnNames(member)?.[wanted];
-      const [members, column] = (wanted !== undefined && this.supplier(query, wanted, closed)) || [entries(query)];
+      if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnsIn(member)?.names[wanted];
+      const [members, column] = (wanted !== undefined && this.supplier(query, wanted, closed))
+        // A column that is not found can come from around the query, a changed row cannot.
+        || [wanted !== undefined && query.outer ? [] : entries(query)];
       if (column === undefined || members.length !== 1) return this.onlyTable(closed ? [] : members, typeof wanted === 'string');
       [[member], wanted] = [members, column];
       if (!this.isOwn(member.at, closed)) closed = undefined;
