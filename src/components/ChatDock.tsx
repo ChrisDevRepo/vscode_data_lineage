@@ -4,6 +4,7 @@ import { useBorderBox } from '../hooks/useBorderBox';
 import { usePaneDockState } from '../hooks/usePaneDockState';
 import { DockPane } from './DockPane';
 import { PaneStrip, type PaneTab } from './PaneStrip';
+import { Tooltip } from './ui/Tooltip';
 
 // The chat is the largest dependency of the webview: its chunk loads when the pane is first opened.
 const ChatPane = lazy(() => import('./chat/ChatPane'));
@@ -74,8 +75,29 @@ export function ChatDock({ enabled, unavailableReason, paneKey, hostPane, childr
           {chatMounted && (
             <DockPane pane="chat" label="Chat" resizeLabel="Resize chat" className="ln-chat-dock-pane">
               {chat
-                ? <Suspense fallback={null}><ChatPane key={paneKey} /></Suspense>
-                : <p className="ln-chat-dock-off" role="status">{unavailableReason ?? CHAT_UNAVAILABLE}</p>}
+                ? <Suspense fallback={null}><ChatPane key={paneKey} onCollapse={() => dock.collapsePane('chat')} /></Suspense>
+                : (
+                  <div className="flex h-full min-h-0 flex-col">
+                    <div className="ln-ai-description-header">
+                      <span className="ln-ai-description-title text-[10px] font-semibold ln-text-muted uppercase tracking-wide">
+                        Chat
+                      </span>
+                      <div className="ln-ai-description-actions">
+                        <Tooltip content="Hide chat">
+                          <button
+                            type="button"
+                            className="ln-ai-description-close"
+                            onClick={() => dock.collapsePane('chat')}
+                            aria-label="Hide chat"
+                          >
+                            {'\u25B6'}
+                          </button>
+                        </Tooltip>
+                      </div>
+                    </div>
+                    <p className="ln-chat-dock-off" role="status">{unavailableReason ?? CHAT_UNAVAILABLE}</p>
+                  </div>
+                )}
             </DockPane>
           )}
         </div>

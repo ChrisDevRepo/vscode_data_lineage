@@ -11,6 +11,7 @@ import { BaseChatModel, type BaseChatModelCallOptions } from '@langchain/core/la
 import { AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, type BaseMessage, type MessageContent, type UsageMetadata } from '@langchain/core/messages';
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
 import { cancelledError, ModelPortError } from '../ai/model/modelPort';
+import { errorMessage } from '../utils/errorMessage';
 import { isRecord } from '../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../ai/model/providerModelPort';
 import { parseJson } from '../ai/support/inputNormalization';
@@ -129,7 +130,11 @@ export async function loadLmCatalog(
   for (let i = 0; i < settled.length; i++) {
     const result = settled[i]!;
     if (result.status === 'fulfilled') models.push(...result.value);
-    else logger?.warn(`VS Code language model catalog query failed for vendor=${vendors[i]}`);
+    else {
+      const code = result.reason instanceof Error && result.reason.message.startsWith('Timed out after ') ? 'timeout' : 'error';
+      logger?.warn(`VS Code language model catalog query failed for vendor=${vendors[i]} code=${code}`);
+      logger?.debug(`VS Code language model catalog query failed for vendor=${vendors[i]}: ${errorMessage(result.reason)}`);
+    }
   }
   const shown = models.filter((model) => {
     const internal = isInternal(model);

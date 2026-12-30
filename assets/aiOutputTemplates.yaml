@@ -5,8 +5,8 @@
 # In every report block below:
 #   instruction:  sent to the AI. Change this to change the output.
 #   stages:       label only. Routing is decided in code; editing it does nothing.
-#   sections:     business_capture / technical_capture only, optional: the ordered bold labels the recipe
-#                 writes. Synthesis lists the active angle's labels where `general` says {{sections}}.
+#   sections:     business_capture / technical_capture only, optional: the evidence-category labels
+#                 that synthesis lists where `general` says {{sections}}.
 #   example:      sample for you to read. Never sent to the AI.
 # Output guidance comes from `instruction:`, `sections:`, and definition `text:`.
 #
@@ -81,9 +81,10 @@ title:
 intro:
   stages: [synthesis]
   instruction: >
-    Answer the question in the first sentence. Use at most two more short
-    sentences for the decisive source, condition or consequence. Leave the
-    sequence of objects and their proof to the sections.
+    Answer the question in plain business words in the first sentence,
+    without listing qualified table or column names. Use at most two more
+    short sentences for the decisive source, condition or consequence.
+    Leave object names, the sequence of stages and their proof to the sections.
   example: ""
 
 # Final report: the last paragraph after the sections. This text is not sent when fewer than three objects were analyzed.
@@ -130,39 +131,33 @@ shared_capture:
   instruction: >
     A join matters only when it supplies or decides what is asked, or can drop,
     add or repeat its rows. Prune the object of any other join, such as a LEFT
-    JOIN lookup by primary key that only supplies other columns, and leave that
+    JOIN lookup by primary key that supplies no asked or output column, and leave that
     join out of the sections; do not state that it has no effect. For grouping
     or ranked-row removal, derive the survivors per grouping or
     partition key from the retained count or rank; ordering selects a survivor,
     not a new partition grain. Equality keys used to delete existing matches
     are deletion criteria, not automatically the output grain.
-    SQL snippet rule: introduce a short ```sql excerpt when the exact clause
-    helps the approved reader verify the finding. Say what to look for and
-    what it means for the question.
+    SQL snippet rule: include a short ```sql excerpt only when an exact
+    non-obvious clause verifies a finding prose alone cannot; skip excerpts
+    that repeat prose or a simple statement. Before each excerpt, say what to
+    look for and why it matters.
     The block keeps only the lines that decide that logic, verbatim from
     `bb_ddl` in source order: the clauses of one logic stay together from where
     a value is defined to where it filters or removes rows, each kept clause
     keeps the first line of its statement, omitted lines become `-- ...`, never
     a whole statement or column list, and the deciding lines end in a short
     `-- ` recap comment.
-    Put the finding first. Use bullets for parallel rules, numbered steps for a sequence, and a small table for alternatives with shared attributes. For a switch, give its default outcome and the condition and effect of each override. Use backticks where the exact identifier or literal matters.
+    Write ready-to-use report prose, not an outline: open with the object's main finding, then give each distinct point its own short paragraph. State each rule, switch or eligibility check once where it takes effect rather than repeating it across steps. Keep a routine passthrough, single filter, straight reload or simple lookup backfill brief (a short paragraph or two, no duplicate recap or SQL). For a switch, give its default outcome and the condition and effect of each override. Use a small table for alternatives with shared attributes, bullets only for brief parallel conditions, and backticks where exact spelling matters.
   example: ""
 
-# Analysis step: the business section of each object (what the data means), reused in the report. Keep the numbered items in step with `sections`.
-# sections: the bold labels of the analysis, in order; the final report reads them as categories of evidence.
+# Analysis step: the business section of each object (what the data means), reused in the report.
+# sections: the evidence categories of the analysis, in order; synthesis treats them as categories, not headings.
 business_capture:
   stages: [active]
   sections: [Purpose, Rules and branches, Grain, Calculation logic, Steps, Loading, Error handling, Gaps]
   instruction: |
-    What the node does to the meaning of the data.
-    1. Purpose: the domain role and the decision it serves.
-    2. Rules and branches: whether each parameter selects rows, supplies a written or calculated value, or switches a branch; each declared value of a mode, status or strategy switch and what it changes; a commented-out branch is declared, not active.
-    3. Grain: for conditional eligibility, evaluate the complete predicate with the declared defaults and with each override separately, and qualify survival claims by that condition. A warning-only check does not override a later row-eligibility filter.
-    4. Calculation logic: what happens to the data the question asks about as it moves through the supplied SQL, from one CTE, temp table or statement to the next.
-    5. Steps: explain the logical data transformations and status transitions in order. This business section stands alone even when a technical section is also requested.
-    6. Loading: whether target rows are replaced, extended or removed.
-    7. Error handling: what a failure leaves in the rows.
-    8. Gaps.
+    Explain what this object does to the meaning, values and population of the data for a business reader and analyst. Stand alone even when a technical section is also requested.
+    Cover only what applies here, in natural flow without form-label headings: the domain role; how each parameter or switch selects rows, supplies a value or changes a branch (noting commented-out branches as inactive); the complete row-eligibility and grain rule under defaults and each override separately (a warning-only check never overrides a later filter); each calculation, transformation and status transition in order, including what an ambiguity or fallback does to the resulting amount; how target rows are replaced, extended or removed; what a failure leaves in persisted rows; and any missing evidence that changes the answer.
 
     <scope_relevance>
     Omit run logging, audit calls and temp-table cleanup unless the question asks about them or about what a switch prevents.
@@ -192,7 +187,7 @@ technical_capture:
 structural_callouts:
   stages: [active]
   instruction: |
-    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. A failed single statement leaves its target unchanged; the next statement may still run.
+    Use ⚠️ only for SQL-proven row or value loss, duplication or overwrite, or a violated requirement backed by quoted evidence. A transaction gap requires a persistent change followed by another persistent write needed to finish the operation. Temporary work and reads do not count. Present filters, literals, defaults, join hints, grouping and row grain as SQL facts unless harm is proven. A failed single statement leaves its target unchanged; the next statement may still run. Write each ⚠️ as its own short standalone paragraph — impact first, then the SQL condition — never as a bullet item.
   example: >
     ⚠️ Rows silently dropped — `WHERE o.BranchId = b.BranchId` on nullable
     `BranchId` in `vwLoans`: a loan with no branch never reaches `FactCircA`.
@@ -213,11 +208,11 @@ column_trace_capture:
 general:
   stages: [synthesis]
   instruction: |
-    Edit the hops into one report for the approved reader. Follow the original question from source to result, connecting each material change to the next. Give each stage a specific heading and start its body with the finding that explains why this stage matters. A business reader needs what changes, for whom and under which conditions. A technical reader needs the operation, its grain and its decisive predicate.
-    - Treat the captured labels ({{sections}}) as evidence categories, not as an outline. Open with the stage finding in plain prose. Give each paragraph one point; put several switches or checks that change the answer in bullets or a small table. Use numbered steps only for a sequence the prose has not told. Omit a point that only says the stage does nothing of that kind. Skip repeated facts and routine defaults.
-    - Put a substantive formula beside the step it explains. Name its inputs, row grain and consequence. Use a small table to compare alternatives or show related intermediate results; give it short, descriptive column headers. Write cardinality or absolute value in a math cell as \lvert…\rvert or in prose.
-    - Cite the object responsible for a disputed or consequential rule. Put each fence and table on separate lines with blank lines around it.
-    - Give each captured ⚠️ a short standalone paragraph in the relevant stage, once: impact first, then the SQL condition. Put a material unresolved gap once where it affects the answer. Give an incidental branch one line in its related stage.
+    Assemble the captured hop prose into one report for the approved reader that follows the question from source to result, connecting each material change to the next. Give every stage a heading that states its finding rather than a generic component or table name, and keep unrelated side jobs out of a chapter devoted to another finding. A business reader needs what changes, for whom and under which conditions; a technical reader needs the operation, its grain and its decisive predicate.
+
+    Keep clear hop prose and tables rather than rewriting them, dropping duplicate recaps, bold paragraph openers, and bold-label subheadings — treat {{sections}} only as evidence categories, never as standalone or combined bold labels. Open every stage body in plain prose with its finding. Keep one main point per short paragraph, state each rule once where it takes effect, and skip routine defaults or absent mechanisms. Compact similar routine handoffs — such as a straight reload or simple filter — into a brief summary grouped with the stage they serve. Use a small table to compare alternatives or related intermediate results with short headers, and bullets only for brief parallel checks; write cardinality or absolute value in a math cell as \lvert…\rvert or in prose.
+
+    Place a substantive calculation beside the step it explains, naming its inputs, grain and consequence for the reader. Cite the responsible object for any consequential rule and keep blank lines around every fence and table. Always break each captured ⚠️ out into its own short standalone paragraph with a blank line before and after (never inline mid-paragraph and never inside a bullet list), even when preserving surrounding hop prose: impact first, then the SQL condition. State a material unresolved gap once where it affects the answer, and give an incidental branch one line in its related stage.
   example: ""
 
 # ── Big-picture ETL closing — technical angle only ───────────────────────────
@@ -345,7 +340,7 @@ definitions:
   # Final report, only when an analysis captured SQL: which quoted SQL blocks the report keeps and how one is introduced. Keep "by its id": the app inserts the SQL.
   synthesis_report_sql_reference:
     scope: shared
-    text: Keep a captured SQL block, by its id, only where the exact clause settles something the prose leaves open or a technical reader needs it to verify a deciding rule. Say in the sentence before it what to look for.
+    text: 'Keep a captured SQL block, by its id, only where the exact non-obvious clause settles something prose leaves open or is needed to verify a decisive bug or predicate; omit blocks that repeat prose or a table. Write a prose sentence immediately before every kept block (ending with a colon or period, never directly after a table, fence or warning) saying what to look for.'
   # Final report, only when an analysis captured SQL: how the AI reuses a captured SQL block. Keep the id rule: the app inserts the SQL.
   synthesis_captured_sql_reuse:
     scope: shared
@@ -365,7 +360,7 @@ definitions:
   # Final report: how sections are grouped. The grouping is yours; every analyzed object must stay linked in a section.
   synthesis_section_grouping:
     scope: shared
-    text: '`sections[]`: organize the answer into a few source-to-target stages. Group objects that support the same finding; a pass-through belongs with the stage it serves. Name each stage for its action or result and link every object it documents, including raw source tables. `suggested_sections` offers possible groups.'
+    text: '`sections[]`: organize the answer into a few source-to-target stages. Group objects that support the same finding; a pass-through belongs with the stage it serves. Name each stage for its finding (what changes in the rows or values, not a generic component name) and link every object it documents, including raw source tables. `suggested_sections` offers possible groups.'
   # Final report, business and technical together: where a shared fact is stated. Free to change.
   synthesis_keep_distinct_angles:
     scope: shared
@@ -373,11 +368,11 @@ definitions:
   # Final report: Markdown, formulas and SQL blocks. Free to change.
   synthesis_markdown:
     scope: shared
-    text: 'Markdown only. Use LaTeX for equations (`$…$` inline, `$$…$$` block). Give each equation or pseudocode block a short nearby explanation of what it shows for this question. Present an equation and a SQL excerpt together only when they answer distinct questions; where a captured formula and its captured SQL differ, correct the formula to the SQL. Turn a captured formula without arithmetic on a measure into a sentence. Explain row handling, mappings and renames in prose or labeled pseudocode. Use a `text` fence for multiline pseudocode and a `sql` fence for literal SQL.'
+    text: 'Markdown only. Use LaTeX for equations (`$…$` inline, `$$…$$` block). Give each equation or pseudocode block a short nearby explanation of what it shows for this question. Present an equation and a SQL excerpt together only when they answer distinct questions; where a captured formula and its captured SQL differ, correct the formula to the SQL. Turn any captured formula that is a copied, replaced or defaulted value, a row filter, a flag, or a factor of 1 into a sentence, even when listed among captured formulas. Explain row handling, mappings and renames in prose or labeled pseudocode. Use a `text` fence for multiline pseudocode and a `sql` fence for literal SQL.'
   # Final report: when to mention an object outside the approved scope, in the note on an object in the graph. Free to change.
   synthesis_outside_scope_notes:
     scope: shared
-    text: 'A hop''s text and `outside scope` in the flow facts show objects outside the approved scope; a pruned object is in scope. If the trace or the question leads to one outside it, the caption of the node next to it says that it lies outside the approved scope and was not traced further.'
+    text: 'A hop''s text or an `outside scope` marker shows objects outside the approved scope; a pruned object is in scope. If the trace or the question leads to one outside it, the caption of the node next to it says that it lies outside the approved scope and was not traced further.'
   # The three discovery_summary_* texts write a short memo of the first answer. It opens the full plan you approve, and later analysis steps read it. system: how the memo is written. Free to change.
   discovery_summary_system:
     scope: shared
@@ -415,7 +410,7 @@ definitions:
   # Introduces a list; keep the colon at the end.
   synthesis_kept_node_facts:
     scope: shared
-    text: 'Kept nodes without a detail slot (engine flow facts). `written by (none)`: no object in the loaded SQL writes the node; state that as its load, not as an unknown. Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL:'
+    text: 'Kept nodes without a detail slot (engine metadata). `written by (none)`: no object in the loaded SQL writes the node; state that as its load, not as an unknown. Document each in the section of its writer or reader — what it holds for this flow, the predicate it is read or written under, the row grain it lands at, from that writer''s or reader''s captured SQL:'
   # Analysis step, every angle: how notes, formulas and warnings are written. Free to change.
   capture_recipe:
     scope: shared

@@ -23,6 +23,7 @@ import { GateCard, GATE_TOOL, type GateArgs } from './GateCard';
 import { StatusPart } from './StatusPart';
 import type { ChatMessage, ChatPart, ChatState } from './chatStore';
 import { useChat } from './useChat';
+import { Tooltip } from '../ui/Tooltip';
 
 const STATUS_TOOL = 'lineage_status';
 
@@ -243,7 +244,7 @@ function ComposerExtra() {
  * Renders host frames from `useChat` on assistant-ui primitives over an external-store runtime.
  * User actions post back to the host.
  */
-export default function ChatPane() {
+export default function ChatPane({ onCollapse }: { onCollapse?: () => void } = {}) {
   const chat = useChat();
   const { state, actions } = chat;
   const isRunning = state.turnId !== undefined;
@@ -259,8 +260,25 @@ export default function ChatPane() {
     <ChatContext.Provider value={chat}>
       <AssistantRuntimeProvider runtime={runtime} config={AUI_CONFIG}>
         <div className="flex h-full min-h-0 flex-col">
-          <div className="flex items-center justify-end gap-1 py-1 px-2 text-xs">
-            <button type="button" className="ln-btn-ghost rounded-sm px-2 py-1" onClick={actions.newChat}>New chat</button>
+          <div className="ln-ai-description-header">
+            <span className="ln-ai-description-title text-[10px] font-semibold ln-text-muted uppercase tracking-wide">
+              Chat
+            </span>
+            <div className="ln-ai-description-actions">
+              <button type="button" className="ln-btn-ghost rounded-sm px-2 py-0.5 text-xs" onClick={actions.newChat}>New chat</button>
+              {onCollapse && (
+                <Tooltip content="Hide chat">
+                  <button
+                    type="button"
+                    className="ln-ai-description-close"
+                    onClick={onCollapse}
+                    aria-label="Hide chat"
+                  >
+                    {'\u25B6'}
+                  </button>
+                </Tooltip>
+              )}
+            </div>
           </div>
           <div className="min-h-0 flex-1">
             <ComposerPrimitive.TriggerPopoverRoot>

@@ -248,13 +248,16 @@ export const AiDescriptionOverlay = memo(function AiDescriptionOverlay({
               )}
             </button>
           </Tooltip>
-          <button
-            className="ln-ai-description-close"
-            onClick={onCollapse}
-            aria-label="Collapse description"
-          >
-            {'\u25B6'}
-          </button>
+          <Tooltip content="Collapse description">
+            <button
+              type="button"
+              className="ln-ai-description-close"
+              onClick={onCollapse}
+              aria-label="Collapse description"
+            >
+              {'\u25B6'}
+            </button>
+          </Tooltip>
         </div>
       </div>
       {sections && sections.length > 0 && (

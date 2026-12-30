@@ -112,6 +112,17 @@ describe('pane strip', () => {
     expect(tab('Chat').getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(tab('Chat'));
   });
+
+  it('collapses a disabled chat pane via its header button and returns focus to the Chat tab', async () => {
+    await mount({ enabled: false });
+    await click('Chat');
+    expect(tab('Chat').getAttribute('aria-expanded')).toBe('true');
+    const hide = container().querySelector<HTMLButtonElement>('aside[aria-label="Chat"] button[aria-label="Hide chat"]')!;
+    expect(hide).not.toBeNull();
+    await act(async () => hide.click());
+    expect(tab('Chat').getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(tab('Chat'));
+  });
 });
 
 describe('resize handle', () => {

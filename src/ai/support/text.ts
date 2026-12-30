@@ -138,7 +138,7 @@ export function sanitizeProviderErrorDiagnostic(
     const rawMessage = value instanceof Error ? value.message : typeof record?.message === 'string' ? record.message : String(value);
     const stringCode = typeof record?.code === 'string' && record.code.trim() !== '' ? record.code : undefined;
     const rawCode = stringCode
-      ?? chromiumNetworkCode(rawMessage)
+      ?? messageTransportCode(rawMessage)
       ?? (typeof record?.code === 'number' ? record.code : undefined);
     const diagnostic: { name: string; message: string; code?: string; cause?: ProviderErrorCauseDiagnostic } = {
       name: safeDiagnosticToken(rawName, 'Error'),
@@ -179,14 +179,28 @@ const CHROMIUM_TRANSPORT_ERRORS = new Set([
   'net::ERR_QUIC_PROTOCOL_ERROR', 'net::ERR_SOCKET_NOT_CONNECTED', 'net::ERR_ADDRESS_UNREACHABLE',
 ]);
 
+const TRANSPORT_CODE_RE = new RegExp(`\\b(?:${[...TRANSPORT_ERROR_CODES].join('|')})\\b`);
+
+const SERIALIZED_TRANSPORT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/HTTP\/2:\s*"headers timeout after \d+"|\bHeadersTimeoutError\b/, 'UND_ERR_HEADERS_TIMEOUT'],
+  [/HTTP\/2:\s*"(?:body|stream) timeout after \d+"|\bBodyTimeoutError\b/, 'UND_ERR_BODY_TIMEOUT'],
+  [/\bConnectTimeoutError\b/, 'UND_ERR_CONNECT_TIMEOUT'],
+  [/\bError Code:\s*(?:fetch failed|terminated)\b/, 'UND_ERR_SOCKET'],
+];
+
 /**
- * Returns the first allowlisted `net::ERR_*` token in a message. Later tokens are checked because
- * an earlier one may be a generic wrapper such as `net::ERR_FAILED`. Runs only at the raw-error
- * boundary; {@link isTransportProviderError} uses the code alone.
+ * Extracts an allowlisted transport code from a serialized error message when a host or IPC
+ * boundary dropped the underlying `.code` property. Checked explicitly in specificity order so a
+ * provider refusal is never misclassified.
  */
-function chromiumNetworkCode(message: string): string | undefined {
+function messageTransportCode(message: string): string | undefined {
   for (const match of message.matchAll(/\bnet::ERR_[A-Z0-9_]+/g)) {
     if (CHROMIUM_TRANSPORT_ERRORS.has(match[0])) return match[0];
+  }
+  const explicitCode = TRANSPORT_CODE_RE.exec(message)?.[0];
+  if (explicitCode) return explicitCode;
+  for (const [pattern, code] of SERIALIZED_TRANSPORT_PATTERNS) {
+    if (pattern.test(message)) return code;
   }
   return undefined;
 }
@@ -290,6 +304,28 @@ export function describeTurnStop(stop: TurnStop, modelName: string, diagnosticsL
     + (text ? `${sender.length ? ': ' : ' '}${text}` : '');
   const sentence = /[.!?]"?$/.test(body) ? body : `${body}.`;
   return diagnosticsLocation ? `${sentence} Details: ${escapeMarkdownText(diagnosticsLocation)}.` : sentence;
+}
+
+/**
+ * Builds the plain-text notification toast for a turn-ending error: the error category, sender or
+ * code, and original message (for external sources) up front, followed by the diagnostics pointer
+ * for full logs. Internal stops never leak raw exception text.
+ */
+export function describeTurnStopToast(stop: TurnStop, modelName: string, diagnosticsPointer?: string): string {
+  const { label } = STOP_LINE[stop.source];
+  const external = externalDiagnostic(stop);
+  const cause = external && stop.diagnostic ? causeCodes(stop.diagnostic) : [];
+  const codes = cause.length ? cause : [stop.code];
+  const sender = stop.source === 'provider'
+    ? [modelName, ...codes].filter(Boolean)
+    : stop.source === 'model_replies'
+      ? (stop.detail ? [] : codes)
+      : codes;
+  const text = (external?.message ?? stop.detail)?.replace(/\.$/, '');
+  const prefix = stop.source === 'internal' ? label : `Data Lineage: ${label}`;
+  const head = `${prefix}${sender.length ? ` (${sender.join(', ')})` : ''}`;
+  const body = text ? `${head}: ${text}` : head;
+  return diagnosticsPointer ? `${body} — ${diagnosticsPointer}.` : /[.!?]$/.test(body) ? body : `${body}.`;
 }
 
 function safeDiagnosticToken(value: string, fallback: string): string {

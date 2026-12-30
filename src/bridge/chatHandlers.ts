@@ -23,7 +23,7 @@ import {
 import type { LineageRuntime, LineageRuntimeRunInput, SegmentResult, TurnSegment } from '../ai/runtime/lineageRuntime';
 import { TurnEventSink, type ChatDiagnostics } from '../ai/runtime/turnEventSink';
 import type { AiSession } from '../ai/session/session';
-import { providerErrorMarkdown, formatProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../ai/support/text';
+import { describeTurnStopToast, providerErrorMarkdown, formatProviderErrorDiagnostic, turnStopLogFields, type TurnStop } from '../ai/support/text';
 import type { TurnSettings } from '../configCore';
 import { TokenMargin, calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { Logger, sanitizeForLog } from '../utils/log';
@@ -475,10 +475,16 @@ export class ChatController {
       if (sink.terminalStatus === 'error' && this.ownsTurn(turn)) {
         // The log line carries the stop fields and model entry. The shown message can name catalog
         // objects, so it and the sanitized cause chain go to debug only.
+        const pointer = sink.diagnostics?.pointer;
+        const toastMessage = stop
+          ? describeTurnStopToast(stop, entry?.name ?? '', pointer)
+          : failure instanceof ModelPortError
+            ? `Data Lineage: ${failure.message.replace(/\.$/, '')}${pointer ? ` — ${pointer}` : ''}.`
+            : `Data Lineage internal error (${failure instanceof Error ? failure.name : 'Error'})${pointer ? ` — ${pointer}` : ''}.`;
         createNotices(this.deps.failedTurnToast === false ? undefined : this.deps.notifier).notifyError(
           turnLogger,
           `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
-          `Data Lineage: the assistant could not finish${sink.diagnostics ? ` — ${sink.diagnostics.pointer}` : ''}.`,
+          toastMessage,
           failure,
         );
         if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);

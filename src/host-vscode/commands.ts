@@ -18,6 +18,8 @@ import { errorMessage } from '../utils/errorMessage';
 import { vscodeSettingName } from './settingName';
 import { OUTPUT_POINTER } from './outputChannel';
 
+const SM_DUMP_SCHEME = 'data-lineage-sm-dump';
+
 /** Registers all user-facing and internal commands; returns their disposables. */
 export function registerCommands(
   context: vscode.ExtensionContext,
@@ -30,8 +32,16 @@ export function registerCommands(
 ): vscode.Disposable[] {
   const configLogger = Logger.create(outputChannel, 'Config');
   const aiLogger = Logger.create(outputChannel, 'AI');
+  const smDumps = new Map<string, string>();
 
   return [
+    vscode.workspace.registerTextDocumentContentProvider(SM_DUMP_SCHEME, {
+      provideTextDocumentContent: (uri) => smDumps.get(uri.toString()) ?? '',
+    }),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      if (doc.uri.scheme === SM_DUMP_SCHEME) smDumps.delete(doc.uri.toString());
+    }),
+    { dispose: () => smDumps.clear() },
     ...registerConnectionCommands(context, outputChannel, () => loadDmvQueries(outputChannel, context.extensionUri)),
     ...registerAiModelCommands(context, aiLogger),
     vscode.commands.registerCommand('dataLineageViz.open', (arg?: { replace?: boolean }) => openPanel(context, 'Data Lineage Viz', false, arg?.replace === true)),
@@ -101,7 +111,8 @@ export function registerCommands(
     }),
 
     /**
-     * Opens the AI state machine state as JSON in an unsaved tab, for debugging AI failures.
+     * Opens the AI state machine state as JSON in a read-only tab titled
+     * `sm-dump-<timestamp>.json`, for debugging AI failures.
      * Returns the state, or `undefined` when there is no state machine or the open failed.
      */
     vscode.commands.registerCommand('dataLineageViz.dumpSmState', async () => {
@@ -116,12 +127,22 @@ export function registerCommands(
         );
         return;
       }
+      let key: string | undefined;
       try {
         const state = sm.toJSON();
-        const doc = await vscode.workspace.openTextDocument({ content: JSON.stringify(state, null, 2), language: 'json' });
-        await vscode.window.showTextDocument(doc);
+        const content = JSON.stringify(state, null, 2);
+        const base = `sm-dump-${smDumpStamp(new Date())}`;
+        let uri = vscode.Uri.from({ scheme: SM_DUMP_SCHEME, path: `${base}.json` });
+        for (let suffix = 2; smDumps.has(uri.toString()); suffix++) {
+          uri = vscode.Uri.from({ scheme: SM_DUMP_SCHEME, path: `${base}-${suffix}.json` });
+        }
+        key = uri.toString();
+        smDumps.set(key, content);
+        const doc = await vscode.workspace.openTextDocument(uri);
+        await vscode.window.showTextDocument(doc, { preview: false });
         return state;
       } catch (err) {
+        if (key) smDumps.delete(key);
         notifyError(aiLogger, 'Dump SM state', 'Data Lineage: Failed to dump SM state.', err, { command: 'dataLineageViz.dumpSmState' });
       }
     }),
@@ -240,6 +261,11 @@ export function registerCommands(
       }
     }),
   ];
+}
+
+/** UTC `YYYY-MM-DDTHH-mm-ss-SSSZ`, matching `fileTraceSink`'s filename stamp. */
+function smDumpStamp(now: Date): string {
+  return now.toISOString().replace(/[:.]/g, '-');
 }
 
 /** Local `YYYYMMDD-HHmmss`, the stamp of a backup file name. */
