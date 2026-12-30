@@ -54,6 +54,8 @@ export interface SqlReading {
 /** One entry of a table list: a named object or a query; a rowset function is neither. */
 interface Member {
   alias: string;
+  /** Where its name or its query stands. */
+  at: number;
   /** The alias is the last part of a qualified name, so a written alias wins over it. */
   implied?: boolean;
   /** How many tables stand in front of the pivot that reads this entry and hides it behind. */
@@ -88,11 +90,13 @@ interface Operand {
 }
 
 /**
- * A common table expression or subquery; `readOnly` when no change passes through it. Of several
+ * A common table expression, subquery or pivot; `readOnly` when no change reaches its own tables,
+ * only a column of a table around it that it passes on, and `union` when not even that. Of several
  * queries with a set operator, the first one names the columns, so its tables stand here.
  */
 interface Query extends Sources {
   readOnly: boolean;
+  union?: boolean;
   from: number;
   outputs?: readonly Output[];
   /** The columns looked for behind a `*`: `true` for one it has, `false` for one it may have. */
@@ -201,9 +205,6 @@ const HINTS = words('NOLOCK READUNCOMMITTED UPDLOCK REPEATABLEREAD SERIALIZABLE 
   + 'FORCESCAN FORCESEEK');
 /** `sys.varchar(10)` is a type with a length, not a call. */
 const SYSTEM_TYPE = /^sys\.(binary|char|datetime2|datetimeoffset|dec|decimal|float|nchar|numeric|nvarchar|time|varbinary|varchar|vector|xml)$/i;
-
-/** Whether a change can pass through the member, to a table of its own or left of its APPLY. */
-const isWritable = ({ parts, query }: Member) => Boolean(parts || (query && !query.readOnly));
 
 /** The entries of a table list seen from a place, from the last; a pivot hides those it reads. */
 function* fromLast({ members, start = 0, end = members.length }: Sources): Generator<Member> {
@@ -318,7 +319,10 @@ class SqlReader {
     if (word === 'CURSOR') this.unsupported.add('Cursor');
     const sequence = word === 'NEXT' && this.key(at + 1) === 'VALUE' && this.key(at + 2) === 'FOR' && this.nameAt(at + 3);
     if (sequence && sequence.length > 2) this.defined.push(sequence);
-    if (query && READ_ONLY.has(word)) query.readOnly = true;
+    if (query && READ_ONLY.has(word)) {
+      query.readOnly = true;
+      query.union ||= word === 'UNION';
+    }
     return at + 1;
   }
 
@@ -741,7 +745,7 @@ class SqlReader {
   private readTable(at: number, members: Member[], scope?: Scope, outer?: Sources): number {
     if (this.key(at) === '(') {
       const query: Query = { members: [], outer, readOnly: false, from: at };
-      members.push({ alias: '', query });
+      members.push({ alias: '', at, query });
       return this.enter(at, scope, outer, query);
     }
     at = this.behindSource(at);
@@ -760,19 +764,19 @@ class SqlReader {
       if (columns) this.defined.push(columns);
       if (argument && !this.cteOf(argument, at, scope)) this.add('read', argument);
       // Only the function of the database can take a change.
-      members.push(local ? { alias: this.fold(parts!.at(-1)!), parts, call: true, args: at + 1, builtIn: callName, local }
-        : { alias: '', args: at + 1, builtIn: callName || this.key(at) });
+      members.push(local ? { alias: this.fold(parts!.at(-1)!), at, parts, call: true, args: at + 1, builtIn: callName, local }
+        : { alias: '', at, args: at + 1, builtIn: callName || this.key(at) });
       return this.enter(at + 1, scope, outer);
     }
     const cte = this.cteOf(parts, at, scope);
     const alias = this.fold(parts.at(-1)!);
     this.aliases.add(alias);
     if (cte) {
-      members.push({ alias, query: cte });
+      members.push({ alias, at, query: cte });
       return at + 1;
     }
     const call = this.key(at + 1) === '(' && !HINTS.has(this.key(at + 2));
-    members.push({ alias, implied: parts.length > 1, parts, call, args: call ? at + 1 : undefined });
+    members.push({ alias, at, implied: parts.length > 1, parts, call, args: call ? at + 1 : undefined });
     // `x.nodes(..)` shreds an XML value and names no table.
     this.add(call && parts.at(-1)!.toLowerCase() === 'nodes' ? 'call' : 'read', parts);
     return call ? this.enter(at + 1, scope, outer) : at + 1;
@@ -848,7 +852,7 @@ class SqlReader {
     const pair = this.lastParts(value, list - 1), names = this.lastParts(list, this.close.get(list)!);
     const [uses, gives] = pivots ? [pair, names] : [names, pair];
     const outputs = [{ star: true, uses: new Set(uses) }, ...gives.map(label => ({ label }))];
-    const pivot: Member = { alias: '', first: input.start, query: { ...input, from: at, readOnly: true, outputs } };
+    const pivot: Member = { alias: '', at, first: input.start, query: { ...input, from: at, readOnly: true, outputs } };
     input.members.push(pivot);
     return pivot;
   }
@@ -898,7 +902,7 @@ class SqlReader {
         && this.fold(m.parts[1]) === this.fold(parts[0]));
       if (table) return table;
     }
-    return { alias: this.fold(parts.at(-1)!), parts, query };
+    return { alias: this.fold(parts.at(-1)!), at, parts, query };
   }
 
   /** The entries of the SELECT list of a query. */
@@ -918,10 +922,10 @@ class SqlReader {
     if (this.key(start) === 'VALUES') end = this.close.get(++start)!;
     else if (this.key(start) !== 'SELECT') return outputs;
     start++;
-    if (this.key(start) === 'ALL') start++;
+    if (/^(ALL|DISTINCT)$/.test(this.key(start))) start++;
     if (this.key(start) === 'TOP') start = this.behindTop(start);
     for (let at = start; at <= end; at = this.behind(at)) {
-      const key = this.key(at), ends = at === end || /^(FROM|WHERE|group_by|ORDER)$/.test(key);
+      const key = this.key(at), ends = at === end || key === 'FROM' || CONDITION.test(key) || SET_OPERATOR.test(key);
       if (key !== ',' && !ends) continue;
       outputs.push(this.output(start, at));
       if (ends) break;
@@ -1010,27 +1014,42 @@ class SqlReader {
 
   /**
    * The tables a change of the column `ref` can mean, from the nearest scope with one. As in
-   * sqlglot, the table that has the column wins, else those of unknown columns stay.
+   * sqlglot, the table that has the column wins, else those of unknown columns stay; in `closed`,
+   * whose own tables take no change, none of them.
    */
-  private owners(sources: Sources, ref: readonly string[]): Member[] {
+  private owners(sources: Sources, ref: readonly string[], closed?: Query): Member[] {
     const prefix = ref.slice(0, -1);
     for (let next: Sources | undefined = sources; next; next = next.outer) {
       const found = prefix.length ? this.named(next, prefix) : [];
       // From the end, as a chain of APPLY mostly names the entry before it.
       for (const member of prefix.length ? [] : fromLast(next)) {
-        const known = isWritable(member) && this.hasColumn(member, ref[0]);
+        const known = this.passes(member, ref[0]) && this.hasColumn(member, ref[0]);
         if (known) return [member];
-        if (known === undefined) found.push(member);
+        if (known === undefined && !this.isOwn(member.at, closed)) found.push(member);
       }
       if (found.length) return found;
     }
     return [];
   }
 
+  /**
+   * Whether a source of `query` that stands at `at` is its own; others stand in front of it. A
+   * pivot stands behind the tables it reads.
+   */
+  private isOwn(at: number, query?: Query): boolean {
+    return query !== undefined && at > (query.start === undefined ? query.from : query.members[query.start].at - 1);
+  }
+
+  /** Whether a change of `column` can pass through the member, to its own table or around it. */
+  private passes(member: Member, column: string): boolean {
+    const { parts, query } = member;
+    return Boolean(parts || (query && (!query.readOnly || this.hasColumn(member, column))));
+  }
+
   /** The members a `*` stands for; a name that no table has is one of unknown columns. */
   private starred(query: Query, { ref }: Output): Member[] {
     const named = ref ? this.owners(query, ref) : entries(query);
-    return named.length ? named : [{ alias: '' }];
+    return named.length ? named : [{ alias: '', at: query.from }];
   }
 
   /** Whether the member has this column; `undefined` when a part of it is unknown. */
@@ -1089,7 +1108,7 @@ class SqlReader {
    * The members of `query`, or of a scope around it, that can supply its column `wanted`, a name or
    * a position, and that column in the member.
    */
-  private supplier(query: Query, wanted: string | number): [readonly Member[], string | number] | undefined {
+  private supplier(query: Query, wanted: string | number, closed?: Query): [readonly Member[], string | number] | undefined {
     const names = this.columnList(query);
     let at = typeof wanted === 'number' ? wanted : names ? names.indexOf(wanted) : -1;
     let ref: readonly string[] | undefined;
@@ -1120,15 +1139,15 @@ class SqlReader {
       const outputs = this.outputs(query), direct = outputs.find(({ label }) => label === wanted);
       ref = direct ? direct.ref : [wanted];
       if (!direct) {
-        const stars = [...new Set(outputs.flatMap(output => (output.star ? this.starred(query, output) : [])))].filter(isWritable);
+        const stars = [...new Set(outputs.flatMap(output => (output.star ? this.starred(query, output) : [])))];
         if (stars.length === 1) return [stars, wanted];
         sources = { members: stars };
       }
     }
     if (!ref) return;
-    const found = this.owners(sources, ref).filter(isWritable);
+    const column = ref.at(-1)!, found = this.owners(sources, ref, closed);
     // With nothing around it, a column that the catalog does not know still is one of its own.
-    return [found.length || query.outer ? found : entries(query), ref.at(-1)!];
+    return [found.length || query.outer ? found : entries(query), column];
   }
 
   /** Whether `qualifier` names the member: its alias, or its name with what is written of it. */
@@ -1150,15 +1169,22 @@ class SqlReader {
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (byAlias ? undefined : 0);
     const seen = new Set<Query>();
+    // The query whose own tables take no change.
+    let closed: Query | undefined;
     while (member?.query) {
       const { query } = member;
-      if (query.readOnly || seen.has(query)) return;
+      if (query.union || seen.has(query)) return;
       seen.add(query);
-      const [members, column] = (wanted !== undefined && this.supplier(query, wanted)) || [entries(query)];
-      if (column === undefined || members.length !== 1) return this.onlyTable(members, typeof wanted === 'string');
+      // A CTE stands elsewhere, but its tables belong to the query that names it.
+      if (closed ? !this.isOwn(query.from, closed) : query.readOnly) closed = query;
+      // A pivot leaves out columns of the tables it reads, so a position in it is none in them.
+      if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnNames(member)?.[wanted];
+      const [members, column] = (wanted !== undefined && this.supplier(query, wanted, closed)) || [entries(query)];
+      if (column === undefined || members.length !== 1) return this.onlyTable(closed ? [] : members, typeof wanted === 'string');
       [[member], wanted] = [members, column];
+      if (!this.isOwn(member.at, closed)) closed = undefined;
     }
-    return member?.parts;
+    return closed ? undefined : member?.parts;
   }
 
   /** The one table behind `members`, if any; a column that is `named` can be a function's. */
