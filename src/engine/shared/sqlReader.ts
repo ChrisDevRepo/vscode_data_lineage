@@ -9,7 +9,7 @@
 
 import { schemaKey } from '../../utils/sql';
 import type { ExternalRef } from '../types';
-import { CLR_TYPE_METHODS } from './sqlMetadata';
+import { isTypeMethod } from './sqlMetadata';
 import { KEYWORDS_RE } from './sqlRegex';
 import { NO_DATA, SET_OPERATOR, START, splitStatements, words, type SqlStatement } from './sqlStatements';
 import { VARIABLE, matchParens, tokenizeSql, type SqlToken } from './sqlTokens';
@@ -80,6 +80,10 @@ interface Sources {
   start?: number;
   end?: number;
   outer?: Sources;
+  /** What the statement changes; `inserted` and `deleted` are its rows. */
+  change?: Change;
+  /** The source an alias means from here on, `null` for none, filled when a call asks. */
+  inSight?: Map<string, Member | null>;
 }
 
 /** A left operand of APPLY; `end` closes its parenthesis, a join without its `ON` has none. */
@@ -240,8 +244,8 @@ class SqlReader {
   private readonly sourcesAt = new Map<number, Sources>();
   /** The positions of each alias in a table list, filled when a name asks for one. */
   private readonly byAlias = new Map<readonly Member[], Map<string, number[]>>();
-  /** Calls of three and more parts with the aliases of their statement, filled while reading. */
-  private readonly qualified = new Map<SqlName, ReadonlySet<string>>();
+  /** Calls of three and more parts with what they see, filled while reading. */
+  private readonly qualified = new Map<SqlName, Sources>();
   private readonly unsupported = new Set<'Cursor' | 'Dynamic SQL'>();
   private steps = 0;
   private plan = false;
@@ -257,16 +261,13 @@ class SqlReader {
     // The list grows while it is read.
     for (let next = 0; next < this.ranges.length; next++) this.readRange(this.ranges[next]);
     for (const change of this.changes) {
-      const target = this.target(change);
+      const target = change.member = this.target(change);
       const parts = this.baseTable(target, change);
       if (!parts) continue;
       if (change.handsOn || change.values?.some(([at, end]) => this.taken(at, end, change.sources).some(name => this.isFrom(target!, name, change)))) this.add('read', parts);
       this.add(change.use, parts, change.changesRows);
     }
-    // `alias.column.method(..)` names no object; `parts.at(-3)` is that alias.
-    // In front of `dbo` stands a database.
-    const names = this.names.filter(({ parts }, at) => parts.at(-2)?.toLowerCase() === 'dbo'
-      || !this.qualified.get(this.names[at])?.has(this.fold(parts.at(-3)!)));
+    const names = this.names.filter(name => !this.isMethod(name));
     const { files, defined, created, unsupported, steps } = this;
     return { names, files, defined, created, unsupported, steps };
   }
@@ -317,12 +318,12 @@ class SqlReader {
   }
 
   /** Takes one token that no clause claims: a `schema.name(` is a call. */
-  private pass(at: number, query?: Query): number {
+  private pass(at: number, own: Sources, query?: Query): number {
     const { parts } = this.tokens[at];
     const word = this.key(at);
     if (parts.at(-2) && this.key(at + 1) === '(' && !SYSTEM_TYPE.test(parts.join('.'))) {
       this.add('call', parts);
-      if (parts.length > 2 && !this.catalog?.localFunction(parts)) this.qualified.set(this.names.at(-1)!, this.aliases);
+      if (parts.length > 2 && !this.catalog?.localFunction(parts)) this.qualified.set(this.names.at(-1)!, own);
     }
     // `RESULT SETS (AS OBJECT dbo.T)` takes the columns of T, no rows.
     const shape = word === 'OBJECT' && this.key(at - 1) === 'AS' && this.nameAt(at + 1);
@@ -361,6 +362,7 @@ class SqlReader {
     while (at < to) {
       if (at === verbAt && CHANGE_VERBS.has(verb)) {
         ({ at, change: target } = this.readTarget(at, verb, own, scope));
+        own.change = target;
         continue;
       }
       if (at === verbAt && TEXT_VERBS.has(verb)) return this.readText(at, to, verb);
@@ -439,7 +441,7 @@ class SqlReader {
         // Query hints name no table: `OPTION (LOOP JOIN, FAST 10)` is no table list.
         at = this.behind(at + 1);
       } else {
-        at = this.pass(at, query);
+        at = this.pass(at, own, query);
       }
     }
   }
@@ -501,7 +503,7 @@ class SqlReader {
       else if (this.key(at - 2) === 'TRIM' && /^(BOTH|LEADING|TRAILING)$/.test(word) && this.key(at + 1) !== 'FROM') start = at;
       else if (this.isOperand(at, start)) {
         const ref = this.nameAt(at)!.map(part => this.fold(part)), before = this.key(at - 1), call = this.key(at + 1) === '(';
-        if (call && !(ref.length > 1 && CLR_TYPE_METHODS.has(ref.at(-1)!.toLowerCase()))) continue;
+        if (call && !(ref.length > 1 && isTypeMethod(this.nameAt(at)!.at(-1)!))) continue;
         if (this.key(at + 1) === '*' && /^(,|\)|FROM|FOR)$/.test(this.key(at + 2))) ref.push('*');
         names.push({ ref: call ? ref.slice(0, -1) : ref, direct: before === '=' || OPERATOR.test(before), sources: inside.sources });
       }
@@ -773,10 +775,11 @@ class SqlReader {
       // `OPENXML(..) WITH dbo.T` takes the columns of T, no rows.
       const columns = this.key(at) === 'OPENXML' && this.key(this.behind(at + 1)) === 'WITH' && this.nameAt(this.behind(at + 1) + 1);
       if (columns) this.defined.push(columns);
-      if (argument && !this.cteOf(argument, at, scope)) this.add('read', argument);
+      if (argument && !this.cteOf(argument.parts, at, scope)) this.add('read', argument.parts);
       // Only the function of the database can take a change.
       members.push(local ? { alias: this.fold(parts!.at(-1)!), at, parts, call: true, args: at + 1, builtIn: callName, local }
         : { alias: '', at, args: at + 1, builtIn: callName || this.key(at) });
+      if (argument) members.push({ alias: argument.alias, at });
       return this.enter(at + 1, scope, outer);
     }
     const cte = this.cteOf(parts, at, scope);
@@ -788,13 +791,13 @@ class SqlReader {
     }
     const call = this.key(at + 1) === '(' && !HINTS.has(this.key(at + 2));
     members.push({ alias, at, implied: parts.length > 1, parts, call, args: call ? at + 1 : undefined });
-    // `x.nodes(..)` shreds an XML value and names no table.
-    this.add(call && parts.at(-1)!.toLowerCase() === 'nodes' ? 'call' : 'read', parts);
+    // `x.nodes(..) AS n (c)` shreds an XML value and names no table; no function takes such a list.
+    if (!call || !this.close.has(this.listBehind(at + 1))) this.add('read', parts);
     return call ? this.enter(at + 1, scope, outer) : at + 1;
   }
 
-  /** The table a rowset function names in its arguments. */
-  private tableArgument(at: number): readonly string[] | undefined {
+  /** The table a rowset function names in its arguments, with its alias. */
+  private tableArgument(at: number): { parts: readonly string[]; alias: string } | undefined {
     const marker = TABLE_ARGUMENT[this.key(at)];
     const end = this.close.get(at + 1);
     if (!marker || end === undefined) return;
@@ -803,9 +806,8 @@ class SqlReader {
         if (this.key(at) === 'PREDICT' && (this.key(next - 1) !== ',' || this.key(next + 1) !== '=')) continue;
         if (this.key(at) === 'CHANGETABLE' && (next !== at + 2 || this.key(next + 2) !== ',')) continue;
         const name = this.key(next + 1) === '=' ? next + 2 : next + 1;
-        const alias = this.nameAt(name + (this.key(name + 1) === 'AS' ? 2 : 1));
-        if (alias) this.aliases.add(this.fold(alias[0]));
-        return this.nameAt(name);
+        const parts = this.nameAt(name), alias = this.fold(this.nameAt(name + (this.key(name + 1) === 'AS' ? 2 : 1))?.[0] ?? '');
+        return parts && { parts, alias };
       }
       if (next > at + 1) next = this.close.get(next) ?? next;
     }
@@ -815,7 +817,7 @@ class SqlReader {
    * Passes over the alias, hints, clauses and join condition of a table, up to the word that starts
    * the next table or another clause; inside `CASE .. END` neither a comma nor a clause word does.
    */
-  private readBehindTable(at: number, to: number, operands: Operand[], { members }: Sources, member?: Member, scope?: Scope, query?: Query): number {
+  private readBehindTable(at: number, to: number, operands: Operand[], own: Sources, member?: Member, scope?: Scope, query?: Query): number {
     let aliased = false;
     let cases = 0;
     while (at < to) {
@@ -823,9 +825,9 @@ class SqlReader {
       if (word === 'JOIN' || (cases === 0 && (word === ',' || ENDS_LIST.has(word)
         || (word === 'WINDOW' && this.key(at + 2) === 'AS' && this.key(at + 3) === '(')))) return at;
       if (word === '(') {
-        let input: Sources | undefined;
+        let input = own;
         if (/PIVOT$/.test(this.key(at - 1))) {
-          const { start, outer } = operands.at(-1)!;
+          const { members } = own, { start, outer } = operands.at(-1)!;
           input = { members, start, end: members.length, outer };
           member = this.readPivot(at, input);
           // The alias of a pivot stands behind it.
@@ -847,7 +849,7 @@ class SqlReader {
         this.aliases.add(member.alias);
         aliased = true;
       }
-      at = this.pass(at, query);
+      at = this.pass(at, own, query);
     }
     return at;
   }
@@ -931,7 +933,11 @@ class SqlReader {
     }
     // The first row of `VALUES (..), (..)` has a value for every column.
     if (this.key(start) === 'VALUES') end = this.close.get(++start)!;
-    else if (this.key(start) !== 'SELECT') return outputs;
+    else if (this.key(start) !== 'SELECT') {
+      // `(UPDATE .. OUTPUT ..) d` gives columns of its own.
+      outputs.push({ star: true });
+      return outputs;
+    }
     start++;
     if (/^(ALL|DISTINCT)$/.test(this.key(start))) start++;
     if (this.key(start) === 'TOP') start = this.behindTop(start);
@@ -1001,13 +1007,50 @@ class SqlReader {
       }
       return names;
     }
-    if (this.key(open) === 'AS') open++;
-    if (this.isAlias(open) && this.close.has(open + 1)) return this.columnList({ from: args });
+    open = this.listBehind(args);
+    if (this.close.has(open)) return this.columnList({ from: args });
     if (name !== 'STRING_SPLIT') return ROWSET_COLUMNS[name];
     const end = this.close.get(args)!, commas: number[] = [];
     for (let at = args + 1; at < end; at = this.behind(at)) if (this.key(at) === ',') commas.push(at);
     const third = commas[1] === undefined ? '' : this.tokens.slice(commas[1] + 1, end).map(({ text }) => text).join('').replace(/^[(+]+|\)+$/g, '');
     return /^(0*|NULL)$/i.test(third) ? ROWSET_COLUMNS[name] : /^0*1$/.test(third) ? ROWSET_COLUMNS['STRING_SPLIT 1'] : undefined;
+  }
+
+  /** Where the column list of the alias behind the arguments at `args` would open, or `-1`. */
+  private listBehind(args: number): number {
+    const alias = this.behind(args) + Number(this.key(this.behind(args)) === 'AS');
+    return this.isAlias(alias) ? alias + 1 : -1;
+  }
+
+  /**
+   * Whether a call is `source.column.method(..)`, which names no object: a source of that name is
+   * in sight and can have the column. As `dbo` mostly is a schema, `source.dbo.name(..)` also
+   * needs the name of a method; other columns take such a name without a source in sight.
+   */
+  private isMethod(name: SqlName): boolean {
+    const sources = this.qualified.get(name);
+    if (!sources) return false;
+    const [source, column] = name.parts.slice(-3).map(part => this.fold(part));
+    const typed = isTypeMethod(name.parts.at(-1)!), isSchema = column.toLowerCase() === 'dbo';
+    if (isSchema && !typed) return false;
+    const member = this.inSight(sources, source);
+    return member ? this.hasColumn(member, column) !== false : typed && !isSchema;
+  }
+
+  /** The nearest source that `alias` names; `inserted` and `deleted` are the changed rows. */
+  private inSight(sources: Sources, alias: string): Member | null {
+    const passed: Sources[] = [];
+    let found: Member | null | undefined;
+    for (let next: Sources | undefined = sources; next && found === undefined; next = next.outer) {
+      this.steps++;
+      passed.push(next);
+      const target = next.change?.member;
+      found = next.inSight?.has(alias) ? next.inSight.get(alias) : this.named(next, [alias])[0]
+        ?? (target?.alias === alias || /^(inserted|deleted)$/i.test(alias) ? target : undefined);
+    }
+    found ??= null;
+    for (const next of passed) (next.inSight ??= new Map()).set(alias, found);
+    return found;
   }
 
   /** The tables of one scope that `prefix` names; `dbo.q` is a query q only if no scope is left. */

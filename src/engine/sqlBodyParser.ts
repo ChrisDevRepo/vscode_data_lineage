@@ -8,7 +8,7 @@
 import * as z from 'zod';
 import { isLineageName, readSql, type SqlCatalog, type SqlName } from './shared/sqlReader';
 import { namesIn } from './shared/sqlTokens';
-import { CLR_TYPE_METHODS } from './shared/sqlMetadata';
+import { isTypeMethod } from './shared/sqlMetadata';
 import { SQL_BLOCK_COMMENT, SQL_LINE_COMMENT, sqlCommentMask } from './shared/sqlSpans';
 import type { ExternalRef } from './types';
 
@@ -20,8 +20,8 @@ export type BodyName = SqlName & { rule?: ParseRule };
  * `column.WRITE(..)` is the large-value clause of UPDATE; in three parts `Write` is a function.
  */
 export const readsAsTypeMethod = ({ use, parts }: SqlName): boolean => {
-  const method = parts.at(-1)!.toLowerCase();
-  return use === 'call' && (CLR_TYPE_METHODS.has(method) || (parts.length === 2 && /^(write|filepath|filename)$/.test(method)));
+  const method = parts.at(-1)!;
+  return use === 'call' && (isTypeMethod(method, true) || (parts.length === 2 && /^(write|filepath|filename)$/i.test(method)));
 };
 
 /** What one SQL body uses. */

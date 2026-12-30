@@ -13,7 +13,7 @@ export function parseSqlBody(rules: Rules, sql: string, object?: string, cs = fa
   const local = (...uses: NameUse[]) => once(used(...uses)
     .filter(({ parts }) => parts.length === 2 && parts.every(Boolean)).map(({ parts }) => nodeId(parts, cs)));
   const remote = (...uses: NameUse[]) => once(used(...uses)
-    .filter(name => (name.parts.length === 3 || name.parts.length === 4) && !parser.readsAsTypeMethod(name))
+    .filter(({ parts }) => parts.length === 3 || parts.length === 4)
     .map(({ parts }) => parts.map(part => (/[.\[\]"]/.test(part) || !part ? `[${key(part).replaceAll(']', ']]')}]` : key(part))).join('.')));
   const changes = new Map(used('write', 'delete', 'truncate').map(({ use, parts }) => [JSON.stringify([parts, use]), { parts: [...parts], kind: use }]));
   const readOrWritten = new Set(local('read', 'write'));

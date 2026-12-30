@@ -24,35 +24,42 @@ export const COMPATIBILITY_VIEWS: ReadonlySet<string> = new Set(('sysaltfiles sy
 /**
  * Methods of built-in types such as XML, JSON, `HierarchyID`, `Geometry` or `Geography`.
  * `alias.column.method(` looks like `db.schema.object` and `column.method(` like `schema.object`;
- * the set keeps both out of the external objects and the names that are not loaded.
+ * the set keeps both out of the external objects and the names that are not loaded. SQL Server
+ * compares these names by case in every database: `x.dbo.VALUE(..)` calls a function.
  *
  * @see
  *   {@link https://learn.microsoft.com/en-us/sql/t-sql/data-types/hierarchyid-data-type-method-reference | HierarchyID Methods}
  * @see
  *   {@link https://learn.microsoft.com/en-us/sql/t-sql/spatial-geometry/ogc-methods-on-geometry-instances | Geometry Methods}
  */
-export const CLR_TYPE_METHODS: Set<string> = new Set([
-  'getancestor', 'getdescendant', 'getlevel', 'getroot', 'getreparentedvalue',
-  'isdescendantof', 'reparent', 'tostring', 'parse',
+const CLR_TYPE_METHODS: ReadonlyMap<string, string> = new Map([
+  'GetAncestor', 'GetDescendant', 'GetLevel', 'GetRoot', 'GetReparentedValue',
+  'IsDescendantOf', 'Reparent', 'ToString', 'Parse',
 
   'value', 'query', 'exist', 'modify', 'nodes',
 
-  'starea', 'stasbinary', 'stastext', 'astextzm', 'stboundary', 'stbuffer', 'stcentroid',
-  'stcontains', 'stconvexhull', 'stcrosses', 'stdifference', 'stdimension',
-  'stdisjoint', 'stdistance', 'stendpoint', 'stenvelope', 'stequals',
-  'stexteriorring', 'stgeometryn', 'stgeometrytype', 'stinteriorringn',
-  'stintersection', 'stintersects', 'stisclosed', 'stisempty', 'stisring',
-  'stissimple', 'stisvalid', 'stlength', 'stnumcurves', 'stnumgeometries',
-  'stnuminteriorring', 'stnumpoints', 'stoverlaps', 'stpointn', 'strelate',
-  'stsrid', 'ststartpoint', 'stsymdifference', 'sttouches', 'stunion',
-  'stwithin', 'stx', 'sty',
+  'STArea', 'STAsBinary', 'STAsText', 'AsTextZM', 'STBoundary', 'STBuffer', 'STCentroid',
+  'STContains', 'STConvexHull', 'STCrosses', 'STDifference', 'STDimension',
+  'STDisjoint', 'STDistance', 'STEndPoint', 'STEnvelope', 'STEquals',
+  'STExteriorRing', 'STGeometryN', 'STGeometryType', 'STInteriorRingN',
+  'STIntersection', 'STIntersects', 'STIsClosed', 'STIsEmpty', 'STIsRing',
+  'STIsSimple', 'STIsValid', 'STLength', 'STNumCurves', 'STNumGeometries',
+  'STNumInteriorRing', 'STNumPoints', 'STOverlaps', 'STPointN', 'STRelate',
+  'STSrid', 'STStartPoint', 'STSymDifference', 'STTouches', 'STUnion',
+  'STWithin', 'STX', 'STY',
 
-  'stgeomfromtext', 'stgeomfromwkb', 'stpointfromtext', 'stpointfromwkb',
-  'stlinefromtext', 'stlinefromwkb', 'stpolyfromtext', 'stpolyfromwkb',
-  'stgeomcollfromtext', 'stgeomcollfromwkb',
+  'STGeomFromText', 'STGeomFromWKB', 'STPointFromText', 'STPointFromWKB',
+  'STLineFromText', 'STLineFromWKB', 'STPolyFromText', 'STPolyFromWKB',
+  'STGeomCollFromText', 'STGeomCollFromWKB',
 
-  'makevalid', 'reduce', 'bufferwithtolerance',
-  'asbinaryzm', 'asgml', 'bufferwithcurves', 'curvetolinewithtolerance', 'envelopeangle',
-  'envelopecenter', 'filter', 'isvaliddetailed', 'mindbcompatibilitylevel', 'numrings',
-  'reorientobject', 'ringn', 'shortestlineto', 'stcurven', 'stcurvetoline', 'stpointonsurface',
-]);
+  'MakeValid', 'Reduce', 'BufferWithTolerance',
+  'AsBinaryZM', 'AsGml', 'BufferWithCurves', 'CurveToLineWithTolerance', 'EnvelopeAngle',
+  'EnvelopeCenter', 'Filter', 'IsValidDetailed', 'MinDbCompatibilityLevel', 'NumRings',
+  'ReorientObject', 'RingN', 'ShortestLineTo', 'STCurveN', 'STCurveToLine', 'STPointOnSurface',
+].map(name => [name.toLowerCase(), name]));
+
+/** Whether `name` is a method; in `anyCase` for a name that stands where no function can. */
+export const isTypeMethod = (name: string, anyCase = false): boolean => {
+  const method = CLR_TYPE_METHODS.get(name.toLowerCase());
+  return method !== undefined && (anyCase || method === name);
+};

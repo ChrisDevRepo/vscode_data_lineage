@@ -12,6 +12,9 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.U', columns: ['uid', 'k', 'v'] }, { name: 'dbo.R', columns: ['rid', 'x', 'y'] },
   { name: 'dbo.W', columns: ['wid', 'b', 'm'] }, { name: 'dbo.N' },
   { name: 'dbo.Xa', columns: ['aid', 'xa:xml'] }, { name: 'dbo.Xb', columns: ['bid', 'xb:xml'] }, { name: 'dbo.Sp', columns: ['id', 's1', 's2', 'cs:xml'] },
+ 
+  { name: 'dbo.D', columns: ['did', 'dbo:xml'] }, { name: 'dbo.H', columns: ['hid', 'dbo:hierarchyid'] },
+  { name: 'dbo.nodes', type: 'function', columns: ['c'] },
   { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
 ];
 
@@ -266,6 +269,47 @@ describe('a column list proves how many columns a `*` over an xml column gives',
   ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
 });
 
+describe('a call in three parts is a method of a column in sight, else a function of a database', () => {
+  it.each([
+    ["Oth.dbo.value('a','b')", 'oth.dbo.value'],
+    ["OTH.DBO.VALUE('a','b')", 'oth.dbo.value'],
+    ["Oth.dbo.value('a','b') FROM dbo.S Oth", 'oth.dbo.value s'],
+    ["\"Oth\"/**/./*x*/[dbo].\r\n\u00a0value('a','b') FROM dbo.D x", 'd oth.dbo.value'],
+    ["Oth.dbo.VALUE('(/r)[1]','int') FROM dbo.D AS Oth", 'd oth.dbo.value'],
+    ['Oth.dbo.getlevel() FROM dbo.H Oth', 'h oth.dbo.getlevel'],
+    ['Oth.dbo.f1(1) FROM dbo.D Oth', 'd oth.dbo.f1'],
+    ["Oth.app.value('a','b') FROM dbo.S Oth", 'oth.app.value s'],
+    ["Oth.app.f9('a') FROM dbo.S Oth", 'oth.app.f9 s'],
+    ["Oth.app.f9('a') WHERE EXISTS (SELECT 1 FROM dbo.S Oth)", 'oth.app.f9 s'],
+    ["Oth.dbo.value('a','b') WHERE EXISTS (SELECT 1 FROM dbo.D Oth)", 'd oth.dbo.value'],
+    ["Oth.dbo.value('a','b') FROM (SELECT sid FROM dbo.S) Oth", 'oth.dbo.value s'],
+    ["1 FROM dbo.S s JOIN dbo.S Oth ON (s.sid = Oth.dbo.value('a','b'))", 'oth.dbo.value s'],
+    ["* FROM Oth.dbo.nodes('/r') AS n", 'oth.dbo.nodes'],
+    ["1 FROM dbo.D Oth CROSS APPLY Oth.dbo.nodes('/r') AS n", 'd oth.dbo.nodes'],
+    ["1 FROM dbo.nodes('/r') AS n", 'nodes'],
+    // The column is there, so this is its method.
+    ["x.dbo.value('(/r)[1]','int') FROM dbo.D x", 'd'],
+    ["D.dbo.value('(/r)[1]','int') FROM dbo.D", 'd'],
+    ["n.c.value('.','int') FROM dbo.D Oth CROSS APPLY Oth.dbo.nodes('/r') AS n(c)", 'd'],
+    ["1 FROM dbo.D CROSS APPLY dbo.nodes('/r') n(c)", 'd'],
+    ["z.dbo.value('(/r)[1]','int') FROM (SELECT x AS y, dbo FROM (SELECT did AS x, dbo FROM dbo.D) i) z", 'd'],
+    ["1, (SELECT x.dbo.value('(/r)[1]','int')) FROM dbo.D x", 'd'],
+    ["1 FROM dbo.S s JOIN dbo.D x ON (s.sid = x.dbo.value('(/r)[1]','int'))", 'd s'],
+    ["1 FROM dbo.D x ORDER BY x.dbo.value('(/r)[1]','int')", 'd'],
+    ["x.dbo.value('(/r)[1]','int') FROM dbo.N x", 'n'],
+    ["d.dbo.value('(/r)[1]','int') FROM (DELETE dbo.D OUTPUT deleted.dbo) d", 'd'],
+  ])('SELECT %s', async (value, reads) => expect((await flow(`SELECT ${value}`)).split('<')[1].trim()).toBe(reads));
+
+  it.each([
+    ["UPDATE dbo.D SET did = D.dbo.value('(/r)[1]','int');", 'd < '],
+    ["UPDATE dbo.D SET did = 1 OUTPUT inserted.dbo.value('(/r)[1]','int');", 'd < '],
+    ["MERGE dbo.D AS x USING dbo.S s ON s.sid = x.did WHEN MATCHED THEN UPDATE SET did = (SELECT TOP 1 x.dbo.value('(/r)[1]','int') FROM dbo.U);", 'd < s u'],
+    ["MERGE dbo.T AS Oth USING dbo.S s ON s.sid = Oth.id WHEN MATCHED THEN UPDATE SET a = Oth.dbo.value('a','b');", 't < oth.dbo.value s'],
+    ["UPDATE dbo.T SET a = Oth.dbo.value('a','b') FROM dbo.S Oth;", 't < oth.dbo.value s'],
+    ["UPDATE dbo.N SET @v = dbo.VALUE('a','b'), a = 1;", 'n < '],
+  ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
+});
+
 it('reads many of these forms in one statement in linear time', () => {
   const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: (parts: readonly string[]) => /^X/.test(parts.at(-1)!),
     columns: (parts: readonly string[]) => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns };
@@ -277,6 +321,7 @@ it('reads many of these forms in one statement in linear time', () => {
       each(n, i => ` EXCEPT SELECT ${i}) z${i}`, '')}) z) UPDATE q SET k = 1`,
     n => `WITH q AS (SELECT z.k${n} FROM dbo.S x, dbo.T t CROSS APPLY (SELECT DISTINCT t.b AS k0) y ${
       each(n, i => `CROSS APPLY (SELECT k${i} AS k${i + 1} EXCEPT SELECT 1) z${i}`)} CROSS APPLY (SELECT k${n}) z) UPDATE q SET k${n} = 1`,
+    n => `${"SELECT 1 AS k WHERE Oth.dbo.value('a', 'b') = (".repeat(n)}1${')'.repeat(n)}`,
     n => `WITH q (a, b) AS (${'SELECT *, * FROM ('.repeat(n)}SELECT c FROM dbo.S${each(n, i => `) z${i}`, '')}) UPDATE q SET b = 1`,
     n => `WITH q (a, b, c, d) AS (${'SELECT * FROM ('.repeat(n)}SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x${each(n, i => `) z${i}`, '')}) UPDATE q SET c = 1`,
     n => `UPDATE dbo.T SET @v = (SELECT TOP 1 k${n} FROM (SELECT c AS k0 FROM dbo.S) z ${

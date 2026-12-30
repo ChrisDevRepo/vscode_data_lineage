@@ -261,9 +261,10 @@ function lookUp(
   // A case-sensitive catalog may list a user schema such as `Sys`.
   const listed = ctx.identifierCaseSensitive && type !== undefined;
   if (SYSTEM_DATABASES.has(database) || (system && !listed)) return undefined;
-  // In two parts it is a method unless the model has a schema of that name.
+  // In two parts it is a method unless the model has a schema of that name; in more parts the
+  // statement reader has told the two apart, only the database reports both alike.
   if (readsAsTypeMethod({ use, parts }) && type === undefined
-    && (name.length > 2 || !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive)))) return undefined;
+    && (name.length > 2 ? !reported : !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive)))) return undefined;
   if (parts.length > 2) {
     // A listed name keeps its spelling; one the SQL writes folds as the database compares names.
     const spelled = reported ? parts.map(part => schemaKey(part, ctx.identifierCaseSensitive)) : parts;

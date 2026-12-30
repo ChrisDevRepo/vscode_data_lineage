@@ -33,6 +33,7 @@ describe('three parts behind an alias are a method call, other three parts a fun
   it.each([
     ['SELECT Oth.dbo.Write(1) FROM dbo.S1', 'oth.dbo.write'],
     ['SELECT Oth.dbo.InstanceOf(1)', 'oth.dbo.instanceof'],
+    ['SELECT Oth.dbo.value(1)', 'oth.dbo.value'],
     ['SELECT a.id, Oth.dbo.Write(1) FROM dbo.S1 a; SELECT Oth.id FROM dbo.S2 Oth', 'oth.dbo.write'],
   ])('a function of another database: %s', (sql, name) => {
     expect(external(sql)).toEqual([name]);
@@ -50,8 +51,6 @@ describe('three parts behind an alias are a method call, other three parts a fun
     'SELECT (SELECT t.col.InstanceOf(@x)) FROM dbo.T1 t',
     'SELECT v.col.STCurveN(1) FROM (SELECT a AS col FROM dbo.S1) v',
     'DELETE FROM dbo.T1 OUTPUT deleted.col.InstanceOf(@x) INTO dbo.T2 (a)',
-    // A built-in method name needs no alias.
-    'SELECT Oth.dbo.value(1)',
   ])('a method: %s', sql => {
     expect(external(sql)).toEqual([]);
   });
