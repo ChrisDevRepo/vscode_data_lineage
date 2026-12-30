@@ -97,10 +97,10 @@ function declaredVendors(): Map<string, string> {
 
 const LM_VENDOR_TIMEOUT_MS = 10_000;
 
-function selectVendorModels(vendor: string, timeoutMs: number): Promise<vscode.LanguageModelChat[]> {
+function withinTimeout<T>(query: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
-    Promise.resolve(vscode.lm.selectChatModels({ vendor })).finally(() => clearTimeout(timer)),
+    query.finally(() => clearTimeout(timer)),
     new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs);
     }),
@@ -113,29 +113,17 @@ function describe(model: vscode.LanguageModelChat): string {
 }
 
 /**
- * Lists models vendor by vendor, so {@link AGENT_HOST_VENDOR} is never queried. {@link isInternal}
- * models are left out; Copilot models that VS Code's picker keeps under Other Models are marked
- * secondary. Each listed model gets one debug line, offered or hidden; Copilot Auto logs family
- * `auto` because its catalog family can differ from the routed model.
+ * The catalog over the models the vendors listed. {@link isInternal} models are left out; Copilot
+ * models that VS Code's picker keeps under Other Models are marked secondary. Each listed model
+ * gets one debug line, offered or hidden; Copilot Auto logs family `auto` because its catalog
+ * family can differ from the routed model.
  */
-export async function loadLmCatalog(
+function toCatalog(
+  models: readonly vscode.LanguageModelChat[],
+  providers: ReadonlyMap<string, string>,
+  movedDown: ReadonlySet<string>,
   logger?: Logger,
-  timeoutMs = LM_VENDOR_TIMEOUT_MS,
-  movedDown: ReadonlySet<string> = new Set(),
-): Promise<readonly LmModelInfo[]> {
-  const declared = declaredVendors();
-  const vendors = [...declared.keys()];
-  const settled = await Promise.allSettled(vendors.map((vendor) => selectVendorModels(vendor, timeoutMs)));
-  const models: vscode.LanguageModelChat[] = [];
-  for (let i = 0; i < settled.length; i++) {
-    const result = settled[i]!;
-    if (result.status === 'fulfilled') models.push(...result.value);
-    else {
-      const code = result.reason instanceof Error && result.reason.message.startsWith('Timed out after ') ? 'timeout' : 'error';
-      logger?.warn(`VS Code language model catalog query failed for vendor=${vendors[i]} code=${code}`);
-      logger?.debug(`VS Code language model catalog query failed for vendor=${vendors[i]}: ${errorMessage(result.reason)}`);
-    }
-  }
+): readonly LmModelInfo[] {
   const shown = models.filter((model) => {
     const internal = isInternal(model);
     if (internal) logger?.debug(`VS Code language model ${describe(model)} hidden (not in VS Code's picker)`);
@@ -145,8 +133,53 @@ export async function loadLmCatalog(
   return shown.map((model) => {
     const secondary = model.vendor === 'copilot' && !leading.has(model.id);
     logger?.debug(`VS Code language model ${describe(model)} ${secondary ? 'offered only when picked (Other Models in VS Code)' : 'offered'}`);
-    return toInfo(model, declared.get(model.vendor), secondary);
+    return toInfo(model, providers.get(model.vendor), secondary);
   });
+}
+
+/**
+ * Lists models vendor by vendor, so {@link AGENT_HOST_VENDOR} is never queried, and resolves at the
+ * latest after `timeoutMs`. A vendor that answers later with models has `onLate` called with the
+ * whole catalog, built from that answer without a second query. A failed Copilot query is a
+ * warning. Other failures are one warning, with their count, only when no model is listed.
+ */
+export async function loadLmCatalog(
+  logger?: Logger,
+  timeoutMs = LM_VENDOR_TIMEOUT_MS,
+  movedDown: ReadonlySet<string> = new Set(),
+  onLate?: (catalog: readonly LmModelInfo[]) => void,
+): Promise<readonly LmModelInfo[]> {
+  const declared = declaredVendors();
+  const vendors = [...declared.keys()];
+  const answers = vendors.map((): vscode.LanguageModelChat[] => []);
+  const catalog = () => toCatalog(answers.flat(), declared, movedDown, logger);
+  let returned = false;
+  // Async, so a query that throws at once fails its own vendor only.
+  const settled = await Promise.allSettled(vendors.map(async (vendor, index) => {
+    const query = Promise.resolve(vscode.lm.selectChatModels({ vendor }));
+    query.then((models) => {
+      answers[index] = models;
+      if (returned && models.length > 0) onLate?.(catalog());
+    }, (error: unknown) => {
+      if (returned) logger?.debug(`VS Code language model catalog query failed late for vendor=${vendor}: ${errorMessage(error)}`);
+    }).catch((error: unknown) => logger?.error('Load VS Code language models', error));
+    return withinTimeout(query, timeoutMs);
+  }));
+  returned = true;
+  const listed = catalog();
+  const failure = 'VS Code language model catalog query failed';
+  const failed = settled.flatMap((result, i) => (
+    result.status === 'rejected' ? [{ vendor: vendors[i]!, reason: result.reason as unknown }] : []
+  ));
+  for (const { vendor, reason } of failed) logger?.debug(`${failure} for vendor=${vendor}: ${errorMessage(reason)}`);
+  const copilot = failed.find(({ vendor }) => vendor === 'copilot');
+  if (copilot) {
+    const code = copilot.reason instanceof Error && copilot.reason.message.startsWith('Timed out after ') ? 'timeout' : 'error';
+    logger?.warn(`${failure} for vendor=copilot code=${code}`);
+  } else if (failed.length > 0 && listed.length === 0) {
+    logger?.warn(`${failure}, no model listed: failed vendors=${failed.length}`);
+  }
+  return listed;
 }
 
 /** The model a live selection id names, if the catalog has it. */

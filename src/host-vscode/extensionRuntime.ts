@@ -138,8 +138,8 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
   let lmLoads = 0;
   const movedDown = new MovedDownModels(context.globalState, runStoreLogger);
   /**
-   * Re-reads the live language models, then re-sends the composer state. The latest load wins; the
-   * catalog in use serves until then.
+   * Re-reads the live language models, then re-sends the composer state, again when a slow provider
+   * answers late. The latest load wins; the catalog in use serves until then.
    */
   const reloadLmCatalog = (): void => {
     if (!chat) return;
@@ -149,14 +149,16 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
       chat.refresh();
       return;
     }
-    loadLmCatalog(runStoreLogger, undefined, movedDown.ids())
-      .then(async (catalog) => {
-        if (load !== lmLoads) return;
-        lmCatalog = catalog;
-        chat?.refresh();
-        if (catalog.some(({ vendor }) => vendor === 'copilot') && await movedDown.renew()) reloadLmCatalog();
-      })
-      .catch((error: unknown) => runStoreLogger.error('Load VS Code language models', error));
+    const failed = (error: unknown) => runStoreLogger.error('Load VS Code language models', error);
+    const serve = async (catalog: readonly LmModelInfo[]) => {
+      if (load !== lmLoads) return;
+      lmCatalog = catalog;
+      chat?.refresh();
+      if (catalog.some(({ vendor }) => vendor === 'copilot') && await movedDown.renew()) reloadLmCatalog();
+    };
+    loadLmCatalog(runStoreLogger, undefined, movedDown.ids(), (late) => { serve(late).catch(failed); })
+      .then(serve)
+      .catch(failed);
   };
 
   try {
@@ -204,7 +206,9 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
         traceWriter,
       });
       chat = controller;
-      context.subscriptions.push({ dispose: () => controller.dispose() }, onLmModelsChanged(reloadLmCatalog));
+      // Disposal supersedes an open load and, without `chat`, no new one starts.
+      const dispose = () => { lmLoads++; chat = undefined; controller.dispose(); };
+      context.subscriptions.push({ dispose }, onLmModelsChanged(reloadLmCatalog));
       reloadLmCatalog();
     } else {
       logger.info('AI surface disabled — dataLineageViz.ai.enabled is false; the AI runtime was not loaded.');
