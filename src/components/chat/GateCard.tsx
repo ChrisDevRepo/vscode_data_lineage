@@ -25,7 +25,7 @@ const DECIDED_LABEL: Record<GateDecision, string> = { approve: 'Approved', refin
  * decided, the buttons give way to the outcome so a second click cannot post a second decision.
  */
 export function GateCard({ args }: { args: GateArgs }) {
-  const { actions } = useChatContext();
+  const { state, actions } = useChatContext();
   const [refining, setRefining] = useState(false);
   const [change, setChange] = useState('');
   const decide = (decision: GateDecision, text?: string): void => actions.decideGate(args.turnId, args.gateId, decision, text);
@@ -44,9 +44,10 @@ export function GateCard({ args }: { args: GateArgs }) {
       {args.replacesAnalysis && args.decision === undefined && (
         <p className="text-muted-foreground mt-2 text-xs">Approving replaces the analysis shown now.</p>
       )}
-      {args.decision !== undefined ? (
-        <p className="mt-2 text-xs font-semibold" role="status">{DECIDED_LABEL[args.decision]}</p>
-      ) : refining ? (
+      <p className="mt-2 text-xs font-semibold" role="status">
+        {args.decision ? DECIDED_LABEL[args.decision] : state.turnId === args.turnId && 'Waiting for your approval'}
+      </p>
+      {args.decision ? null : refining ? (
         <div className="mt-2 flex flex-col gap-2">
           <Textarea aria-label="Requested change" className="min-h-16 text-xs" value={change} onChange={e => setChange(e.target.value)} />
           <div className="flex flex-wrap gap-2">

@@ -20,30 +20,32 @@ import { CHAT_COMMANDS, NO_AVAILABLE_MODELS, NO_MODEL_MESSAGE } from '../../engi
 import { ChatContext, useChatContext } from './ChatContext';
 import { ChatThread } from './ChatThread';
 import { GateCard, GATE_TOOL, type GateArgs } from './GateCard';
-import { StatusPart } from './StatusPart';
+import { NoticePart, StatusPart } from './StatusPart';
 import type { ChatMessage, ChatPart, ChatState } from './chatStore';
 import { useChat } from './useChat';
 import { Tooltip } from '../ui/Tooltip';
 
 const STATUS_TOOL = 'lineage_status';
+const NOTICE_TOOL = 'lineage_notice';
 
 /**
- * Gate card and progress line render as tool-call parts. `human` shows the card outside the tool
- * group; `backend` tools are not executed here, the host owns every turn.
+ * Gate card, progress line and notice render as tool-call parts. `human` shows the card outside
+ * the tool group; `backend` tools are not executed here, the host owns every turn.
  */
 const NO_PARAMETERS = { type: 'object' } as const;
 const TOOLKIT: Toolkit = {
   [GATE_TOOL]: { type: 'human', parameters: NO_PARAMETERS, render: ({ args }) => <GateCard args={args as GateArgs} /> },
   [STATUS_TOOL]: { type: 'backend', display: 'standalone', render: ({ args }) => <StatusPart label={String(args.label)} /> },
+  [NOTICE_TOOL]: { type: 'backend', display: 'standalone', render: ({ args }) => <NoticePart message={String(args.message)} /> },
 };
 const AUI_CONFIG = AuiConfig({ tools: Tools({ toolkit: TOOLKIT }) });
 
 /**
- * Maps store parts to the library's content parts. Error parts are not content.
+ * Maps store parts to the library's content parts. The turn's error is not content.
  * @internal
  */
 export function toContent(parts: readonly ChatPart[], turnId: string): Exclude<ThreadMessageLike['content'], string> {
-  return parts.flatMap((part): Exclude<ThreadMessageLike['content'], string> => {
+  return parts.flatMap((part, index): Exclude<ThreadMessageLike['content'], string> => {
     switch (part.type) {
       case 'text':
         return [{ type: 'text', text: part.text }];
@@ -65,6 +67,9 @@ export function toContent(parts: readonly ChatPart[], turnId: string): Exclude<T
           // A decided gate is a finished call; an open one waits on the user.
           ...(part.decision === undefined ? {} : { result: part.decision }),
         }];
+      case 'notice':
+        // Parts before a notice never go away, so its index names it for good.
+        return [{ type: 'tool-call', toolCallId: `${turnId}:notice:${index}`, toolName: NOTICE_TOOL, args: { message: part.message }, result: true }];
       case 'error':
         return [];
     }

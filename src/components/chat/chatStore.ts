@@ -13,6 +13,9 @@ export type ChatPart =
   | { type: 'text'; text: string }
   | { type: 'status'; label: string }
   | { type: 'gate'; gateId: string; summary: string; fullPlan?: GateFullPlan; replacesAnalysis?: boolean; decision: GateDecision | undefined }
+  /** A failure the turn goes on from; shown where it happened. */
+  | { type: 'notice'; message: string }
+  /** The failure that ends the turn. */
   | { type: 'error'; message: string };
 
 export interface ChatMessage {
@@ -65,6 +68,12 @@ export const initialChatState: ChatState = {
 
 const withoutStatus = (parts: ChatPart[]): ChatPart[] => parts.filter(part => part.type !== 'status');
 
+/** The running turn waits on an undecided approval card; nothing is generated until a decision. */
+export function awaitingApproval(state: ChatState): boolean {
+  const turn = state.messages.find(message => message.id === state.turnId);
+  return turn?.parts.some(part => part.type === 'gate' && part.decision === undefined) ?? false;
+}
+
 /** Applies `update` to the turn's assistant message, creating it on the turn's first event. */
 function updateTurn(state: ChatState, turnId: string, update: (parts: ChatPart[]) => ChatPart[]): ChatState {
   const index = state.messages.findIndex(m => m.id === turnId);
@@ -93,7 +102,11 @@ function applyEvent(state: ChatState, turnId: string, event: TurnEvent, replaces
         { type: 'gate', gateId: event.gateId, summary: event.summary, fullPlan: event.fullPlan, replacesAnalysis, decision: undefined },
       ]);
     case 'error':
-      return updateTurn(state, turnId, parts => [...withoutStatus(parts), { type: 'error', message: event.message }]);
+      // Only an error the host marks recoverable leaves the turn unfailed.
+      return updateTurn(state, turnId, parts => [
+        ...withoutStatus(parts),
+        { type: event.recoverable ? 'notice' : 'error', message: event.message },
+      ]);
     case 'terminal': {
       // Stop settles a pending gate as cancelled, so its card shows the outcome.
       const settled = updateTurn(state, turnId, parts => withoutStatus(parts).map(part =>

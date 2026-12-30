@@ -10,9 +10,12 @@ import {
 const CHAT_OPEN_KEY = 'chatDockOpen';
 const REPORT_POSITION_KEY = 'aiDockPosition';
 
-/** `state` with what the host kept; a value the host does not hold stays as it is. */
+/**
+ * `state` with what the host kept; a value the host does not hold stays as it is. The kept open
+ * flag counts only while chat works; without it `chatOpen` decides.
+ */
 function restore(
-  state: DockState, saved: Record<string, unknown> | undefined, chat: boolean, chatWasOpen: boolean,
+  state: DockState, saved: Record<string, unknown> | undefined, chat: boolean, chatOpen: boolean,
 ): DockState {
   const sizes: PaneSizes = { ...state.sizes };
   for (const key of PANE_SIZE_KEYS) {
@@ -25,7 +28,8 @@ function restore(
     sizes,
     position: position === 'left' || position === 'bottom' || position === 'right' ? position : state.position,
   };
-  if (!chat || (saved?.[CHAT_OPEN_KEY] ?? chatWasOpen) !== true) return closePane(next, 'chat');
+  const kept = chat ? saved?.[CHAT_OPEN_KEY] : undefined;
+  if ((kept ?? chatOpen) !== true) return closePane(next, 'chat');
   return next.open.includes('chat') ? next : openPane(next, 'chat');
 }
 
@@ -53,9 +57,11 @@ export function usePaneDockState(chat: boolean, scope: string | undefined, hostP
   let current = state;
   const hostOpen = hostPane?.open;
   // Chat that comes back on opens as it was, also with a host that keeps no view state.
-  const chatWasOpen = seen.chat ? state.open.includes('chat') : seen.chatWasOpen;
+  const chatIsOpen = state.open.includes('chat');
+  const chatWasOpen = seen.chat ? chatIsOpen : seen.chatWasOpen;
   const scopeChanged = seen.chat !== chat || seen.scope !== scope;
-  if (scopeChanged) current = restore(current, host.getState?.(), chat, chatWasOpen);
+  // Switching chat off closes its pane; the reason opened afterwards stays when the scope changes.
+  if (scopeChanged) current = restore(current, host.getState?.(), chat, chat ? chatWasOpen : chatIsOpen && !seen.chat);
   if (seen.hostOpen !== hostOpen) {
     if (hostOpen === undefined) current = closePane(current, 'host');
     else if (hostOpen !== !!layoutPanes(current).host) current = (hostOpen ? openPane : closePane)(current, 'host');

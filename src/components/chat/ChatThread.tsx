@@ -23,8 +23,9 @@ import { TooltipIconButton } from './vendor/components/assistant-ui/elements/too
 import { Button } from './vendor/components/ui/button';
 import { cn } from './vendor/lib/utils';
 import { ChatMarkdown } from '../markdown/ChatMarkdown';
+import { useChatContext } from './ChatContext';
 import { ChatFollowups } from './ChatFollowups';
-import { GATE_TOOL } from './GateCard';
+import { awaitingApproval } from './chatStore';
 
 const ungroupedParts = groupPartByType({});
 
@@ -84,6 +85,7 @@ export function ChatThread({ children }: PropsWithChildren) {
 }
 
 function ChatComposer({ children }: PropsWithChildren) {
+  const waiting = awaitingApproval(useChatContext().state);
   const canCancel = useAuiState(s => s.composer.canCancel);
   const isSending = useAuiState(s =>
     s.composer.submission !== undefined && !(s.thread.isRunning && s.thread.capabilities.cancel),
@@ -95,7 +97,7 @@ function ChatComposer({ children }: PropsWithChildren) {
         className="border-foreground/10 focus-within:border-foreground/25 flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color]"
       >
         <ComposerPrimitive.Input
-          placeholder="Send a message..."
+          placeholder={waiting ? 'Waiting for your approval above' : 'Send a message...'}
           className="aui-composer-input caret-primary max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={false}
@@ -114,7 +116,7 @@ function ChatComposer({ children }: PropsWithChildren) {
                   variant="default"
                   size="icon"
                   className="aui-composer-cancel size-7 rounded-full"
-                  aria-label={isSending ? 'Cancel sending' : 'Stop generating'}
+                  aria-label={waiting ? 'Stop' : isSending ? 'Cancel sending' : 'Stop generating'}
                 >
                   <SquareIcon className="aui-composer-cancel-icon size-3.5 fill-current" />
                 </Button>
@@ -182,11 +184,7 @@ function AssistantMessage() {
 }
 
 function WorkingIndicator() {
-  const waitingForApproval = useAuiState(s => {
-    const last = s.message.parts.at(-1);
-    return last?.type === 'tool-call' && last.toolName === GATE_TOOL && last.result === undefined;
-  });
-  return waitingForApproval ? null : (
+  return awaitingApproval(useChatContext().state) ? null : (
     <span data-slot="aui_assistant-message-indicator" className="animate-pulse font-sans" aria-label="Assistant is working">●</span>
   );
 }
