@@ -21,7 +21,8 @@ export function separateReportFormulas(report: Element): void {
     const assignment = latex === null
       ? /^(?:[\w@#.]+|\[[^\]]+\])\s*=\s*[^=]/.test(source)
       : /[^<>!=]=[^=]/.test(latex);
-    if (!assignment) continue;
+    // A constant (`IsValid = 0`) is a state in the sentence, not a calculation.
+    if (!assignment || /=\s*(?:-?\d+(?:\.\d+)?|NULL|N?'[^']*')$/i.test(source)) continue;
 
     const after = expression.nextSibling;
     const line = report.ownerDocument.createElement('span');

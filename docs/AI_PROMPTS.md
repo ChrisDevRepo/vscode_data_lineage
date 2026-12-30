@@ -124,7 +124,7 @@ after them. The comment above the entry in the file says so.
 | | `discovery_summary_content` | What the memo contains. |
 | Final report | `synthesis_section_grouping` | How sections are grouped. |
 | | `synthesis_report_depth` | Detail each section keeps. |
-| | `synthesis_report_sql_reference` | Where a quoted SQL block goes. |
+| | `synthesis_report_sql_reference` | Which quoted SQL blocks the report keeps. |
 | | `synthesis_captured_sql_reuse` | How a captured SQL block is reused. |
 | | `synthesis_preserve_warnings` | Captured warnings are kept, none added. |
 | | `synthesis_resolve_gaps` | A gap settled by another object is dropped. |
@@ -134,8 +134,8 @@ after them. The comment above the entry in the file says so.
 | | `synthesis_evidence_order` | Length and order of the sections. |
 | | `synthesis_kept_node_facts` | Introduces the objects without an analysis of their own; the release adds the list. |
 | | `calculation_grounding` | When a calculation may be explained. |
-| | `presentation_section_headings` | Bold labels inside a section (also in follow-up edits). |
-| Final report, column trace | `column_trace_details` | What goes into Steps instead of a mapping table; completes a sentence. |
+| | `presentation_section_headings` | No headings inside a section (also in follow-up edits). |
+| Final report, column trace | `column_trace_details` | How calculations are explained instead of a mapping table; completes a sentence. |
 | | `synthesis_ct_non_value_nodes` | How briefly an object with only indirect columns is treated. |
 
 ### Example

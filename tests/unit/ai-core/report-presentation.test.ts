@@ -16,7 +16,7 @@ describe('report presentation', () => {
     expect(render(true)).toBe(report);
     expect(report).toContain(builtIn.templates.intro);
     expect(report).toContain(builtIn.templates.title);
-    expect(report).toContain('Use a small table only to compare alternatives');
+    expect(report).toContain(builtIn.templates.general.split('{{sections}}')[0]);
     expect(report).not.toContain('{{sections}}');
   });
 

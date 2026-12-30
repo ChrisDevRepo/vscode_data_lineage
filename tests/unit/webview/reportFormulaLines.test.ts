@@ -45,6 +45,10 @@ it('leaves identifiers, comparisons, conditions, standalone math, tables and SQL
   expect(render(source).querySelector('pre code')?.textContent).toBe('SELECT Q = COALESCE(x, 0)');
 });
 
+it.each(['do not set `IsValid = 0` here', 'sets `UnitPrice = 0` and a warning', "sets $Status = 'closed'$ at the end", 'sets `Rate = -0.5`.', 'sets `Name = NULL`.'])('keeps a constant in its sentence: %s', words => {
+  expect(render(`The step ${words}`).querySelector('.ln-report-formula-line')).toBeNull();
+});
+
 it('sets the aggregated result on a separate line after the grouping key', () => {
   const view = render('- `SUM` adds all rows of a (`RegionCode`, `OrderDate`) pair: $Q = \\sum_i q_i$.\n- ⚠️ The age guard is evaluated first.');
   expect(view.querySelector('.ln-report-formula-line math')).not.toBeNull();

@@ -136,23 +136,20 @@ shared_capture:
     partition key from the retained count or rank; ordering selects a survivor,
     not a new partition grain. Equality keys used to delete existing matches
     are deletion criteria, not automatically the output grain.
-    SQL snippet rule: write each item for a business reader first (explanation,
-    then formula when it adds meaning, several related formulas as a table). End
-    the item with one ```sql block for a DBA when its logic ranks or
-    deduplicates rows, matches rows on several keys, branches into several
-    outcomes, or combines several conditions in one predicate; simple filters,
-    renames, direct assignments and logic the formula already states get none.
+    SQL snippet rule: introduce a short ```sql excerpt when the exact clause
+    helps the approved reader verify the finding. Say what to look for and
+    what it means for the question.
     The block keeps only the lines that decide that logic, verbatim from
     `bb_ddl` in source order: the clauses of one logic stay together from where
     a value is defined to where it filters or removes rows, each kept clause
     keeps the first line of its statement, omitted lines become `-- ...`, never
     a whole statement or column list, and the deciding lines end in a short
     `-- ` recap comment.
-    Put the finding first. Use bullets for parallel rules, numbered steps for a sequence, and a small table for alternatives with shared attributes. For a switch, give its default outcome and the condition and effect of each override. Put identifiers and literals in backticks.
+    Put the finding first. Use bullets for parallel rules, numbered steps for a sequence, and a small table for alternatives with shared attributes. For a switch, give its default outcome and the condition and effect of each override. Use backticks where the exact identifier or literal matters.
   example: ""
 
 # Analysis step: the business section of each object (what the data means), reused in the report. Keep the numbered items in step with `sections`.
-# sections: the bold labels, in order; the final report uses the same list.
+# sections: the bold labels of the analysis, in order; the final report reads them as categories of evidence.
 business_capture:
   stages: [active]
   sections: [Purpose, Rules and branches, Grain, Calculation logic, Steps, Loading, Error handling, Gaps]
@@ -173,7 +170,7 @@ business_capture:
   example: ""
 
 # Analysis step: the technical section of each object (how the SQL runs and which rows survive), reused in the report. Keep the numbered items in step with `sections`.
-# sections: the bold labels, in order; the final report uses the same list.
+# sections: the bold labels of the analysis, in order; the final report reads them as categories of evidence.
 technical_capture:
   stages: [active]
   sections: [Purpose, Rules and branches, Grain, Steps, Loading, Error handling, Gaps]
@@ -216,11 +213,11 @@ column_trace_capture:
 general:
   stages: [synthesis]
   instruction: |
-    Write for the requested reader. Give each stage a specific heading and start its body with the finding that explains why this stage matters. A business reader needs what changes, for whom and under which conditions. A technical reader needs the operation, its grain and its decisive predicate.
-    - Treat the captured labels as evidence categories. Write the stage finding in plain prose; add a bold label only to group several distinct, relevant facts, in this order when applicable: {{sections}}. Embed the facts in short paragraphs. Use bullets for parallel rules and numbered steps for a sequence. Omit a label and its paragraph if its only point is that the stage does nothing of that kind. Skip repeated facts and routine defaults.
-    - Put a substantive formula beside the step it explains. Name its inputs, row grain and consequence. Use a small table only to compare alternatives on the same attributes; give it short, descriptive column headers. Write cardinality or absolute value in a math cell as \lvert…\rvert or in prose.
-    - Cite the object responsible for a disputed or consequential rule and place the shortest decisive SQL excerpt beside the claim. Put each fence and table on separate lines with blank lines around it.
-    - Give each captured ⚠️ its own list item in the relevant stage, once: impact first, then the SQL condition. Put a material unresolved gap once where it affects the answer. Give an incidental branch one line in its related stage.
+    Edit the hops into one report for the approved reader. Follow the original question from source to result, connecting each material change to the next. Give each stage a specific heading and start its body with the finding that explains why this stage matters. A business reader needs what changes, for whom and under which conditions. A technical reader needs the operation, its grain and its decisive predicate.
+    - Treat the captured labels ({{sections}}) as evidence categories, not as an outline. Open with the stage finding in plain prose. Give each paragraph one point; put several switches or checks that change the answer in bullets or a small table. Use numbered steps only for a sequence the prose has not told. Omit a point that only says the stage does nothing of that kind. Skip repeated facts and routine defaults.
+    - Put a substantive formula beside the step it explains. Name its inputs, row grain and consequence. Use a small table to compare alternatives or show related intermediate results; give it short, descriptive column headers. Write cardinality or absolute value in a math cell as \lvert…\rvert or in prose.
+    - Cite the object responsible for a disputed or consequential rule. Put each fence and table on separate lines with blank lines around it.
+    - Give each captured ⚠️ a short standalone paragraph in the relevant stage, once: impact first, then the SQL condition. Put a material unresolved gap once where it affects the answer. Give an incidental branch one line in its related stage.
   example: ""
 
 # ── Big-picture ETL closing — technical angle only ───────────────────────────
@@ -256,7 +253,7 @@ definitions:
   # Completes the sentence "... Do not add ... separate trace block; ".
   column_trace_details:
     scope: ct
-    text: "explain bindings, each captured calculation and intermediate result, predicates and relevant conversions in detailed Steps instead."
+    text: "explain each calculation, predicate and conversion that changes the answer once, in the stage it belongs to, instead."
   # Column trace, analysis step: the instruction under the traced columns is built from the next four entries.
   # At a procedure that writes a table in scope it starts with `column_trace_procedure_inputs`.
   # When only the traced columns may be recorded as outputs, `column_trace_narrow_outputs` follows
@@ -333,10 +330,10 @@ definitions:
       Use short headings and bullets when they improve scanning; avoid wall-of-text paragraphs.
       SQL always goes in fenced ```sql blocks.
       Use tables only for comparisons, risks, or compact column summaries where row/column layout adds clarity.
-  # Final report and follow-up edits: bold labels inside a section. Keep "no `#` headings": the app writes the headings.
+  # Final report and follow-up edits: no headings inside a section. Keep "no `#` headings": the app writes the headings.
   presentation_section_headings:
     scope: shared
-    text: 'Inside a section body use bold labels, never `#` headings; the engine owns the title, the section headings and the object headers.'
+    text: 'Inside a section body never use `#` headings; the engine owns the title, the section headings and the object headers.'
   # Follow-up edits to a finished report: how much detail to keep. Free to change.
   completed_report_depth:
     scope: shared
@@ -345,10 +342,10 @@ definitions:
   synthesis_report_depth:
     scope: shared
     text: '`sections[].text` carries, for each linked node not limited to one line, the captured rules, predicates, formulas and ⚠️ callouts needed to explain its part in the answer. Correct or omit captured claims contradicted by supplied SQL or metadata, and do not strengthen at-most-one behavior into exactly-one guarantees.'
-  # Final report, only when an analysis captured SQL: where a quoted SQL block goes. Keep "by its id": the app inserts the SQL.
+  # Final report, only when an analysis captured SQL: which quoted SQL blocks the report keeps and how one is introduced. Keep "by its id": the app inserts the SQL.
   synthesis_report_sql_reference:
     scope: shared
-    text: Where a captured SQL block supports an item in this report, keep it at the item's end by its id.
+    text: Keep a captured SQL block, by its id, only where the exact clause settles something the prose leaves open or a technical reader needs it to verify a deciding rule. Say in the sentence before it what to look for.
   # Final report, only when an analysis captured SQL: how the AI reuses a captured SQL block. Keep the id rule: the app inserts the SQL.
   synthesis_captured_sql_reuse:
     scope: shared
@@ -372,11 +369,11 @@ definitions:
   # Final report, business and technical together: where a shared fact is stated. Free to change.
   synthesis_keep_distinct_angles:
     scope: shared
-    text: When business and technical were both captured, state each fact once, under the angle whose question it answers.
+    text: When business and technical were both captured, state each fact once, with the business effect beside its technical cause.
   # Final report: Markdown, formulas and SQL blocks. Free to change.
   synthesis_markdown:
     scope: shared
-    text: 'Markdown only; formulas as LaTeX (`$…$` inline, `$$…$$` block); SQL in ```sql fences. Preserve substantive calculations even when a captured SQL block is also present; where a captured formula and its captured SQL differ, correct the formula to the SQL. State simple mappings and renames in prose, not as equations or tables.'
+    text: 'Markdown only. Use LaTeX for equations (`$…$` inline, `$$…$$` block). Give each equation or pseudocode block a short nearby explanation of what it shows for this question. Present an equation and a SQL excerpt together only when they answer distinct questions; where a captured formula and its captured SQL differ, correct the formula to the SQL. Turn a captured formula without arithmetic on a measure into a sentence. Explain row handling, mappings and renames in prose or labeled pseudocode. Use a `text` fence for multiline pseudocode and a `sql` fence for literal SQL.'
   # Final report: when to mention an object outside the approved scope, in the note on an object in the graph. Free to change.
   synthesis_outside_scope_notes:
     scope: shared
@@ -423,6 +420,6 @@ definitions:
   capture_recipe:
     scope: shared
     text: |-
-      Write the reusable evidence for this object in its section strings, in Markdown without headings. Each applicable item gives the finding, the deciding SQL condition and its consequence. Omit categories whose only finding would be that a mechanism is absent. Record a proven risk once at its cause, with the deciding `bb_ddl` expression in a short ```sql fence. Other SQL follows the snippet rule. Under Gaps, name only missing evidence that changes the answer.
+      As the lineage analyst, write a reusable finding for the approved reader in this object’s section strings, in Markdown without headings. Each applicable item gives the finding, the deciding SQL condition and its consequence. Omit categories whose only finding would be that a mechanism is absent. Record a proven risk once at its cause, grounded in the deciding `bb_ddl` condition. Apply the snippet rule to warnings too. Under Gaps, name only missing evidence that changes the answer.
 
-      Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. In every angle, use a LaTeX `$$ … $$` block on its own lines or a LaTeX `$ … $` formula in a table with its meaning. Short formulas may sit inline. Renames need no equation. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.
+      Explain each supported calculation and dependent intermediate once within its natural rule or transformation step, including inputs, affected rows, meaning and consequences. Preserve every term and branch. Use an equation only for arithmetic that produces an amount, rate or other measure: adding, subtracting, multiplying, dividing or aggregating. Describe a copied, replaced or defaulted value, a choice between sources, a chosen row and a factor of 1 in a sentence. Give each equation or pseudocode block a short nearby explanation of what it shows for the question. Use `$$ … $$` for a displayed equation. Explain row selection and state changes in prose or labeled pseudocode using the source names. Distinguish input, intermediate and final row grain. Later filters or deletes can empty a partition.
