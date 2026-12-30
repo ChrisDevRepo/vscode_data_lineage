@@ -1016,7 +1016,7 @@ class SqlReader {
       const path = { query, by };
       for (const output of this.outputs(query)) {
         if (output.label === column) return keep(path, true);
-        if (output.star) open.push(...this.starred(query, output).map(member => ({ member, by: path })));
+        if (output.star) for (const each of this.starred(query, output)) open.push({ member: each, by: path });
       }
     }
     if (unknown) return;
@@ -1034,7 +1034,7 @@ class SqlReader {
       if (columns) width += columns.length;
       else if (!next.query || next.pivoted) return;
       else for (const output of this.outputs(next.query)) {
-        if (output.star) open.push(...this.starred(next.query, output));
+        if (output.star) for (const each of this.starred(next.query, output)) open.push(each);
         else width++;
       }
       if (open.length + width > 2 * MAX_COLUMNS) return;
@@ -1099,8 +1099,11 @@ class SqlReader {
   private baseTable(member: Member | undefined, { column: written, byAlias }: Change): readonly string[] | undefined {
     // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
     if (member?.query?.members.length === 0) return;
-    // Where only variables change, the server takes the first table.
-    if (member?.query && written === VARIABLE) return this.tablesBehind([member]).find(({ call }) => !call)?.parts;
+    // Where only variables change, the server takes the first table, or a function that reads one.
+    if (member?.query && written === VARIABLE) {
+      const tables = this.tablesBehind([member]);
+      return (tables.find(({ call }) => !call) ?? tables[0])?.parts;
+    }
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (byAlias ? undefined : 0);
     const seen = new Set<Query>();
@@ -1132,7 +1135,7 @@ class SqlReader {
       if (parts && !query) tables.push(member);
       if (!query || query.readOnly || seen.has(query)) continue;
       seen.add(query);
-      open.push(...[...query.members].reverse());
+      for (let at = query.members.length; at-- > 0;) open.push(query.members[at]);
     }
     return tables;
   }

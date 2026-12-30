@@ -418,6 +418,8 @@ it('ends a star over stars that doubles its columns', () => {
 
 it.each([
   ['a read-only query', 'WITH q AS (SELECT z.a FROM dbo.T t CROSS APPLY (SELECT a, c FROM (SELECT * FROM dbo.S UNION SELECT * FROM dbo.S) s) z) UPDATE q SET a = 1', ['T']],
+  ['a DISTINCT beside a star, INSERT', 'WITH q AS (SELECT x.* FROM dbo.X x CROSS JOIN (SELECT DISTINCT i FROM dbo.S) l) INSERT INTO q SELECT 1, 2', ['X']],
+  ['a UNION beside a star, MERGE', 'WITH q AS (SELECT x.* FROM (SELECT i FROM dbo.S UNION SELECT f FROM dbo.L2) l CROSS JOIN dbo.X x) MERGE q USING dbo.L2 h ON 1=1 WHEN MATCHED THEN DELETE;', ['X']],
   ['a CTE that names itself', 'WITH q AS (SELECT a FROM q) DELETE q', []],
 ])('ends the search for the changed table behind %s, without a catalog', (_form, sql, changed) =>
   expect(readSql(sql, false).names.filter(({ use }) => use === 'write' || use === 'delete').map(({ parts }) => parts.at(-1))).toEqual(changed));
@@ -429,6 +431,13 @@ it('passes over a pivot beside the only table a change can reach, without a cata
 it('keeps the text around a damaged column list', () =>
   expect(readSql('WITH c (1, q) AS (SELECT T.a, S.c FROM dbo.T JOIN dbo.S ON 1 = 1) UPDATE c SET q = 1', false).names
     .filter(({ use }) => use === 'write').map(({ parts }) => parts)).toEqual([['dbo', 'S']]));
+
+it.each([
+  ['a change of variables', (tables: string) => `WITH q AS (SELECT 1 AS a FROM ${tables}) UPDATE q SET @v = a`],
+  ['a value behind a star', (tables: string) => `UPDATE dbo.T SET @v = (SELECT TOP 1 0 + b FROM (SELECT * FROM ${tables}) y)`],
+  ['a column list', (tables: string) => `WITH q (a, b) AS (SELECT * FROM (SELECT * FROM ${tables}) y) UPDATE q SET a = 1`],
+])('reads one list of 150,000 tables in %s', (_form, sql) =>
+  expect(readSql(sql(Array(150_000).fill('dbo.T').join()), false).names.length).toBeGreaterThanOrEqual(150_000));
 
 it.each(LOADS)('a table of another server stays there when its database is named like the own one (%s)', async path => {
   const model = await load(path, { database: 'Own', objects: [
@@ -583,7 +592,7 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
   const links = async (sql: string) => lineageOf(await load(path, { database: 'Own', objects: [
     { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.U', columns: ['a', 'b'] }, { name: 'dbo.X', columns: ['a', 'b'] },
     { name: 'dbo.S', columns: ['i', 'c', 'g'] }, { name: 'dbo.L2', columns: ['f'] },
-    { name: 'dbo.P', type: 'procedure', sql: `DECLARE @v int; ${sql}` },
+    { name: 'dbo.Ft', type: 'function', columns: ['r'] }, { name: 'dbo.P', type: 'procedure', sql: `DECLARE @v int; ${sql}` },
   ] }));
 
   it.each([
@@ -648,7 +657,12 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
     ['WITH q AS (SELECT v.m FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (COALESCE(s.c, 1), t.b)) v(k, m)) UPDATE q SET m = 1;', 'p>t'],
     ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.a), (t.b)) v(k)) UPDATE q SET a = k;', 'p>t'],
     ['WITH q AS (SELECT t.a, v.k FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (t.a), (s.c)) v(k)) UPDATE q SET a = k;', 'p>t'],
-    // Only variables change: the server takes the first table.
+    // Only variables change: the server takes the first table, or a function that reads one.
+    ['WITH q AS (SELECT z.r FROM dbo.Ft(1) z) UPDATE q SET @v = r;', 'p>ft'],
+    ['UPDATE q SET @v = r FROM (SELECT * FROM dbo.Ft(1)) q;', 'p>ft'],
+    ['WITH q AS (SELECT r FROM dbo.Ft(1)) MERGE q USING dbo.L2 l ON 1=1 WHEN MATCHED THEN UPDATE SET @v = r;', 'p>ft'],
+    ["WITH q AS (SELECT y.r, s.value FROM STRING_SPLIT('1', ',') s CROSS JOIN (SELECT z.r FROM dbo.Ft(1) z) y) UPDATE q SET @v = r;", 'p>ft'],
+    ['WITH q AS (SELECT y.k, z.r FROM (SELECT 1 AS k) y CROSS JOIN dbo.Ft(1) z CROSS APPLY dbo.Fn(z.r) n) UPDATE q SET @v = k;', 'p>ft'],
     ['WITH q AS (SELECT x.b, s.i FROM dbo.X x CROSS JOIN dbo.S s) UPDATE q SET @v = i;', 'p>x'],
     ['WITH q AS (SELECT x.b, s.i FROM dbo.S s CROSS JOIN dbo.X x) UPDATE q SET @v = b, @v = b + i;', 'p>s'],
     ['UPDATE q SET @v = 1 FROM (SELECT x.b, s.i FROM dbo.X x JOIN dbo.S s ON 1=1) q;', 'p>x'],
