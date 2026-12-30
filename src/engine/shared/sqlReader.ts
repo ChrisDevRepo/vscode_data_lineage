@@ -56,7 +56,10 @@ interface Member {
   alias: string;
   /** The alias is the last part of a qualified name, so a written alias wins over it. */
   implied?: boolean;
-  pivoted?: boolean;
+  /** How many tables stand in front of the pivot that reads this entry and hides it behind. */
+  pivotedAt?: number;
+  /** The first entry a pivot reads; it stands in place of all from there on. */
+  first?: number;
   parts?: readonly string[];
   /** The object takes arguments, so it is a function (or a table with an old-style hint). */
   call?: boolean;
@@ -109,6 +112,8 @@ interface Output {
   label?: string;
   ref?: readonly string[];
   star?: boolean;
+  /** The columns a pivot uses up, which its `*` leaves out. */
+  uses?: ReadonlySet<string>;
 }
 
 /** The common table expressions of a statement, with those of the statement around it. */
@@ -198,7 +203,14 @@ const HINTS = words('NOLOCK READUNCOMMITTED UPDLOCK REPEATABLEREAD SERIALIZABLE 
 const SYSTEM_TYPE = /^sys\.(binary|char|datetime2|datetimeoffset|dec|decimal|float|nchar|numeric|nvarchar|time|varbinary|varchar|vector|xml)$/i;
 
 /** Whether a change can pass through the member, to a table of its own or left of its APPLY. */
-const isWritable = ({ parts, query, pivoted }: Member) => !pivoted && Boolean(parts || (query && !query.readOnly));
+const isWritable = ({ parts, query }: Member) => Boolean(parts || (query && !query.readOnly));
+
+/** The entries of a table list seen from a place, from the last; a pivot hides those it reads. */
+function* fromLast({ members, start = 0, end = members.length }: Sources): Generator<Member> {
+  for (let at = end; at-- > start; at = members[at].first ?? at) yield members[at];
+}
+
+const entries = (sources: Sources): Member[] => [...fromLast(sources)].reverse();
 
 class SqlReader {
   private readonly tokens: SqlToken[];
@@ -383,7 +395,6 @@ class SqlReader {
         else {
           this.sourcesAt.set(at, own);
           at = this.readTableList(at + 1, to, own, scope, query);
-          if (query && own.members.length && own.members.every(m => m.pivoted)) query.readOnly = true;
         }
       } else if (needsSource && this.tokens[at].parts[0]?.toUpperCase() === 'USING'
         && /^using/i.test(this.tokens[at].text)) {
@@ -458,6 +469,8 @@ class SqlReader {
         else {
           open.push({ end: this.close.get(at), sources: own, query: inside.query });
           if (this.tokens[at].text === '{' && this.key(at + 1) === 'FN') start = ++at;
+          // `UNPIVOT (v FOR k IN (a, b))` hands on the values of the list.
+          if (this.key(at - 1) === 'UNPIVOT') at += 4;
         }
       } else if (word === 'SELECT' || SET_OPERATOR.test(word) || (word === 'FROM' && own)) {
         // In Fabric the tables can stand first: `(FROM dbo.T SELECT a)`.
@@ -490,7 +503,7 @@ class SqlReader {
   /** Whether the parenthesis at `at` holds no value: the columns of an alias, a size, a window. */
   private isList(at: number): boolean {
     const before = this.key(at - 2);
-    return /^(AS|OVER|WITH|PIVOT|UNPIVOT)$/.test(this.key(at - 1)) || (this.nameAt(at - 1) !== undefined
+    return /^(AS|OVER|WITH)$/.test(this.key(at - 1)) || (this.nameAt(at - 1) !== undefined
       && (before === ')' || before === 'AS' || this.nameAt(at - 2) !== undefined || (before === '(' && TAKES_WORD.test(this.key(at - 3)))));
   }
 
@@ -517,9 +530,9 @@ class SqlReader {
     if (inner.some(isPrefix)) return false;
     if (prefixes.some(prefix => this.answersTo(target, prefix))) return true;
     if (isPrefix(own)) return false;
-    if (inner.some(({ members, start, end }) => members.slice(start, end).some(member => this.hasColumn(member, ref[0]) !== false))) return false;
+    if (inner.some(next => entries(next).some(member => this.hasColumn(member, ref[0]) !== false))) return false;
     const known = this.hasColumn(target, ref[0]) ?? (direct && ref.length === 1 ? undefined : false);
-    return known ?? own.members.every(member => member === target || this.hasColumn(member, ref[0]) === false);
+    return known ?? entries(own).every(member => member === target || this.hasColumn(member, ref[0]) === false);
   }
 
   /** Behind `TOP (1) PERCENT WITH TIES`. */
@@ -691,7 +704,7 @@ class SqlReader {
       }
       const count = members.length;
       at = this.readTable(at, members, scope, outer);
-      at = this.readBehindTable(at, to, operands, members[count], scope, query);
+      at = this.readBehindTable(at, to, operands, own, members[count], scope, query);
       if (at >= to || !(this.key(at) === ',' || this.key(at) === 'JOIN')) return at;
       at++;
     }
@@ -787,7 +800,7 @@ class SqlReader {
    * Passes over the alias, hints, clauses and join condition of a table, up to the word that starts
    * the next table or another clause; inside `CASE .. END` neither a comma nor a clause word does.
    */
-  private readBehindTable(at: number, to: number, operands: Operand[], member?: Member, scope?: Scope, query?: Query): number {
+  private readBehindTable(at: number, to: number, operands: Operand[], { members }: Sources, member?: Member, scope?: Scope, query?: Query): number {
     let aliased = false;
     let cases = 0;
     while (at < to) {
@@ -795,7 +808,15 @@ class SqlReader {
       if (word === 'JOIN' || (cases === 0 && (word === ',' || ENDS_LIST.has(word)
         || (word === 'WINDOW' && this.key(at + 2) === 'AS' && this.key(at + 3) === '(')))) return at;
       if (word === '(') {
-        at = this.enter(at, scope);
+        let input: Sources | undefined;
+        if (/PIVOT$/.test(this.key(at - 1))) {
+          const { start, outer } = operands.at(-1)!;
+          input = { members, start, end: members.length, outer };
+          member = this.readPivot(at, input);
+          // The alias of a pivot stands behind it.
+          aliased = false;
+        }
+        at = this.enter(at, scope, input);
         continue;
       }
       const { end } = operands.at(-1)!;
@@ -804,11 +825,6 @@ class SqlReader {
       else if (word === 'END') cases--;
       // An alias stands before `ON` and TABLESAMPLE, never behind them.
       if (word === 'ON' || word === 'TABLESAMPLE') aliased = true;
-      // The alias of a pivot stands behind it.
-      if (member && (word === 'PIVOT' || word === 'UNPIVOT')) {
-        member.pivoted = true;
-        aliased = false;
-      }
       // The temporal clause precedes the alias. CONTAINED IN is part of the range.
       if (word === 'CONTAINED' && this.key(at + 1) === 'IN') { at++; continue; }
       if (member && !aliased && this.isAlias(at)) {
@@ -819,6 +835,32 @@ class SqlReader {
       at = this.pass(at, query);
     }
     return at;
+  }
+
+  /**
+   * Adds the pivot whose parenthesis opens at `at` in place of the left operand it reads: a
+   * read-only query that gives all columns it does not use up and then its own.
+   */
+  private readPivot(at: number, input: Sources): Member {
+    for (const member of fromLast(input)) member.pivotedAt = input.end;
+    // `(MAX(v) FOR k IN ([1], [2]))` uses up v and k, `(v FOR k IN (a, b))` a and b.
+    const pivots = this.key(at - 1) === 'PIVOT', value = pivots ? at + 2 : at + 1, list = this.behind(value) + 3;
+    const pair = this.lastParts(value, list - 1), names = this.lastParts(list, this.close.get(list)!);
+    const [uses, gives] = pivots ? [pair, names] : [names, pair];
+    const outputs = [{ star: true, uses: new Set(uses) }, ...gives.map(label => ({ label }))];
+    const pivot: Member = { alias: '', first: input.start, query: { ...input, from: at, readOnly: true, outputs } };
+    input.members.push(pivot);
+    return pivot;
+  }
+
+  /** The last part of each name from `from` to `to`. */
+  private lastParts(from: number, to: number): string[] {
+    const names: string[] = [];
+    for (let at = from; at < to; at++) {
+      const name = this.nameAt(at);
+      if (name) names.push(this.fold(name.at(-1)!));
+    }
+    return names;
   }
 
   private isAlias(at: number): boolean {
@@ -836,8 +878,9 @@ class SqlReader {
   }
 
   /** What the target of a change names: an entry of its table list, a CTE or the object itself. */
-  private target({ parts, at, scope, byAlias, member: merged, sources: { members } }: Change): Member | undefined {
+  private target({ parts, at, scope, byAlias, member: merged, sources }: Change): Member | undefined {
     if (merged) return merged;
+    const members = byAlias ? entries(sources) : [];
     if (byAlias && parts.length === 1) {
       this.steps += members.length;
       const alias = this.fold(parts[0]);
@@ -921,8 +964,7 @@ class SqlReader {
   }
 
   /** The columns of a named object, as far as the catalog holds them. */
-  private columnsOf({ parts, pivoted, args, builtIn, local }: Member): string[] | undefined {
-    if (pivoted) return;
+  private columnsOf({ parts, args, builtIn, local }: Member): string[] | undefined {
     const columns = (args === undefined ? undefined : this.rowsetColumns(args, local ? '' : builtIn ?? ''))
       ?? (parts && builtIn === undefined ? this.catalog?.columns(parts) : undefined);
     return columns?.map(column => this.fold(column));
@@ -962,7 +1004,7 @@ class SqlReader {
       this.steps += members.length;
       for (const [i, { alias }] of members.entries()) if (!index.get(alias)?.push(i)) index.set(alias, [i]);
     }
-    const found = (index.get(prefix.at(-1)!) ?? []).filter(i => i >= start && i < end).map(i => members[i]);
+    const found = (index.get(prefix.at(-1)!) ?? []).filter(i => i >= start && i < end && (members[i].pivotedAt ?? end) >= end).map(i => members[i]);
     return found.filter(member => this.answersTo(member, prefix) || !(outer || member.parts));
   }
 
@@ -975,10 +1017,10 @@ class SqlReader {
     for (let next: Sources | undefined = sources; next; next = next.outer) {
       const found = prefix.length ? this.named(next, prefix) : [];
       // From the end, as a chain of APPLY mostly names the entry before it.
-      for (let at = prefix.length ? 0 : next.end ?? next.members.length; at-- > (next.start ?? 0);) {
-        const known = isWritable(next.members[at]) && this.hasColumn(next.members[at], ref[0]);
-        if (known) return [next.members[at]];
-        if (known === undefined) found.push(next.members[at]);
+      for (const member of prefix.length ? [] : fromLast(next)) {
+        const known = isWritable(member) && this.hasColumn(member, ref[0]);
+        if (known) return [member];
+        if (known === undefined) found.push(member);
       }
       if (found.length) return found;
     }
@@ -987,7 +1029,7 @@ class SqlReader {
 
   /** The members a `*` stands for; a name that no table has is one of unknown columns. */
   private starred(query: Query, { ref }: Output): Member[] {
-    const named = ref ? this.owners(query, ref) : query.members;
+    const named = ref ? this.owners(query, ref) : entries(query);
     return named.length ? named : [{ alias: '' }];
   }
 
@@ -1002,11 +1044,11 @@ class SqlReader {
     };
     for (const { member: next, by } of open) {
       this.steps++;
-      const { query, pivoted } = next;
+      const { query } = next;
       const columns = query ? this.columnList(query) : this.columnsOf(next);
       if (columns?.includes(column)) return keep(by, true);
       if (columns || (query && seen.has(query))) continue;
-      if (!query || pivoted || query.found?.get(column) === false) {
+      if (!query || query.found?.get(column) === false) {
         if (!this.hasNone(next, column)) unknown = !keep(by, false);
         continue;
       }
@@ -1016,7 +1058,7 @@ class SqlReader {
       const path = { query, by };
       for (const output of this.outputs(query)) {
         if (output.label === column) return keep(path, true);
-        if (output.star) for (const each of this.starred(query, output)) open.push({ member: each, by: path });
+        if (output.star && !output.uses?.has(column)) for (const each of this.starred(query, output)) open.push({ member: each, by: path });
       }
     }
     if (unknown) return;
@@ -1024,22 +1066,23 @@ class SqlReader {
     return false;
   }
 
-  /** How many columns the member has, if every part of it is known. */
-  private width(member: Member): number | undefined {
-    const open = [member];
-    let width = 0;
-    for (const next of open) {
-      if (next.parts && !next.query && this.catalog?.hasXmlColumn(next.parts)) return;
-      const columns = next.query && !next.pivoted ? this.columnList(next.query) : this.columnsOf(next);
-      if (columns) width += columns.length;
-      else if (!next.query || next.pivoted) return;
-      else for (const output of this.outputs(next.query)) {
-        if (output.star) for (const each of this.starred(next.query, output)) open.push(each);
-        else width++;
+  /** The columns of the member in their order, as far as they have a name, if all are known. */
+  private columnNames(member: Member): (string | undefined)[] | undefined {
+    const names: (string | undefined)[] = [];
+    const open: { member?: Member; label?: string; uses: readonly ReadonlySet<string>[] }[] = [{ member, uses: [] }];
+    for (let next = open.pop(); next; next = open.pop()) {
+      const { member: { parts, query } = {}, label, uses } = next;
+      if (parts && this.catalog?.hasXmlColumn(parts)) return;
+      const columns = !next.member ? [label] : query ? this.columnList(query) : this.columnsOf(next.member);
+      if (columns) names.push(...columns.filter(name => name === undefined || !uses.some(used => used.has(name))));
+      else if (!query) return;
+      else for (const output of [...this.outputs(query)].reverse()) {
+        if (!output.star) open.push({ label: output.label, uses });
+        else for (const each of this.starred(query, output).reverse()) open.push({ member: each, uses: output.uses ? [...uses, output.uses] : uses });
       }
-      if (open.length + width > 2 * MAX_COLUMNS) return;
+      if (open.length + names.length > 2 * MAX_COLUMNS) return;
     }
-    return width;
+    return names;
   }
 
   /**
@@ -1053,7 +1096,7 @@ class SqlReader {
     let sources: Sources = query;
     if (at >= 0) {
       const parts = this.outputs(query).flatMap((output): { member?: Member; ref?: readonly string[]; width?: number }[] => (output.star
-        ? this.starred(query, output).map(member => ({ member, width: this.width(member) }))
+        ? this.starred(query, output).map(member => ({ member, width: this.columnNames(member)?.length }))
         : [{ ref: output.ref, width: 1 }]));
       if (names) {
         // The list names every column: it gives the width from the first unknown star to the last.
@@ -1085,7 +1128,7 @@ class SqlReader {
     if (!ref) return;
     const found = this.owners(sources, ref).filter(isWritable);
     // With nothing around it, a column that the catalog does not know still is one of its own.
-    return [found.length || query.outer ? found : query.members, ref.at(-1)!];
+    return [found.length || query.outer ? found : entries(query), ref.at(-1)!];
   }
 
   /** Whether `qualifier` names the member: its alias, or its name with what is written of it. */
@@ -1111,7 +1154,7 @@ class SqlReader {
       const { query } = member;
       if (query.readOnly || seen.has(query)) return;
       seen.add(query);
-      const [members, column] = (wanted !== undefined && this.supplier(query, wanted)) || [query.members];
+      const [members, column] = (wanted !== undefined && this.supplier(query, wanted)) || [entries(query)];
       if (column === undefined || members.length !== 1) return this.onlyTable(members, typeof wanted === 'string');
       [[member], wanted] = [members, column];
     }
@@ -1130,12 +1173,11 @@ class SqlReader {
     const open = [...members].reverse(), seen = new Set<Query>(), tables: Member[] = [];
     for (let member = open.pop(); member; member = open.pop()) {
       this.steps++;
-      const { query, parts, pivoted } = member;
-      if (pivoted) continue;
+      const { query, parts } = member;
       if (parts && !query) tables.push(member);
       if (!query || query.readOnly || seen.has(query)) continue;
       seen.add(query);
-      for (let at = query.members.length; at-- > 0;) open.push(query.members[at]);
+      for (const each of fromLast(query)) open.push(each);
     }
     return tables;
   }
