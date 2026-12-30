@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import { Logger } from '../utils/log';
+import { notifyError } from './notices';
+import { OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from './outputChannel';
 import { SidebarProvider } from './sidebarProvider';
 
 type ExtensionRuntime = typeof import('./extensionRuntime').default;
@@ -14,8 +17,14 @@ export async function activate(context: vscode.ExtensionContext) {
   try {
     runtime = (await import('./extensionRuntime.js')).default;
   } catch (err) {
-    void vscode.window.showErrorMessage(
-      'Data Lineage could not load its runtime bundle. Reinstall the extension.',
+    // The runtime, which owns the channel, did not load.
+    const channel = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME, { log: true });
+    context.subscriptions.push(channel);
+    notifyError(
+      Logger.create(channel, 'Config'),
+      'Load runtime bundle',
+      `Data Lineage could not load its runtime bundle. Reinstall the extension — ${OUTPUT_POINTER}.`,
+      err,
     );
     throw err;
   }

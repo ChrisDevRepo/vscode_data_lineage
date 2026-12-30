@@ -102,6 +102,9 @@ export type ModelPortErrorCode =
  * exception never reaches a log or the UI.
  */
 export class ModelPortError extends Error {
+  /** Set by the model port once it has written this failure on an error line. */
+  public logged?: boolean;
+
   public constructor(
     public readonly code: ModelPortErrorCode,
     message: string,
@@ -350,7 +353,7 @@ export function errorToolTurnResult(error: unknown, diagnostic: ProviderErrorDia
  * a malformed request of Data Lineage. Any other throw is Data Lineage's own code: internal.
  */
 export function classifyTurnStop(error: unknown, diagnostic: ProviderErrorDiagnostic): TurnStop {
-  const base = { phase: diagnostic.phase, diagnostic };
+  const base = { phase: diagnostic.phase, diagnostic, ...(error instanceof ModelPortError && error.logged && { logged: true }) };
   if (!(error instanceof ModelPortError)) return { ...base, source: 'internal', code: diagnostic.code ?? diagnostic.name };
   if (isTransportProviderError(diagnostic)) return { ...base, source: 'network', code: causeCodes(diagnostic)[0] ?? error.code };
   if (error.code === 'unsupported_response') {

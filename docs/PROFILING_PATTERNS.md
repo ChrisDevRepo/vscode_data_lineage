@@ -141,8 +141,8 @@ Defaults and ranges are listed in
 ## Diagnostics
 
 A failed statistics request closes its connection and leaves the graph open.
-The panel shows the original message of the server. The log names only its SQL error number under
-`[Stats]`, since the message can hold table values.
+The panel shows the original message of the server, and an error line under `[Stats]` holds the
+same text with its SQL error number; secrets are removed from both.
 During import a failed platform probe logs a `[DB]` warning and the graph
 can load with an unknown platform.
 

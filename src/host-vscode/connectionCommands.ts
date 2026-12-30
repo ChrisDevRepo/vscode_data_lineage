@@ -9,7 +9,7 @@ import { Logger, type LogChannel } from '../utils/log';
 import { readDeclaredNumericSetting } from '../configCore';
 import { openBuiltInSession, type BuiltInEnv } from '../engine/db/builtInProvider';
 import { untilAborted, untilSignedIn } from '../engine/db/signInWait';
-import { builtInTarget, CONNECTION_ERROR_LABELS, describeConnectionError } from './connectionErrors';
+import { builtInTarget, CONNECTION_ERROR_LABELS, connectionErrorFields, describeConnectionError } from './connectionErrors';
 import { connectionPickItem, deleteBuiltInConnection, readBuiltInConnections, upsertBuiltInConnection } from './connectionStore';
 import { acquireSqlToken, defaultTenantId, listTenants, pickAccount, type EntraTenant } from './entraSignIn';
 import {
@@ -19,8 +19,8 @@ import {
 } from '../engine/db/connectionSettings';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
 import { cancellationToken, withCancellableProgress } from './bridgeHost';
-import { errorMessage } from '../utils/errorMessage';
 import { notifyError } from './notices';
+import { OUTPUT_POINTER } from './outputChannel';
 import { vscodeSettingName } from './settingName';
 
 const WIZARD_TITLE = 'Add Database Connection';
@@ -188,7 +188,7 @@ export async function runAddConnectionFlow(
               return { account: picked, tenants: ended.aborted ? [] : await listTenants(picked, logger) };
             }, outer);
           } catch (err) {
-            notifyError(logger, 'Pick Microsoft account', errorMessage(err), err);
+            notifyError(logger, 'Pick Microsoft account', `Data Lineage: Microsoft sign-in failed — ${OUTPUT_POINTER}.`, err);
             return 'back';
           }
           if (!signedIn) return 'cancel';
@@ -259,6 +259,7 @@ export async function runAddConnectionFlow(
         await session.dispose();
         return undefined;
       } catch (err) {
+        logger.error('Database connection test failed', connectionErrorFields(err));
         return describeConnectionError(err, builtInTarget(connection, connection.database));
       }
     });

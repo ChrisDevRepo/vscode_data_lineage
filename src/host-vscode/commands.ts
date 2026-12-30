@@ -14,7 +14,6 @@ import type { AiTraceWriter } from '../ai/observability/aiTraceWriter';
 import { registerConnectionCommands } from './connectionCommands';
 import { loadDmvQueries } from './dbHost';
 import { registerAiModelCommands } from './aiModelCommands';
-import { errorMessage } from '../utils/errorMessage';
 import { vscodeSettingName } from './settingName';
 import { OUTPUT_POINTER } from './outputChannel';
 
@@ -73,7 +72,7 @@ export function registerCommands(
         await vscode.env.clipboard.writeText(dump);
         configLogger.info('Copy debug info — copied to clipboard');
       } catch (err) {
-        notifyError(configLogger, 'Copy debug info', 'Data Lineage: Failed to copy debug info.', err, { command: 'dataLineageViz.copyDebugInfo' });
+        notifyError(configLogger, 'Copy debug info', `Data Lineage: Failed to copy debug info — ${OUTPUT_POINTER}.`, err, { command: 'dataLineageViz.copyDebugInfo' });
       }
     }),
 
@@ -102,7 +101,7 @@ export function registerCommands(
         notifyError(
           configLogger,
           'Enable AI trace logging',
-          'Data Lineage: Failed to enable AI trace logging.',
+          `Data Lineage: Failed to enable AI trace logging — ${OUTPUT_POINTER}.`,
           err,
           { command: 'dataLineageViz.enableAiTraceLogging', traceRoot },
         );
@@ -143,7 +142,7 @@ export function registerCommands(
         return state;
       } catch (err) {
         if (key) smDumps.delete(key);
-        notifyError(aiLogger, 'Dump SM state', 'Data Lineage: Failed to dump SM state.', err, { command: 'dataLineageViz.dumpSmState' });
+        notifyError(aiLogger, 'Dump SM state', `Data Lineage: Failed to dump SM state — ${OUTPUT_POINTER}.`, err, { command: 'dataLineageViz.dumpSmState' });
       }
     }),
 
@@ -253,8 +252,7 @@ export function registerCommands(
         configLogger.info(`Model forced: ${model.nodes.length} nodes, ${model.edges.length} edges`);
         configLogger.debug(`Model forced for project: ${sess.projectName}`);
       } catch (err) {
-        const msg = errorMessage(err);
-        notifyError(configLogger, 'Open external project', `Data Lineage: Failed to read file — ${msg}`, err, {
+        notifyError(configLogger, 'Open external project', `Data Lineage: Failed to read file — ${OUTPUT_POINTER}.`, err, {
           command: 'dataLineageViz.openExternalProject',
           path: uri.fsPath,
         });

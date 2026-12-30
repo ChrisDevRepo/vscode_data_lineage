@@ -10,7 +10,7 @@ import { postToWebview } from './bridgeHost';
 import { errorMessage } from '../utils/errorMessage';
 import { Logger } from '../utils/log';
 import { OUTPUT_CHANNEL_NAME, OUTPUT_POINTER } from './outputChannel';
-import { notifyWarning, vscodeNotifier } from './notices';
+import { notifyError, notifyWarning, vscodeNotifier } from './notices';
 import { clearOnceToasts } from '../utils/notifications';
 import { migrateProjectStore, type ProjectStoreDropReport } from '../engine/projectStore';
 import type { CompiledParseRules } from '../engine/sqlBodyParser';
@@ -215,12 +215,11 @@ export async function activateRuntime(context: vscode.ExtensionContext) {
     }
   } catch (err) {
     lineageRuntime = undefined;
-    const detail = errorMessage(err);
-    notifyWarning(
+    notifyError(
       logger,
       'Initialise AI surface',
-      `Data Lineage: the AI assistant could not start (${detail}). `
-      + 'Lineage visualisation, parsing and the graph are unaffected.',
+      `Data Lineage: The AI assistant could not start — ${OUTPUT_POINTER}.`,
+      err,
       { aiEnabled: String(aiEnabled) },
     );
   }

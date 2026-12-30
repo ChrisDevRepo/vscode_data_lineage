@@ -2,6 +2,8 @@ import type { ChatOpenAI, ChatOpenAIResponses } from '@langchain/openai';
 import OpenAI from 'openai';
 import { EntryResponses } from './entryRequest';
 import { cancelledError, ModelPortError } from '../model/modelPort';
+import { maskSecretLiteral } from '../support/text';
+import { errorMessage } from '../../utils/errorMessage';
 
 /** A host grant bound to the current viewer, deployment, graph and live turn. */
 export interface BackgroundAccess {
@@ -36,6 +38,11 @@ function waitForPoll(signal?: AbortSignal): Promise<void> {
 const denied = () => new ModelPortError('no_permission', 'Summary access is unavailable.');
 const uncertain = () => new ModelPortError('provider_error',
   'We could not confirm submission. No new request was sent.');
+/**
+ * A provider's text about a job: the job ID stays in the live invocation, so it is masked here; the
+ * port redacts the text once, with the API key.
+ */
+const providerFailure = (message: string, jobId: string) => new Error(maskSecretLiteral(message, jobId));
 
 /**
  * LangChain owns the tool schema, messages and result conversion. Only a completed response
@@ -79,7 +86,8 @@ export function createBackgroundSynthesis(
         } catch (error) {
           if (signal?.aborted) throw cancelledError();
           if (error instanceof ModelPortError) throw error;
-          if (transient(error) || !(error instanceof OpenAI.APIError)) throw uncertain();
+          // An HTTP reply is the provider's own error; without one, nothing says what arrived.
+          if (!(error instanceof OpenAI.APIError) || error.status === undefined) throw uncertain();
           throw error;
         }
       };
@@ -123,10 +131,8 @@ export function createBackgroundSynthesis(
             job = await responses.retrieve(id, {}, { signal, timeout: 30_000 });
           } catch (error) {
             await authorize(true);
-            if (!transient(error)) {
-              // No provider body or strict-schema fallback for a status read.
-              throw new ModelPortError('provider_error', 'Unable to retrieve the summary.');
-            }
+            // No cause, so a status read never takes the strict-schema fallback.
+            if (!transient(error)) throw providerFailure(errorMessage(error), id);
             failures++;
             continue;
           }
@@ -137,7 +143,7 @@ export function createBackgroundSynthesis(
           failures = 0;
         }
         if (job.status !== 'completed' || job.error || !Array.isArray(job.output)) {
-          throw new ModelPortError('provider_error', 'The summary did not complete.');
+          throw providerFailure(job.error?.message || 'The summary did not complete.', id);
         }
         return job;
       } finally {

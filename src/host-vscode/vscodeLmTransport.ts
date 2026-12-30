@@ -10,7 +10,7 @@ import type { CallbackManagerForLLMRun } from '@langchain/core/callbacks/manager
 import { BaseChatModel, type BaseChatModelCallOptions } from '@langchain/core/language_models/chat_models';
 import { AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage, type BaseMessage, type MessageContent, type UsageMetadata } from '@langchain/core/messages';
 import { ChatGenerationChunk, type ChatResult } from '@langchain/core/outputs';
-import { cancelledError, ModelPortError } from '../ai/model/modelPort';
+import { cancelledError, ModelPortError, type ModelPortErrorCode } from '../ai/model/modelPort';
 import { errorMessage } from '../utils/errorMessage';
 import { isRecord } from '../utils/isRecord';
 import { toPortError, type ChatTool, type ProviderChat } from '../ai/model/providerModelPort';
@@ -256,20 +256,19 @@ function parseUsageData(data: unknown): UsageMetadata | undefined {
   };
 }
 
-const MODEL_UNAVAILABLE_MESSAGE = 'This model is not available to extensions. Pick another model.';
-
 /** VS Code shows this in its language-model access dialog. */
 const ACCESS_JUSTIFICATION = 'Data Lineage Viz uses the selected model to analyse your SQL lineage.';
 
-const NO_PERMISSION_MESSAGE = 'Language model access was not allowed. Allow it in the Accounts menu (Manage Language Model Access) or pick another model.';
-
 /**
- * A listed model the host refuses to serve: `NotFound`, or a provider `model_not_supported` code,
- * which only appears inside a failed request's message.
+ * The port code of a host refusal; `undefined` leaves it to the port. A listed model the host does
+ * not serve is `NotFound`, or a provider `model_not_supported` code, which only appears inside a
+ * failed request's message. The message itself stays the host's.
  */
-function isModelUnavailable(error: unknown): boolean {
-  if (!isRecord(error)) return false;
-  return error.code === 'NotFound' || (typeof error.message === 'string' && error.message.includes('model_not_supported'));
+function portCodeOf(error: unknown): ModelPortErrorCode | undefined {
+  if (!isRecord(error)) return undefined;
+  if (error.code === 'NotFound' || (typeof error.message === 'string' && error.message.includes('model_not_supported'))) return 'model_not_found';
+  if (error.code === 'NoPermissions') return 'no_permission';
+  return error.code === 'Blocked' ? 'blocked' : undefined;
 }
 
 /**
@@ -400,9 +399,7 @@ export class VscodeLmChatModel extends BaseChatModel<VscodeLmCallOptions> {
         ...(usage ? { usage_metadata: usage } : {}),
       }));
     } catch (error) {
-      if (isModelUnavailable(error)) throw new ModelPortError('model_not_found', MODEL_UNAVAILABLE_MESSAGE, error);
-      if (isRecord(error) && error.code === 'NoPermissions') throw new ModelPortError('no_permission', NO_PERMISSION_MESSAGE, error);
-      throw toPortError(error, signal, isRecord(error) && error.code === 'Blocked' ? 'blocked' : undefined);
+      throw toPortError(error, signal, portCodeOf(error));
     } finally {
       signal?.removeEventListener('abort', cancel);
       if (host) cancel();

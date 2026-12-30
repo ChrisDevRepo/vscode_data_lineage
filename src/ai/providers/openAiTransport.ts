@@ -223,7 +223,7 @@ function projectMessages(
 }
 
 /** Stops on a provider failure or refusal, using the refusal text when the model supplies it. */
-export function checkFinish(message: AIMessageChunk): void {
+export function checkFinish(message: AIMessageChunk, apiKey?: string): void {
   const {
     finish_reason: finish, normalized_finish_reason: normalized, incomplete_details: incomplete, status,
   } = message.response_metadata;
@@ -236,7 +236,7 @@ export function checkFinish(message: AIMessageChunk): void {
     || (isRecord(incomplete) && incomplete.reason === 'content_filter')) {
     const reason = typeof refusal === 'string' ? refusal
       : message.contentBlocks.find(block => block.type === 'refusal')?.refusal;
-    throw new ModelPortError('blocked', sanitizeProviderError(reason || 'Model declined to respond.'));
+    throw new ModelPortError('blocked', sanitizeProviderError(reason || 'Model declined to respond.', apiKey));
   }
   if (status !== undefined && status !== 'completed' && !(status === 'incomplete' && normalized === 'length')) {
     throw new ModelPortError('provider_error', 'The Responses reply did not complete successfully.');

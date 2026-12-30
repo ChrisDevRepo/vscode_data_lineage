@@ -38,7 +38,7 @@ export interface ConnectionErrorHooks {
   showLog?: () => void;
   /** The permission clause the failed operation needs; `VIEW DEFINITION` when absent. */
   grant?: string;
-  /** Names the failed query in the log, which then leaves out the text of a numbered error. */
+  /** Names the failed query on the error line of a numbered error. */
   queryOperation?: string;
 }
 
@@ -175,11 +175,15 @@ export function describeConnectionError(
   return { message, actions: wanted };
 }
 
+/** A connection failure's error-line fields: driver code, SQL number and the original text. */
+export function connectionErrorFields(err: unknown): { code: string; number: number | undefined; message: string } {
+  return { code: errorCode(err) ?? '-', number: sqlErrorNumber(err), message: redactSecrets(connectionErrorMessage(err)) };
+}
+
 /**
- * Logs a connection error once, shows it with its actions, and runs the picked action. The text of
- * a labelled query with a SQL error number stays out of the log, since it can hold table values.
- * `answered` settles once the toast is answered or dismissed; `message` is for callers that also
- * show the text inline.
+ * Logs a connection error once, with its original text, secrets removed, shows it with its actions,
+ * and runs the picked action. `answered` settles once the toast is answered or dismissed; `message`
+ * is for callers that also show the text inline.
  */
 export function reportConnectionError(
   err: unknown,
@@ -189,12 +193,12 @@ export function reportConnectionError(
   present: (message: string, ...labels: string[]) => Thenable<string | undefined> = vscode.window.showErrorMessage,
 ): { message: string; actions: ConnectionErrorAction[]; answered: Promise<void> } {
   const { message, actions } = describeConnectionError(err, target, hooks);
-  const number = sqlErrorNumber(err);
-  if (hooks.queryOperation && number !== undefined) {
-    logger.error(`${hooks.queryOperation} failed`, { code: 'SQL', number });
+  const fields = connectionErrorFields(err);
+  if (hooks.queryOperation && fields.number !== undefined) {
+    logger.error(`${hooks.queryOperation} failed`, { ...fields, code: 'SQL' });
   } else {
-    logger.error('Database connection failed', { code: errorCode(err) ?? '-', number });
-    logger.debug(`Connection error on ${target.name} — code=${errorCode(err) ?? '-'} number=${number ?? '-'} raw="${redactSecrets(connectionErrorMessage(err))}"`);
+    logger.error('Database connection failed', fields);
+    logger.debug(`Connection error on ${target.name} — code=${fields.code} number=${fields.number ?? '-'}`);
   }
   const answered = (async () => {
     const choice = await present(message, ...actions.map((a) => a.label));

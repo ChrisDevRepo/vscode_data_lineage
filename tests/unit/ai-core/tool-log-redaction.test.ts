@@ -78,14 +78,14 @@ describe('Logger redaction', () => {
     expect(line).not.toContain(SECRET);
   });
 
-  it('keeps the message and stack off the error line and redacts them on the debug line', () => {
+  it('states the message on the error line and the stack on the debug line, both redacted', () => {
     const ch = channel();
     const err = Object.assign(new TypeError(`login: Password=${SECRET}`), { code: 'ELOGIN', diagnostic: 'a.b, c' });
     err.stack = `TypeError: login: Password=${SECRET}\n    at connect (db.js:1:1)`;
     Logger.create(ch as never, 'DB').error(`Open Pwd=${SECRET}`, err);
     const errorLines = ch.error.mock.calls.map(([l]) => String(l));
     const debugLines = ch.debug.mock.calls.map(([l]) => String(l));
-    expect(errorLines).toEqual(['[DB] FAILED: Open Pwd=[removed] — TypeError code=ELOGIN']);
+    expect(errorLines).toEqual(['[DB] FAILED: Open Pwd=[removed] — TypeError code=ELOGIN: login: Password=[removed]']);
     expect(debugLines).toHaveLength(1);
     expect(debugLines[0]).toContain('login: Password=[removed]');
     expect(debugLines[0]).toContain('diagnostic=a.b, c');
@@ -93,14 +93,14 @@ describe('Logger redaction', () => {
     expect([...errorLines, ...debugLines].join('\n')).not.toContain(SECRET);
   });
 
-  it('keeps a thrown non-Error value off the error line, redacts its credential and shows only an explicit code detail', () => {
+  it('states a thrown non-Error value on the error line, its credential redacted', () => {
     const ch = channel();
     const log = Logger.create(ch as never, 'DB');
     log.error('Open', `rejected Password=${SECRET}`);
     log.error('Open', 'dbo.Orders');
     log.error('Load', { code: 'no-config' });
     expect(ch.error.mock.calls.map(([l]) => String(l)))
-      .toEqual(['[DB] FAILED: Open — NonError', '[DB] FAILED: Open — NonError', '[DB] FAILED: Load — code=no-config']);
+      .toEqual(['[DB] FAILED: Open — NonError: rejected Password=[removed]', '[DB] FAILED: Open — NonError: dbo.Orders', '[DB] FAILED: Load — code=no-config']);
     expect(String(ch.debug.mock.calls[0][0])).toContain('Password=[removed]');
     expect(String(ch.debug.mock.calls[0][0])).not.toContain(SECRET);
   });

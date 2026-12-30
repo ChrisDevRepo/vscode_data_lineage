@@ -133,12 +133,9 @@ export async function answerTableStats(
     const owned = deps.failure?.(err, objectRef);
     if (owned !== undefined) return { type: 'table-stats-error', objectRef, message: owned };
     const number = sqlErrorNumber(err);
-    if (number !== undefined) {
-      logger.error('Table profiling failed', { code: 'SQL', number });
-    } else {
-      logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err });
-      logger.debug(`Profiling failed — ${redactSecrets(connectionErrorMessage(err))}`);
-    }
-    return { type: 'table-stats-error', objectRef, message: redactSecrets(connectionErrorMessage(err)) };
+    const message = redactSecrets(connectionErrorMessage(err));
+    if (number !== undefined) logger.error('Table profiling failed', { code: 'SQL', number, message });
+    else logger.error('Profiling failed', { code: err instanceof Error ? err.name : typeof err, message });
+    return { type: 'table-stats-error', objectRef, message };
   }
 }

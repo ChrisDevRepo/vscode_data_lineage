@@ -16,12 +16,12 @@ import { NAMED_PROVIDERS, type ListedModel } from '../ai/providers/namedProvider
 import { readTurnSettings } from '../configCore';
 import { calibrateTurnBudget } from '../ai/support/tokenBudget';
 import { sanitizeProviderError } from '../ai/support/text';
-import { errorMessage } from '../utils/errorMessage';
 import { isRecord } from '../utils/isRecord';
 import type { Logger } from '../utils/log';
 import { withCancellableProgress } from './bridgeHost';
 import { modelFetch } from './modelFetch';
 import { notifyWarning } from './notices';
+import { OUTPUT_POINTER } from './outputChannel';
 import { rawId, readRawList, withRawListWrite } from './rawSettingList';
 import { parseAiProviderMode, type AiProviderMode } from './vscodeLmLane';
 import { outcome, runSteps, wizardPrompts, type WizardStep } from './wizardSteps';
@@ -173,9 +173,9 @@ async function loadListing(state: WizardState, logger: Logger): Promise<readonly
     ));
     if (listed) logger.info(`Listed ${lane} models: ${listed.length}`);
     return listed;
-  } catch (err) {
-    // The listing logged its own failure at error level.
-    void vscode.window.showWarningMessage(`The model list could not be loaded (${sanitizeProviderError(errorMessage(err), state.key)}). Type the model name instead.`);
+  } catch {
+    // The listing logged its own failure, with the provider's text, at error level.
+    void vscode.window.showWarningMessage(`Data Lineage: The model list could not be loaded — ${OUTPUT_POINTER}. Type the model name instead.`);
     return undefined;
   }
 }
