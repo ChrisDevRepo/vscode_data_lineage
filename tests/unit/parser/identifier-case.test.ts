@@ -134,7 +134,7 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     { name: 'OUTPUT INTO', sql: 'uPdAtE Sales.Target SET Value=1 oUtPuT inserted.Value iNtO Sales.Audit', reads: ['Sales.Target'], writes: ['Sales.Target', 'Sales.Audit'], calls: [] },
     { name: 'EXECUTE with a return variable', sql: 'eXeCuTe @result = Sales.Callee @Value=1', reads: [], writes: [], calls: ['Sales.Callee'] },
     { name: 'APPLY and scalar function calls', sql: 'sElEcT Sales.Scalar(s.Value) fRoM Sales.Source s oUtEr aPpLy Sales.Rows(s.Value) r', reads: ['Sales.Source', 'Sales.Rows', 'Sales.Scalar'], writes: [], calls: [] },
-    { name: 'DELETE retains read dependency without a column write', sql: 'dElEtE fRoM Sales.Target WHERE Value=1', reads: ['Sales.Target'], writes: [], calls: [] },
+    { name: 'DELETE names its table as the target only', sql: 'dElEtE fRoM Sales.Target WHERE Value=1', reads: [], writes: [], calls: [] },
     { name: 'BULK INSERT', sql: "bUlK iNsErT Sales.Target FROM 'synthetic.csv'", reads: [], writes: ['Sales.Target'], calls: [] },
     { name: 'COPY INTO', sql: "cOpY iNtO Sales.Target FROM 'https://example.invalid/synthetic.csv'", reads: [], writes: ['Sales.Target'], calls: [] },
   ];
@@ -299,8 +299,8 @@ describe.each([false, true])('DBA-style SQL under identifierCaseSensitive=%s', (
     const joins = Array.from({ length: 10_001 }, (_, index) => `JOIN Sales.Detail${index} AS d${index} ON 1=1`).join('\n');
     const parsed = parseSqlBody(PARSE_RULES, `UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s\n${joins}\nJOIN Sales.Target AS TargetAlias ON 1=1;`, undefined, cs);
     expect(parsed.targets).toEqual([key('Sales.Target')]);
-    expect(parsed.sources).toHaveLength(10_003);
-    expect(parsed.sources).toContain(key('Sales.Target'));
+    expect(parsed.sources).toHaveLength(10_002);
+    expect(parsed.sources).not.toContain(key('Sales.Target'));
     expect(parseSqlBody(PARSE_RULES, 'UPDATE TargetAlias SET Value=1 FROM Sales.Source AS s JOIN Sales.Target AS TargetAlias ON 1=1;', undefined, cs).targets).toEqual([key('Sales.Target')]);
   });
 

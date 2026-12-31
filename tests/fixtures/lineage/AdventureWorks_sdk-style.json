@@ -121,7 +121,6 @@
   "[staging].[sp_load_order_header] -> [staging].[stg_order_header] body deleteOnly truncateOnly",
   "[staging].[sp_load_pay_history] -> [staging].[stg_pay_history] body",
   "[staging].[sp_load_product] -> [staging].[stg_product] body deleteOnly truncateOnly",
-  "[staging].[stg_budget] -> [core].[sp_build_budget] body",
   "[staging].[stg_budget] -> [mart_sales].[vw_budget_analysis] body",
   "[staging].[stg_customer] -> [mart_sales].[sp_load_dim_customer] body",
   "[staging].[stg_employee] -> [core].[sp_build_employee] body",

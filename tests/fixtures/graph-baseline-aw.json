@@ -2,12 +2,12 @@
   "model": "AdventureWorks2025_AI.dacpac",
   "stats": {
     "nodes": 165,
-    "edges": 186
+    "edges": 185
   },
   "analysis": {
     "cycles": {
       "groupCount": 4,
-      "totalNodes": 9
+      "totalNodes": 8
     },
     "islands": {
       "groupCount": 7,

@@ -11,7 +11,7 @@ import { schemaKey } from '../../utils/sql';
 import type { ExternalRef } from '../types';
 import { isTypeMethod } from './sqlMetadata';
 import { KEYWORDS_RE } from './sqlRegex';
-import { ROW_VERBS, SqlResolver, type Change, type Member, type NameUse, type Output, type Query, type ReadName, type Scope,
+import { SqlResolver, type Change, type Member, type NameUse, type Output, type Query, type ReadName, type Scope,
   type Sources, type SqlCatalog, type SqlName, type Taken } from './sqlResolver';
 import { NO_DATA, SET_OPERATOR, START, splitStatements, words, type SqlStatement } from './sqlStatements';
 import { VARIABLE, matchParens, tokenizeSql, type SqlToken } from './sqlTokens';
@@ -104,6 +104,8 @@ interface Range extends SqlStatement {
 
 const TEXT_VERBS = words('READTEXT WRITETEXT UPDATETEXT');
 const CHANGE_VERBS = words('INSERT UPDATE DELETE MERGE TRUNCATE bulk_insert');
+/** Verbs of a change to rows that are there. */
+const ROW_VERBS = words('UPDATE DELETE MERGE');
 /** Arithmetic and bitwise operators, also as part of a compound assignment. */
 const OPERATOR = /^[+*/%&|^-]$/;
 /** Words that start another clause: a list of values or tables ends there. */
@@ -397,7 +399,7 @@ class SqlReader {
   private readRows(at: number, rows?: Member): number {
     const parts = this.nameAt(at);
     if (!parts) return at;
-    if (!this.cteOf(parts, at)) this.add('read', parts);
+    if (!this.listedCte(parts, at)) this.add('read', parts);
     const alias = this.key(at + 1) === 'AS' ? at + 2 : at + 1;
     if (rows && this.isAlias(alias)) Object.assign(rows, { alias: this.last(alias), like: this.shapeOf(parts, at) });
     this.range.values!.operand = false;
@@ -649,15 +651,12 @@ class SqlReader {
   private readTarget(at: number): number {
     const { range } = this, { verb } = range;
     let next = this.key(at + 2) === '(' ? this.readTop(at + 1) : at + 1;
-    const from = this.key(next) === 'FROM';
-    if (from || this.key(next) === 'INTO' || (verb === 'INSERT' && this.key(next) === 'OVER')) next++;
+    if (this.key(next) === 'FROM' || this.key(next) === 'INTO' || (verb === 'INSERT' && this.key(next) === 'OVER')) next++;
     const { at: behind, change } = this.readChange(verb, next);
     if (change) {
       range.change = range.own.change = change;
       // An INSERT, also of a MERGE, hands on no row the table held.
       range.changesOld = verb === 'UPDATE' || verb === 'DELETE';
-      // `DELETE FROM schema.table` also counts as a read of the table.
-      if (verb === 'DELETE' && from && change.parts.at(-2)) this.add('read', change.parts);
       if (verb === 'INSERT') this.readFirstColumn(this.key(behind) === 'WITH' ? this.behind(behind + 1) : behind, change);
     }
     return verb === 'MERGE' ? this.readMergeSource(behind, change) : behind;
@@ -836,7 +835,7 @@ class SqlReader {
     // A rowset function: built in, or named by a reserved word.
     if (rowset && !opens) return at;
     // Only the function of the database can take a change.
-    const name = rowset && !local ? undefined : parts, query = !rowset && this.cteOf(parts, at) || undefined;
+    const name = rowset && !local ? undefined : parts, query = !rowset && this.listedCte(parts, at) || undefined;
     const args: Output[] | undefined = rowset && callName === 'STRING_SPLIT' ? [] : undefined;
     const member: Member = { alias: this.fold(name?.at(-1) ?? ''), at, implied: !query && parts && parts.length > 1, parts: query ? undefined : name, query,
       call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: callName || this.key(at), local }) };
@@ -931,6 +930,13 @@ class SqlReader {
   private isAlias(at: number): boolean {
     const name = this.nameAt(at);
     return name?.length === 1 && name[0] !== VARIABLE;
+  }
+
+  /** The CTE a table list names, which counts how often lists name it. */
+  private listedCte(parts: readonly string[], at: number): Query | undefined {
+    const query = this.cteOf(parts, at);
+    if (query) query.named = (query.named ?? 0) + 1;
+    return query;
   }
 
   /** The CTE a name without schema stands for, known inside its own query and behind it. */

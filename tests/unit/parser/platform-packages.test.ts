@@ -32,7 +32,7 @@ describe('a package built for its platform', () => {
       'https://acct.dfs.core.windows.net/raw/Umsätze 2024/*.parquet > dbo.p_openrowset', 'dbo.p_openrowset > dbo.t',
       'abfss://ws@onelake.dfs.fabric.microsoft.com/lh.Lakehouse/Files/Umsätze 2024/a.parquet > dbo.p_abfss',
       'dbo.p_abfss > dbo.t', 'stg.src > dbo.p_ctas', 'dbo.t > dbo.p_clone', 'my lake.dbo.orders > dbo.p_cross',
-      'dbo.p_cross > dbo.t', 'dbo.t > dbo.p_two', 'stg.src > dbo.p_two', 'dbo.p_two > dbo.t', 'dbo.p_two > stg.src',
+      'dbo.p_cross > dbo.t', 'stg.src > dbo.p_two', 'dbo.p_two > dbo.t', 'dbo.p_two > stg.src',
       'stg.src > dbo.p_merge', 'dbo.p_merge > dbo.t', `${BLOB}/v.parquet > dbo.v`, 'stg.src > dbo.f',
       'dbo.p_call > dbo.p_two', 'dbo.f > dbo.p_call', 'dbo.p_call > dbo.t',
     ]],

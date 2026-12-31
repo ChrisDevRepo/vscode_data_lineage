@@ -87,10 +87,10 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
     ['the CTE only read', 'WITH d AS (SELECT a FROM Orders) INSERT INTO dbo.S SELECT a FROM d', false],
     ['a CTE over a temp table', 'WITH d AS (SELECT a FROM #o) DELETE FROM d; SELECT * FROM Orders', false],
     ['a CTE that joins', 'WITH d AS (SELECT o.a FROM Orders o JOIN dbo.S s ON o.a=s.a) UPDATE d SET a=1', true],
-  ])('a change through a CTE over a table without schema name writes that table: %s', (_name, body, written) => {
+  ])('a change through a CTE over a table without schema name writes that table and does not read it: %s', (_name, body, written) => {
     const edges = edgesFor(body, ['Orders', 'S'], cs);
     expect(edges.some(([source, target]) => source === key(procedure, cs) && target === key('[dbo].[Orders]', cs))).toBe(written);
-    expect(edges).toContainEqual([key('[dbo].[Orders]', cs), key(procedure, cs)]);
+    expect(edges.some(([source, target]) => source === key('[dbo].[Orders]', cs) && target === key(procedure, cs))).toBe(!written);
     if (/DELETE FROM d$/.test(body)) expect(edges).not.toContainEqual([key(procedure, cs), key('[dbo].[S]', cs)]);
   });
 
@@ -98,7 +98,8 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
     ['DELETE, then load from it', 'DELETE FROM Orders WHERE a=1; INSERT INTO dbo.S SELECT a FROM Orders', true],
     ['TRUNCATE and fill, then load from it', 'TRUNCATE TABLE Orders; INSERT INTO Orders SELECT 1; INSERT INTO dbo.S SELECT a FROM [Orders] o', true],
     ['UPDATE, then a join in a comma list', 'UPDATE Orders SET a=1; INSERT INTO dbo.S SELECT o.a FROM dbo.X x, Orders o', true],
-    ['UPDATE of its own alias', 'UPDATE o SET a=1 FROM Orders o', true],
+    ['UPDATE of its own alias', 'UPDATE o SET a=1 FROM Orders o', false],
+    ['UPDATE joined with itself', 'UPDATE o SET a=1 FROM Orders o JOIN Orders p ON p.a=o.b', true],
     ['MERGE that reads its target', 'MERGE Orders t USING (SELECT a FROM Orders) s ON t.a=s.a WHEN MATCHED THEN UPDATE SET a=2;', true],
     ['duplicates removed through a CTE, then load', 'WITH d AS (SELECT a FROM Orders) DELETE FROM d; INSERT INTO dbo.S SELECT a FROM Orders', true],
     ['changed with its schema, read without', 'INSERT INTO dbo.Orders SELECT 1; INSERT INTO dbo.S SELECT a FROM Orders', true],
@@ -180,7 +181,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
   });
 });
 
-it('reads and writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
+it('only writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
   // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so
   // the write lands on the base table; the CTE name itself is never a target.
   const body = `WITH InventoryWithSales AS (
@@ -196,7 +197,7 @@ UPDATE InventoryWithSales
 SET    [QtyOnHand] = [QtyOnHand] - [QtySold30d]
 WHERE  [QtySold30d] > 0;`;
   const edges = edgesFor(body, ['Inventory', 'SalesOrderLine'], false);
-  expect(edges.sort()).toEqual([['[dbo].[build]', '[dbo].[inventory]'], ['[dbo].[inventory]', '[dbo].[build]'], ['[dbo].[salesorderline]', '[dbo].[build]']]);
+  expect(edges.sort()).toEqual([['[dbo].[build]', '[dbo].[inventory]'], ['[dbo].[salesorderline]', '[dbo].[build]']]);
 });
 
 describe('write direction of a statement', () => {

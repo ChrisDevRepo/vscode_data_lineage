@@ -9,7 +9,7 @@ const read = (sql: string) =>
 
 /** The table is changed by its bare name, which the word behind it must not rename. */
 const BEHIND_A_TABLE = (statement: string) => `UPDATE T SET a = 1 FROM dbo.T ${statement}`;
-const TABLE = ['read dbo.T', 'write dbo.T'];
+const TABLE = ['write dbo.T'];
 /** Nothing behind DROP is read before the next statement starts. */
 const BEHIND_A_DEFINITION = (statement: string) => `DROP TABLE #t ${statement}`;
 
@@ -100,7 +100,9 @@ const FORMS: [sql: string, links?: string[]][] = [
 it.each(FORMS)('%s keeps its links beside every other statement', (sql, links = []) => {
   for (const [other, more = []] of FORMS) {
     expect(read(`${sql};\n${other}`), `${sql}; ${other}`).toEqual([...new Set([...links, ...more])].sort());
-    if (!other.startsWith('WITH')) expect(read(`${sql}\n${other}`), `${sql} ${other}`).toEqual([...new Set([...links, ...more])].sort());
+    // A FROM directly behind DELETE or UPDATE belongs to it: the table there is its target
+    const own = other.startsWith('FROM') && /^(DELETE|UPDATE) dbo/.test(sql);
+    if (!other.startsWith('WITH')) expect(read(`${sql}\n${other}`), `${sql} ${other}`).toEqual([...new Set([...links, ...(own ? [] : more)])].sort());
   }
 });
 

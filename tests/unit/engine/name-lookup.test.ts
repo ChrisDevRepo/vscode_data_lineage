@@ -120,12 +120,12 @@ const BETWEEN_NAMES: Row[] = [
 
 const ALIASES: Row[] = [
   ['an alias written like the table name', 'UPDATE x SET a=1 FROM sales.T x WHERE x.a=1',
-    'sales.p>sales.t, sales.t>sales.p', 'sales.P>sales.T, sales.T>sales.P'],
+    'sales.p>sales.t', 'sales.P>sales.T'],
   // Twice the same alias is no statement of a case-insensitive database.
   ['two aliases that differ in case', 'UPDATE X SET a=1 FROM sales.T x JOIN dbo.S X ON 1=1 WHERE X.a=1',
-    undefined, 'S>sales.P, sales.P>S, sales.T>sales.P'],
-  ['a CTE', 'WITH c AS (SELECT a FROM sales.T) UPDATE c SET a=1', 'sales.p>sales.t, sales.t>sales.p', 'sales.P>sales.T, sales.T>sales.P'],
-  ['a CTE updated in another case', 'WITH c AS (SELECT a FROM sales.T) UPDATE C SET a=1', 'sales.p>sales.t, sales.t>sales.p', 'sales.T>sales.P'],
+    undefined, 'sales.P>S, sales.T>sales.P'],
+  ['a CTE', 'WITH c AS (SELECT a FROM sales.T) UPDATE c SET a=1', 'sales.p>sales.t', 'sales.P>sales.T'],
+  ['a CTE updated in another case', 'WITH c AS (SELECT a FROM sales.T) UPDATE C SET a=1', 'sales.p>sales.t', 'sales.T>sales.P'],
 ];
 
 const OWN_DATABASE: Row[] = [
@@ -354,15 +354,15 @@ it.each(LOADS)('omits a DDL-only missing dependency from the missing-object repo
 
 describe.each(LOADS)('UPDATE target matching a CTE and a physical table through %s', path => {
   it.each([
-    ['sales.C', 'sales.C', 'sales.p>sales.c, sales.c>sales.p'],
-    ['dbo.C', 'dbo.C', 'c>sales.p, sales.p>c'],
+    ['sales.C', 'sales.C', 'a>sales.p, sales.p>sales.c'],
+    ['dbo.C', 'dbo.C', 'a>sales.p, sales.p>c'],
     ['other.C', 'other.C', 'other.c>sales.p, sales.p>a'],
   ])('binds the correct schema when the FROM clause contains %s', async (table, from, links) => {
     const sql = `WITH C AS (SELECT v FROM dbo.A) UPDATE C SET v=7 FROM dbo.B b CROSS JOIN ${from} real`;
     const model = await load(path, { objects: [
       ...tables(`dbo.A dbo.B ${table}`), { name: 'sales.P', type: 'procedure', sql },
     ] });
-    expect(lineageOf(model)).toEqual(expected(`a>sales.p, b>sales.p, ${links}`));
+    expect(lineageOf(model)).toEqual(expected(`b>sales.p, ${links}`));
   });
 });
 

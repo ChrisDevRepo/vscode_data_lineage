@@ -277,12 +277,17 @@ function lookUp(
   return { id, parts, type, place };
 }
 
-/** The id of an own object; a bare name stands in the schema of the module, then in dbo. */
-function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext): string | undefined {
+/** The ids SQL Server tries for a name: a bare one in the schema of the module, then in dbo. */
+function idsOf(parts: readonly string[], module: LineageNode, ctx: LinkContext): string[] {
   const bare = withoutSchema(parts, ctx);
   const names = bare ? [[module.schema, bare], ['dbo', bare]] : [parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts];
-  return names.map(name => nodeId(name, ctx.identifierCaseSensitive)).find(name => ctx.types.has(name))
-    ?? (bare && onlyObject(bare, 'read', ctx)?.id);
+  return names.map(name => nodeId(name, ctx.identifierCaseSensitive));
+}
+
+/** The id of an own object; a bare name also finds the only object that has it. */
+function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext): string | undefined {
+  const bare = withoutSchema(parts, ctx);
+  return idsOf(parts, module, ctx).find(id => ctx.types.has(id)) ?? (bare && onlyObject(bare, 'read', ctx)?.id);
 }
 
 /**
@@ -296,7 +301,6 @@ interface ObjectUse {
   readNamed?: boolean;
   change?: Change;
   changeNamed?: boolean;
-  changesRows?: boolean;
 }
 
 /** Uses by weight: the heaviest change of an object names its link, a read is a link of its own. */
@@ -328,13 +332,9 @@ function usesOf(
       known.readNamed ||= named;
     }
   };
-  const withDatabase = new Set<string>();
   for (const name of body?.replaced ? [] : ctx.reported.get(node.id) ?? []) {
-    const parts = nameParts(name);
-    const object = lookUp({ use: 'call', parts }, node, undefined, ctx);
-    if (!object) continue;
-    useOf(object);
-    if (parts.length > 2) withDatabase.add(object.id);
+    const object = lookUp({ use: 'call', parts: nameParts(name) }, node, undefined, ctx);
+    if (object) useOf(object);
   }
   const reported = new Map([...uses].map(([id, { object }]) => [id, object]));
 
@@ -357,14 +357,12 @@ function usesOf(
     if (!inFunction || object?.type !== 'procedure') {
       record(object, inFunction ? 'call' : name.use, Boolean(name.parts.at(-2)), reported.has(object?.id ?? ''));
     }
-    if (object && name.changesRows) useOf(object).changesRows = true;
     if (!object && !name.rule && bare) ambiguous ||= sameNamed(bare, ctx).length > 1;
     if (object?.place === 'unknown' || object?.place === 'unverified') missing.add(name);
   }
 
-  // The database reports no direction: what the SQL does not change is read, a procedure is called.
-  // A table listed with its database, loaded or of another one, stays read where the SQL changes
-  // rows of it that are there.
+  // The database reports no direction, the SQL tells it. Only what the SQL does not name is taken
+  // as read, a procedure as called.
   const defined = new Set((body?.defined ?? []).map(parts => lookUp({ use: 'read', parts }, node, reported, ctx, named)?.id));
   for (const object of reported.values()) {
     const use = uses.get(object.id)!;
@@ -375,7 +373,6 @@ function usesOf(
     }
     // Recording the object of the use keeps the spelling of the SQL.
     if (!use.change) record(use.object, object.type === 'procedure' ? 'exec' : 'read');
-    else if (use.changesRows && object.place !== 'known' && withDatabase.has(object.id)) use.read = true;
   }
   const changes = [...new Set([...written, ...uses.values()])].filter(({ change }) => change);
   return { uses: [...uses.values()], changes, listed: reported, missing, ambiguous };
@@ -452,7 +449,10 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
       query: parts => queryOf(ownObject(parts, node, ctx), ctx),
-      targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
+      object: parts => {
+        const ids = idsOf(parts, node, ctx);
+        return ids.find(id => ctx.types.has(id)) ?? ids.at(-1)!;
+      },
       columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
     : undefined;

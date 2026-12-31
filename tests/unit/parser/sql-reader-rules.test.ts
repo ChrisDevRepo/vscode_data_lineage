@@ -13,16 +13,16 @@ type Row = [shape: string, sql: string, links: string, listed?: string];
 describe('a word of the language that is a legal name stays a name', () => {
   it.each<Row>([
     ['receive as alias in a comma list', 'SELECT * FROM dbo.S1 receive, dbo.S2', 's1>p s2>p'],
-    ['receive as the alias UPDATE names', 'UPDATE receive SET a = 1 FROM dbo.T1 receive JOIN dbo.S1 s ON s.id = receive.id', 'p>t1 s1>p t1>p'],
-    ['receive as the first column set', 'UPDATE t SET receive = 1, b = 2 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p t1>p'],
-    ['receive as a later column set', 'UPDATE t SET b = 2, receive = 1 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p t1>p'],
+    ['receive as the alias UPDATE names', 'UPDATE receive SET a = 1 FROM dbo.T1 receive JOIN dbo.S1 s ON s.id = receive.id', 'p>t1 s1>p'],
+    ['receive as the first column set', 'UPDATE t SET receive = 1, b = 2 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p'],
+    ['receive as a later column set', 'UPDATE t SET b = 2, receive = 1 FROM dbo.T1 t JOIN dbo.S1 ON 1 = 1', 'p>t1 s1>p'],
     ['receive as alias behind a join condition', 'SELECT * FROM dbo.S1 a JOIN dbo.S2 receive ON a.id = receive.id, dbo.S3', 's1>p s2>p s3>p'],
-    ['receive as the alias DELETE names', 'DELETE receive FROM dbo.T1 receive', 'p>t1:delete t1>p'],
-    ['repeatable as the alias UPDATE names', 'UPDATE repeatable SET a = 1 FROM dbo.T1 repeatable', 'p>t1 t1>p'],
-    ['go as a column set on its own line', 'UPDATE t SET a = 1,\n go = 2 FROM dbo.T1 t', 'p>t1 t1>p'],
-    ['go as the target on its own line', 'UPDATE\n go SET a = 1 FROM dbo.T1 go', 'p>t1 t1>p'],
-    ['go as alias on its own line', 'UPDATE go SET a = 1 FROM dbo.S1 s JOIN dbo.T1\n go ON go.id = s.id', 'p>t1 s1>p t1>p'],
-    ['send as the alias DELETE names', 'DELETE send FROM dbo.S1 s JOIN dbo.T1 send ON send.id = s.id', 'p>t1:delete s1>p t1>p'],
+    ['receive as the alias DELETE names', 'DELETE receive FROM dbo.T1 receive', 'p>t1:delete'],
+    ['repeatable as the alias UPDATE names', 'UPDATE repeatable SET a = 1 FROM dbo.T1 repeatable', 'p>t1'],
+    ['go as a column set on its own line', 'UPDATE t SET a = 1,\n go = 2 FROM dbo.T1 t', 'p>t1'],
+    ['go as the target on its own line', 'UPDATE\n go SET a = 1 FROM dbo.T1 go', 'p>t1'],
+    ['go as alias on its own line', 'UPDATE go SET a = 1 FROM dbo.S1 s JOIN dbo.T1\n go ON go.id = s.id', 'p>t1 s1>p'],
+    ['send as the alias DELETE names', 'DELETE send FROM dbo.S1 s JOIN dbo.T1 send ON send.id = s.id', 'p>t1:delete s1>p'],
     ['send as alias before a comma', 'SELECT * FROM dbo.S1 a JOIN dbo.T1 send ON a.id = send.id, dbo.S2', 's1>p s2>p t1>p'],
   ])('%s', expectLinks);
 });
@@ -69,7 +69,7 @@ describe('statement limits and permission lists', () => {
   });
 
   it('a label is no alias of the table before it', () => {
-    expectLinks('', 'UPDATE T1 SET a = 1 FROM dbo.T1\nretry:\nSELECT 1', 'p>t1 t1>p');
+    expectLinks('', 'UPDATE T1 SET a = 1 FROM dbo.T1\nretry:\nSELECT 1', 'p>t1');
   });
 
   it('a SELECT behind UNION stays in the statement, so its CTE is known there', () => {
@@ -96,23 +96,23 @@ describe('a changed table is read where MAIN shows it', () => {
   // bare names resolve only with the dependency the database reports
   const listed = (sql: string) => ['T1', 'T2', 'S1'].filter(name => sql.includes(name)).join(' ');
   const rows: Row[] = [
-    ['DELETE FROM with WHERE', 'DELETE FROM dbo.T1 WHERE a = 2', 'p>t1:delete t1>p'],
-    ['DELETE FROM', 'DELETE FROM dbo.T1', 'p>t1:delete t1>p'],
+    ['DELETE FROM with WHERE', 'DELETE FROM dbo.T1 WHERE a = 2', 'p>t1:delete'],
+    ['DELETE FROM', 'DELETE FROM dbo.T1', 'p>t1:delete'],
     ['DELETE without FROM', 'DELETE dbo.T1 WHERE a = 1', 'p>t1:delete'],
-    ['DELETE TOP', 'DELETE TOP (1) FROM dbo.T1 WHERE a = 1', 'p>t1:delete t1>p'],
-    ['DELETE WHERE CURRENT OF', 'DELETE FROM dbo.T1 WHERE CURRENT OF GLOBAL cur', 'p>t1:delete t1>p'],
-    ['DELETE alias', 'DELETE t FROM dbo.T1 AS t WHERE t.a = 1', 'p>t1:delete t1>p'],
-    ['DELETE FROM alias', 'DELETE FROM t FROM dbo.T1 AS t', 'p>t1:delete t1>p'],
-    ['DELETE alias with a join', 'DELETE t FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p t1>p'],
-    ['DELETE naming itself in a second FROM', 'DELETE FROM dbo.T1 FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p t1>p'],
+    ['DELETE TOP', 'DELETE TOP (1) FROM dbo.T1 WHERE a = 1', 'p>t1:delete'],
+    ['DELETE WHERE CURRENT OF', 'DELETE FROM dbo.T1 WHERE CURRENT OF GLOBAL cur', 'p>t1:delete'],
+    ['DELETE alias', 'DELETE t FROM dbo.T1 AS t WHERE t.a = 1', 'p>t1:delete'],
+    ['DELETE FROM alias', 'DELETE FROM t FROM dbo.T1 AS t', 'p>t1:delete'],
+    ['DELETE alias with a join', 'DELETE t FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p'],
+    ['DELETE naming itself in a second FROM', 'DELETE FROM dbo.T1 FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1:delete s1>p'],
     ['DELETE with OUTPUT deleted', 'DELETE FROM dbo.T1 OUTPUT deleted.a INTO dbo.T2 (a)', 'p>t1:delete p>t2 t1>p'],
     ['UPDATE', 'UPDATE dbo.T1 SET a = a + 1 WHERE b = 1', 'p>t1'],
-    ['UPDATE alias', 'UPDATE t SET a = 1 FROM dbo.T1 t', 'p>t1 t1>p'],
+    ['UPDATE alias', 'UPDATE t SET a = 1 FROM dbo.T1 t', 'p>t1'],
     ['a later SELECT names no target of an UPDATE', 'UPDATE t SET a = 1; SELECT b FROM dbo.T1', 't1>p'],
-    ['UPDATE alias behind an old-style hint', 'UPDATE t SET a = 1 FROM dbo.T1 (NOLOCK) t', 'p>t1 t1>p'],
-    ['UPDATE alias with a join', 'UPDATE t SET a = s.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p t1>p'],
-    ['UPDATE naming itself in FROM', 'UPDATE dbo.T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],
-    ['UPDATE by name, alias in FROM', 'UPDATE dbo.T1 SET a = s.a FROM dbo.T1 AS t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p t1>p'],
+    ['UPDATE alias behind an old-style hint', 'UPDATE t SET a = 1 FROM dbo.T1 (NOLOCK) t', 'p>t1'],
+    ['UPDATE alias with a join', 'UPDATE t SET a = s.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p'],
+    ['UPDATE naming itself in FROM', 'UPDATE dbo.T1 SET a = 1 FROM dbo.T1', 'p>t1'],
+    ['UPDATE by name, alias in FROM', 'UPDATE dbo.T1 SET a = s.a FROM dbo.T1 AS t JOIN dbo.S1 s ON s.id = t.id', 'p>t1 s1>p'],
     ['TRUNCATE', 'TRUNCATE TABLE dbo.T1', 'p>t1:truncate'],
     ['MERGE', 'MERGE dbo.T1 AS t USING dbo.S1 s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.a = s.a;', 'p>t1 s1>p'],
     ['EXISTS on the target', 'DELETE FROM dbo.T1 WHERE EXISTS (SELECT 1 FROM dbo.T1 x WHERE x.id = 1)', 'p>t1:delete t1>p'],
@@ -127,8 +127,8 @@ describe('a changed table is read where MAIN shows it', () => {
     ['a separate SELECT', 'UPDATE dbo.T1 SET a = 1; SELECT a FROM dbo.T1', 'p>t1 t1>p'],
     ['USING the MERGE target', 'MERGE dbo.T1 AS t USING dbo.T1 AS s ON s.id = t.id WHEN MATCHED THEN DELETE;', 'p>t1 t1>p'],
     ['CTE body beside the target', 'WITH c AS (SELECT id FROM dbo.T1) DELETE FROM dbo.T1 WHERE id IN (SELECT id FROM c)', 'p>t1:delete t1>p'],
-    ['target through a CTE', 'WITH c AS (SELECT a FROM dbo.T1) UPDATE c SET a = 1', 'p>t1 t1>p'],
-    ['target through a derived table', 'UPDATE x SET a = 1 FROM (SELECT a FROM dbo.T1) x', 'p>t1 t1>p'],
+    ['target through a CTE', 'WITH c AS (SELECT a FROM dbo.T1) UPDATE c SET a = 1', 'p>t1'],
+    ['target through a derived table', 'UPDATE x SET a = 1 FROM (SELECT a FROM dbo.T1) x', 'p>t1'],
   ];
 
   it.each(rows)('%s', (shape, sql, links) => {
@@ -140,10 +140,10 @@ describe('a changed table is read where MAIN shows it', () => {
     ['DELETE FROM', 'DELETE FROM T1', 'p>t1:delete'],
     ['DELETE with WHERE', 'DELETE T1 WHERE a = 1', 'p>t1:delete'],
     ['UPDATE', 'UPDATE T1 SET a = 1 WHERE b = 1', 'p>t1'],
-    ['UPDATE alias', 'UPDATE t SET a = 1 FROM T1 t', 'p>t1 t1>p'],
-    ['UPDATE bare, FROM with schema', 'UPDATE T1 SET a = 1 FROM dbo.T1', 'p>t1 t1>p'],
-    ['UPDATE with schema, FROM bare', 'UPDATE dbo.T1 SET a = 1 FROM T1', 'p>t1 t1>p'],
-    ['UPDATE bare, alias in FROM', 'UPDATE T1 SET a = 1 FROM dbo.T1 AS t', 'p>t1 t1>p'],
+    ['UPDATE alias', 'UPDATE t SET a = 1 FROM T1 t', 'p>t1'],
+    ['UPDATE bare, FROM with schema', 'UPDATE T1 SET a = 1 FROM dbo.T1', 'p>t1'],
+    ['UPDATE with schema, FROM bare', 'UPDATE dbo.T1 SET a = 1 FROM T1', 'p>t1'],
+    ['UPDATE bare, alias in FROM', 'UPDATE T1 SET a = 1 FROM dbo.T1 AS t', 'p>t1'],
     ['self join', 'UPDATE a SET a = 1 FROM T1 a JOIN T1 b ON b.id = a.id', 'p>t1 t1>p'],
     ['EXISTS on the target', 'DELETE FROM T1 WHERE EXISTS (SELECT 1 FROM T1 x WHERE x.id = 1)', 'p>t1:delete t1>p'],
     ['another table of the same schema', 'UPDATE T1 SET a = 1 FROM dbo.S1 AS x', 'p>t1 s1>p'],
@@ -159,38 +159,38 @@ describe('a write through a CTE or derived table that joins goes to the table of
 
   // the written table is the one SQL Server changes
   it.each<Row>([
-    ['a renamed column', `${cte('s.z, t.a AS w')}UPDATE c SET w = 1`, `p>t1 ${read}`],
-    ['a renamed column without AS', `${cte('t.a, s.z w')}UPDATE c SET w = 1`, `p>s1 ${read}`],
-    ['a column renamed with =', `${cte('w = s.z, t.a')}UPDATE c SET w = 1`, `p>s1 ${read}`],
-    ['columns behind TOP', `${cte('TOP (10) s.z, t.a')}UPDATE c SET z += 1`, `p>s1 ${read}`],
-    ['MERGE that inserts', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT (a) VALUES (u.a);`, `p>t1 s2>p ${read}`],
-    ['DELETE beside an APPLY of no table', 'WITH c AS (SELECT t.a FROM dbo.T1 t CROSS APPLY (SELECT 1 x) y) DELETE FROM c', 'p>t1:delete t1>p'],
-    ['a derived table behind a table hint', `UPDATE x SET a = 1 FROM dbo.D d WITH (NOLOCK) JOIN (SELECT t.a ${join}) x ON 1 = 1`, `d>p p>t1 ${read}`],
+    ['a renamed column', `${cte('s.z, t.a AS w')}UPDATE c SET w = 1`, `p>t1 s1>p`],
+    ['a renamed column without AS', `${cte('t.a, s.z w')}UPDATE c SET w = 1`, `p>s1 t1>p`],
+    ['a column renamed with =', `${cte('w = s.z, t.a')}UPDATE c SET w = 1`, `p>s1 t1>p`],
+    ['columns behind TOP', `${cte('TOP (10) s.z, t.a')}UPDATE c SET z += 1`, `p>s1 t1>p`],
+    ['MERGE that inserts', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT (a) VALUES (u.a);`, `p>t1 s2>p s1>p`],
+    ['DELETE beside an APPLY of no table', 'WITH c AS (SELECT t.a FROM dbo.T1 t CROSS APPLY (SELECT 1 x) y) DELETE FROM c', 'p>t1:delete'],
+    ['a derived table behind a table hint', `UPDATE x SET a = 1 FROM dbo.D d WITH (NOLOCK) JOIN (SELECT t.a ${join}) x ON 1 = 1`, `d>p p>t1 s1>p`],
     // SQL Server rejects it (Msg 4405)
     ['DELETE through a join', `${cte('t.a')}DELETE FROM c`, read],
     ['DELETE beside a list in another CTE', `WITH i AS (SELECT value FROM STRING_SPLIT(@s, ',')), c AS (SELECT t.a FROM dbo.T1 t JOIN i ON i.value = t.a) DELETE FROM c`,
-      'p>t1:delete t1>p'],
-    ['UPDATE beside a list in a subquery', 'WITH c AS (SELECT a FROM dbo.T1 JOIN (SELECT value FROM (VALUES (1)) v(value)) i ON i.value = id) UPDATE c SET a = 1', 'p>t1 t1>p'],
+      'p>t1:delete'],
+    ['UPDATE beside a list in a subquery', 'WITH c AS (SELECT a FROM dbo.T1 JOIN (SELECT value FROM (VALUES (1)) v(value)) i ON i.value = id) UPDATE c SET a = 1', 'p>t1'],
     ['DELETE through a join with OUTPUT', `${cte('t.a')}DELETE FROM c OUTPUT deleted.a INTO dbo.T2`, `p>t2 ${read}`],
     // without a column list the first column is written
-    ['INSERT .. OUTPUT INTO', `${cte('t.a')}INSERT INTO c OUTPUT inserted.a INTO dbo.T2 VALUES (1)`, `p>t1 p>t2 ${read}`],
-    ['INSERT .. OUTPUT', `${cte('t.a')}INSERT c OUTPUT inserted.a VALUES (1)`, `p>t1 ${read}`],
-    ['INSERT with a prefix in the column list', `${cte('s.z, t.a')}INSERT INTO c (t.a) VALUES (1)`, `p>t1 ${read}`],
-    ['INSERT with a column list behind a hint', `${cte('s.z, t.a')}INSERT INTO c WITH (TABLOCK) (a) VALUES (1)`, `p>t1 ${read}`],
-    ['INSERT with a hint, its list names another table than the first column', `${cte('t.a, s.z')}INSERT INTO c WITH (TABLOCK) (z) VALUES (1)`, `p>s1 ${read}`],
-    ['INSERT into the identity column', `${cte('t.a')}INSERT INTO c ($identity) VALUES (1)`, `p>t1 ${read}`],
-    ['INSERT with a hint and no column list', `${cte('t.a')}INSERT INTO c WITH (TABLOCK) VALUES (1)`, `p>t1 ${read}`],
-    ['INSERT with a prefix in a longer column list', `${cte('s.z, t.a, t.b')}INSERT INTO c (dbo.T1.a, t.b) SELECT 1, 2`, `p>t1 ${read}`],
-    ['INSERT .. EXEC', `${cte('t.a')}INSERT INTO c EXEC dbo.P1`, `p>t1 p>p1:exec ${read}`],
-    ['INSERT .. DEFAULT VALUES', `${cte('t.a')}INSERT INTO c DEFAULT VALUES`, `p>t1 ${read}`],
-    ['INSERT behind a table hint', `${cte('t.a')}INSERT c WITH (TABLOCK) SELECT a FROM dbo.S2`, `p>t1 s2>p ${read}`],
-    ['MERGE that inserts without a column list', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT VALUES (u.a);`, `p>t1 s2>p ${read}`],
+    ['INSERT .. OUTPUT INTO', `${cte('t.a')}INSERT INTO c OUTPUT inserted.a INTO dbo.T2 VALUES (1)`, `p>t1 p>t2 s1>p`],
+    ['INSERT .. OUTPUT', `${cte('t.a')}INSERT c OUTPUT inserted.a VALUES (1)`, `p>t1 s1>p`],
+    ['INSERT with a prefix in the column list', `${cte('s.z, t.a')}INSERT INTO c (t.a) VALUES (1)`, `p>t1 s1>p`],
+    ['INSERT with a column list behind a hint', `${cte('s.z, t.a')}INSERT INTO c WITH (TABLOCK) (a) VALUES (1)`, `p>t1 s1>p`],
+    ['INSERT with a hint, its list names another table than the first column', `${cte('t.a, s.z')}INSERT INTO c WITH (TABLOCK) (z) VALUES (1)`, `p>s1 t1>p`],
+    ['INSERT into the identity column', `${cte('t.a')}INSERT INTO c ($identity) VALUES (1)`, `p>t1 s1>p`],
+    ['INSERT with a hint and no column list', `${cte('t.a')}INSERT INTO c WITH (TABLOCK) VALUES (1)`, `p>t1 s1>p`],
+    ['INSERT with a prefix in a longer column list', `${cte('s.z, t.a, t.b')}INSERT INTO c (dbo.T1.a, t.b) SELECT 1, 2`, `p>t1 s1>p`],
+    ['INSERT .. EXEC', `${cte('t.a')}INSERT INTO c EXEC dbo.P1`, `p>t1 p>p1:exec s1>p`],
+    ['INSERT .. DEFAULT VALUES', `${cte('t.a')}INSERT INTO c DEFAULT VALUES`, `p>t1 s1>p`],
+    ['INSERT behind a table hint', `${cte('t.a')}INSERT c WITH (TABLOCK) SELECT a FROM dbo.S2`, `p>t1 s2>p s1>p`],
+    ['MERGE that inserts without a column list', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT VALUES (u.a);`, `p>t1 s2>p s1>p`],
     // SQL Server runs it and deletes from that table
-    ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `p>t1 s2>p ${read}`],
-    ['INSERT from a FROM-first query (Fabric)', `${cte('t.a')}INSERT INTO c FROM dbo.S2 SELECT a`, `p>t1 s2>p ${read}`],
-    ['UPDATE of a column only t.* can hold', `${cte('t.*, s.z')}UPDATE c SET a = 1`, `p>t1 ${read}`],
-    ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, `p>s1 ${read}`],
-    ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, `p>s1 ${read}`],
+    ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `p>t1 s2>p s1>p`],
+    ['INSERT from a FROM-first query (Fabric)', `${cte('t.a')}INSERT INTO c FROM dbo.S2 SELECT a`, `p>t1 s2>p s1>p`],
+    ['UPDATE of a column only t.* can hold', `${cte('t.*, s.z')}UPDATE c SET a = 1`, `p>t1 s1>p`],
+    ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, `p>s1 t1>p`],
+    ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, `p>s1 t1>p`],
   ])('%s', expectLinks);
 
   // SQL Server writes one of the two, but the SQL alone does not say which

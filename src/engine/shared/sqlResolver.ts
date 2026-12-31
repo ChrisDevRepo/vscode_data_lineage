@@ -17,7 +17,8 @@ export interface SqlCatalog {
   localFunction(parts: readonly string[]): boolean;
   /** The query a loaded view or inline function stands for. */
   query(parts: readonly string[]): Query | undefined;
-  targetSchema(name: string): string;
+  /** The id of the object a name stands for on the server. */
+  object(parts: readonly string[]): string;
   /** The columns of a loaded table or view in their order. */
   columns(parts: readonly string[]): readonly CatalogColumn[] | undefined;
 }
@@ -28,8 +29,6 @@ export type NameUse = 'read' | 'call' | 'write' | 'delete' | 'truncate' | 'exec'
 export interface SqlName {
   use: NameUse;
   parts: readonly string[];
-  /** The change is to rows that are there: `UPDATE`, `DELETE` or `MERGE`. */
-  changesRows?: boolean;
 }
 
 /** A name as it is read, with its table-list entry or, for a call of three parts, what it sees. */
@@ -92,6 +91,8 @@ export interface Query extends Sources, Asked {
   union?: boolean;
   /** A `*` in it also gives hidden columns: in UPDATE, DELETE and MERGE, no other statement. */
   givesHidden?: boolean;
+  /** How many table lists name it, a common table expression. */
+  named?: number;
   /** How many columns it gives, where a column list around it tells. */
   width?: number;
   from: number;
@@ -168,9 +169,6 @@ const ROWSET_COLUMNS: Record<string, string[]> = {
   SEMANTICSIMILARITYDETAILSTABLE: ['keyphrase', 'score'],
 };
 
-/** Verbs of a change to rows that are there. */
-export const ROW_VERBS: ReadonlySet<string> = new Set(['UPDATE', 'DELETE', 'MERGE']);
-
 /** A SELECT list or a table holds at most this many columns. */
 const MAX_COLUMNS = 4096;
 
@@ -198,23 +196,31 @@ function builtInColumns({ builtIn = '', args }: Member): string[] | undefined {
 export class SqlResolver {
   /** The positions of each alias in a table list, filled when a name asks for one. */
   private readonly byAlias = new Map<readonly Member[], Map<string, number[]>>();
+  /** For an entry of a query, the entry that opened the query on the way from a target. */
+  private readonly openedBy = new Map<Member, Member>();
   /** Table-list entries visited. */
   steps = 0;
 
   constructor(private readonly caseSensitive: boolean, private readonly catalog?: SqlCatalog) {}
 
-  /** The names a body reads and calls, then the tables behind its changes. */
+  /**
+   * The names a body reads and calls, then the tables behind its changes. The place a change writes
+   * is its target and no source, as in ScriptDom, sqlglot and SQLLens; its table is read too where
+   * the SQL names it a second time or hands its rows on.
+   */
   resolve(read: readonly ReadName[], changes: readonly Change[]): SqlName[] {
-    const changed: SqlName[] = [];
+    const changed: SqlName[] = [], written = new Set<Member>();
     for (const change of changes) {
       const { verb, handsOn, taken } = change, target = change.target = this.target(change);
-      const parts = target && this.baseTable(target, change);
-      if (!parts) continue;
+      const place = target && this.baseTable(target, change);
+      if (!target || !place?.parts) continue;
+      const { parts } = place;
+      if (!this.isNamedAgain(place, change)) written.add(place);
       if (handsOn || taken.some(name => this.isFrom(target, name, change))) changed.push({ use: 'read', parts });
       const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
-      changed.push({ use, parts, ...(ROW_VERBS.has(verb) && { changesRows: true }) });
+      changed.push({ use, parts });
     }
-    return [...read.filter(name => !this.isMethod(name)).map(({ use, parts }) => ({ use, parts })), ...changed];
+    return [...read.filter(name => !written.has(name.member!) && !this.isMethod(name)).map(({ use, parts }) => ({ use, parts })), ...changed];
   }
 
   private fold(name: string): string {
@@ -248,10 +254,32 @@ export class SqlResolver {
     const written = found.filter(({ implied }) => !implied);
     // Two entries of the same name: the SQL names no single one.
     if (found.length > 0) return written.length === 1 ? written[0] : found.length === 1 ? found[0] : undefined;
-    // UPDATE C FROM schema.C q can bind the physical target despite the CTE.
-    const schema = member.query && this.catalog && this.fold(this.catalog.targetSchema(parts[0]));
-    return members.find(({ parts: own }) => schema !== undefined && own?.length === 2 && this.fold(own[0]) === schema
-      && this.fold(own[1]) === member.alias) ?? member;
+    // `UPDATE dbo.T .. FROM dbo.T x`: the entry of the same object is the target, of several the
+    // one without an alias. It comes before a CTE of that name.
+    const same = members.filter(entry => entry.parts && this.isSame(entry.parts, parts));
+    return (same.length > 1 ? same.find(({ alias }) => alias === member.alias) : same[0]) ?? member;
+  }
+
+  /** Whether two names stand for one object. */
+  private isSame(one: readonly string[], other: readonly string[]): boolean {
+    const id = (parts: readonly string[]): string => this.catalog?.object(parts) ?? this.fold(parts.join('.'));
+    return id(one) === id(other);
+  }
+
+  /** Whether another table list names a CTE on the way from the target to `place`. */
+  private isNamedAgain(place: Member, { member: own }: Change): boolean {
+    for (let next = this.openedBy.get(place); next; next = this.openedBy.get(next)) {
+      // The name behind the verb is no entry of a table list.
+      if ((next.query!.named ?? 0) > (next === own ? 0 : 1)) return true;
+    }
+    return false;
+  }
+
+  /** The entries of the query a member stands for, from the last. */
+  private open(member: Member): Member[] {
+    const inside = [...fromLast(member.query!)];
+    for (const each of inside) if (!this.openedBy.has(each)) this.openedBy.set(each, member);
+    return inside;
   }
 
   /** The columns of a named object, as far as the SQL, its function or the catalog tells them. */
@@ -494,11 +522,11 @@ export class SqlResolver {
   }
 
   /** The one table a change of `target` reaches through queries, if there is a single one. */
-  private baseTable(target: Member, { verb, column: written, firstTable }: Change): readonly string[] | undefined {
+  private baseTable(target: Member, { verb, column: written, firstTable }: Change): Member | undefined {
     // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
     if (target.query?.members.length === 0) return;
     // The server takes the first table, or a view or function that stands on one.
-    if (target.query && firstTable && written === undefined) return this.tablesBehind([target]).find(table => this.standsOnTable(table))?.parts;
+    if (target.query && firstTable && written === undefined) return this.tablesBehind([target]).find(table => this.standsOnTable(table));
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (verb === 'INSERT' || verb === 'MERGE' ? 0 : undefined);
     let member: Member | undefined = target;
@@ -509,6 +537,7 @@ export class SqlResolver {
       const query: Query = member.query;
       if (query.union || seen.has(query)) return;
       seen.add(query);
+      this.open(member);
       // A CTE stands elsewhere, but its tables belong to the query that names it.
       if (closed ? !this.isOwn(query.from, closed) : query.readOnly) closed = query;
       // A pivot leaves out columns of the tables it reads, so a position in it is none in them.
@@ -520,15 +549,15 @@ export class SqlResolver {
       [[member], wanted] = [members, column];
       if (!this.isOwn(member.at, closed)) closed = undefined;
     }
-    return closed ? undefined : member?.parts;
+    return closed ? undefined : member;
   }
 
   /** The one table behind `members`, if any; for a column that is `named`, every source counts. */
-  private onlyTable(members: readonly Member[], named: boolean): readonly string[] | undefined {
+  private onlyTable(members: readonly Member[], named: boolean): Member | undefined {
     const tables = this.tablesBehind(members);
     // SQL Server refuses a second table, so a function that is not loaded has none beside one.
     const sure = named || tables.length === 1 ? tables : tables.filter(table => this.standsOnTable(table, false));
-    return sure.length === 1 ? sure[0].parts : undefined;
+    return sure.length === 1 ? sure[0] : undefined;
   }
 
   /** Whether a table is behind the member; `unknown` for a function that is not loaded. */
@@ -553,7 +582,7 @@ export class SqlResolver {
       if (parts && !query) tables.push(member);
       if (!query || query.readOnly || seen.has(query)) continue;
       seen.add(query);
-      for (const each of fromLast(query)) open.push(each);
+      for (const each of this.open(member)) open.push(each);
     }
     return tables;
   }

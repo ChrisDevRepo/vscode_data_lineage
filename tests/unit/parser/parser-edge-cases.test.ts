@@ -228,14 +228,14 @@ describe('target extraction', () => {
       targets: ['Target'], sources: ['Source'],
     },
     {
-      name: 'a table written and read in one UPDATE is both target and source',
+      name: 'an UPDATE whose FROM only names its own table has that table as target alone',
       sql: 'UPDATE [dbo].[T1] SET col = s.val FROM [dbo].[T1] s WHERE s.id > 0',
-      targets: ['T1'], sources: ['T1'],
+      targets: ['T1'], noSources: ['T1'],
     },
     {
-      name: 'UPDATE through an alias resolves to the aliased table, which is also a source',
+      name: 'UPDATE through an alias resolves to the aliased table, the joined one is the source',
       sql: 'UPDATE t SET t.col = s.val FROM [dbo].[Target] t INNER JOIN [dbo].[Source] s ON t.id = s.id',
-      targets: ['Target'], sources: ['Target', 'Source'],
+      targets: ['Target'], sources: ['Source'], noSources: ['Target'],
     },
     {
       name: 'several statements in one body each contribute their own dependency',
@@ -261,7 +261,7 @@ describe('target extraction', () => {
   it('does not make DELETE FROM a target — it removes rows, writing no column data', () => {
     const result = parseSqlBody(PARSE_RULES, 'DELETE FROM [dbo].[Target] WHERE Id = 1');
     expect(hasName(result.targets, 'Target')).toBe(false);
-    expect(hasName(result.sources, 'Target')).toBe(true);
+    expect(hasName(result.sources, 'Target')).toBe(false);
   });
 });
 
@@ -325,7 +325,7 @@ describe('CTE exclusion', () => {
     {
       name: 'an UPDATE through a CTE resolves to the base table, not the CTE name',
       sql: 'WITH Alias AS (SELECT * FROM [dbo].[Orders]) UPDATE Alias SET Amount = 0',
-      targets: ['Orders'], sources: ['Orders'], noTargets: ['alias'],
+      targets: ['Orders'], noSources: ['Orders'], noTargets: ['alias'],
     },
     {
       name: 'an UPDATE through a CTE with a WHERE clause resolves to the base table',
@@ -338,7 +338,7 @@ describe('CTE exclusion', () => {
         WITH cte_Result AS (SELECT * FROM [staging].[OrderWorker])
         UPDATE w SET w.Col = 1 FROM cte_Result w
       `,
-      targets: ['OrderWorker'], sources: ['OrderWorker'], noTargets: ['cte_result'],
+      targets: ['OrderWorker'], noSources: ['OrderWorker'], noTargets: ['cte_result'],
     },
     {
       name: 'an UPDATE through a chain of CTEs resolves to the original table',
@@ -347,7 +347,7 @@ describe('CTE exclusion', () => {
         OrdersWithLimit AS (SELECT * FROM BaseOrders WHERE TotalAmount > 100)
         UPDATE OrdersWithLimit SET Status = 'APPROVED'
       `,
-      targets: ['SalesOrder'], sources: ['SalesOrder'],
+      targets: ['SalesOrder'], noSources: ['SalesOrder'],
     },
     {
       name: 'an UPDATE aliasing a chained CTE resolves to the original table',
@@ -356,7 +356,7 @@ describe('CTE exclusion', () => {
         cte_Filtered AS (SELECT * FROM cte_Base WHERE Qty > 0)
         UPDATE inv SET inv.Qty = 0 FROM cte_Filtered inv
       `,
-      targets: ['Inventory'], sources: ['Inventory'],
+      targets: ['Inventory'], noSources: ['Inventory'],
     },
   ]);
 

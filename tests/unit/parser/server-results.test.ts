@@ -105,32 +105,27 @@ describe.each(LOADS)('the order of the links of a procedure (%s)', path => {
   });
 });
 
-// The read of a listed name stays as earlier releases gave it, unless the SQL only adds or empties.
+// The list names objects without a direction. The SQL tells it.
 describe('a table the database lists with its database name, in a live database import', () => {
   const links = async (sql: string) => lineageOf(await build('live', sql, tables('dbo.S dbo.T1'),
     ['Oth.dbo.X', 'Own.dbo.T1'].filter(name => sql.includes(name))));
 
-  it('draws the read before the delete of the same table', async () => {
-    const { edges } = await build('live', 'DELETE Own.dbo.T WHERE a = 1', tables('dbo.T'), ['Own.dbo.T']);
-    expect(edges.map(({ source, target }) => [source, target])).toEqual([['[dbo].[t]', '[dbo].[p]'], ['[dbo].[p]', '[dbo].[t]']]);
-  });
-
   it.each([
-    ['UPDATE with a condition', 'UPDATE Oth.dbo.X SET a = a + 1 WHERE b = 1', 'oth.dbo.x>p, p>oth.dbo.x'],
+    ['UPDATE with a condition', 'UPDATE Oth.dbo.X SET a = a + 1 WHERE b = 1', 'p>oth.dbo.x'],
     ['MERGE that updates', 'MERGE INTO Oth.dbo.X AS t USING dbo.S AS s ON s.id = t.id WHEN MATCHED THEN UPDATE SET t.a = s.a;',
-      'oth.dbo.x>p, p>oth.dbo.x, s>p'],
+      'p>oth.dbo.x, s>p'],
     ['MERGE that inserts', 'MERGE Oth.dbo.X AS t USING dbo.S AS s ON 1 = 0 WHEN NOT MATCHED THEN INSERT (a) VALUES (s.a);',
-      'oth.dbo.x>p, p>oth.dbo.x, s>p'],
-    ['DELETE with a condition', 'DELETE Oth.dbo.X WHERE a = 5', 'oth.dbo.x>p, p>oth.dbo.x:delete'],
-    ['DELETE of every row', 'DELETE FROM Oth.dbo.X', 'oth.dbo.x>p, p>oth.dbo.x:delete'],
+      'p>oth.dbo.x, s>p'],
+    ['DELETE with a condition', 'DELETE Oth.dbo.X WHERE a = 5', 'p>oth.dbo.x:delete'],
+    ['DELETE of every row', 'DELETE FROM Oth.dbo.X', 'p>oth.dbo.x:delete'],
     ['DELETE with OUTPUT', 'DELETE Oth.dbo.X OUTPUT deleted.a INTO dbo.S', 'oth.dbo.x>p, p>oth.dbo.x:delete, p>s'],
-    ['UPDATE of every row', 'UPDATE Oth.dbo.X SET a = 1', 'oth.dbo.x>p, p>oth.dbo.x'],
-    ['UPDATE with a compound operator', 'UPDATE Oth.dbo.X SET a += 1', 'oth.dbo.x>p, p>oth.dbo.x'],
+    ['UPDATE of every row', 'UPDATE Oth.dbo.X SET a = 1', 'p>oth.dbo.x'],
+    ['UPDATE with a compound operator', 'UPDATE Oth.dbo.X SET a += 1', 'p>oth.dbo.x'],
     ['UPDATE with OUTPUT', 'UPDATE Oth.dbo.X SET a = a + 1 OUTPUT deleted.a INTO dbo.S', 'oth.dbo.x>p, p>oth.dbo.x, p>s'],
-    ['UPDATE of its own database', 'UPDATE Own.dbo.T1 SET a = 1 WHERE b = 1', 'p>t1, t1>p'],
+    ['UPDATE of its own database', 'UPDATE Own.dbo.T1 SET a = 1 WHERE b = 1', 'p>t1'],
     ['MERGE of its own database', 'MERGE Own.dbo.T1 AS t USING dbo.S AS s ON s.id = t.id WHEN MATCHED THEN DELETE;',
-      'p>t1, s>p, t1>p'],
-  ])('stays read beside the change: %s', async (_case, sql, found) => {
+      'p>t1, s>p'],
+  ])('reads no table a change only writes: %s', async (_case, sql, found) => {
     expect(await links(sql)).toEqual(expected(found));
   });
 
@@ -182,7 +177,7 @@ describe.each(LOADS)('what a body does and does not do (%s)', path => {
     for (const dynamic of [`EXEC ('${run}')`, `EXEC sys.sp_executesql N'${run}'`, `DECLARE @s nvarchar(99) = '${run}'; EXEC (@s)`]) {
       expect(await links(dynamic)).toEqual([]);
       expect(await links(`SELECT a FROM dbo.T; ${dynamic}`, ['dbo.T'])).toEqual(['t>p']);
-      expect(await links(`DELETE FROM dbo.T; ${dynamic}`, ['dbo.T'])).toEqual(expected('p>t:delete, t>p'));
+      expect(await links(`DELETE FROM dbo.T; ${dynamic}`, ['dbo.T'])).toEqual(expected('p>t:delete'));
       expect(await links(`TRUNCATE TABLE dbo.T; ${dynamic}`, ['dbo.T'])).toEqual(expected('p>t:truncate'));
     }
   });
@@ -209,7 +204,7 @@ describe.each(LOADS)('what a body does and does not do (%s)', path => {
     ['a plain string that names it, in a body with dynamic SQL',
       "EXEC ('DROP TRIGGER ' + @n); SELECT 1 WHERE OBJECT_NAME(@id) = 'T'"],
   ])('marks a delete beside %s as delete only', async (_case, rest) => {
-    expect(await links(`DELETE FROM dbo.T WHERE a = 5; ${rest}`, ['dbo.T'])).toEqual(expected('p>t:delete, t>p'));
+    expect(await links(`DELETE FROM dbo.T WHERE a = 5; ${rest}`, ['dbo.T'])).toEqual(expected('p>t:delete'));
   });
 
   it.each([
@@ -301,7 +296,7 @@ describe.each(LOADS)('a name with an omitted schema (%s)', path => {
     ['JOIN', `SELECT a FROM dbo.S1 s JOIN ${db}..T1 t ON 1 = 1`, 's1>p', 's1>p, t1>p'],
     ['INSERT', `INSERT INTO ${db}..T1 (a) SELECT a FROM dbo.S1`, 's1>p', 's1>p, p>t1'],
     ['UPDATE', `UPDATE ${db}..T1 SET a = 1`, '', 'p>t1'],
-    ['UPDATE through an alias', `UPDATE t SET a = 1 FROM ${db}..T1 t`, '', 't1>p, p>t1'],
+    ['UPDATE through an alias', `UPDATE t SET a = 1 FROM ${db}..T1 t`, '', 'p>t1'],
     ['DELETE', `DELETE FROM ${db}..T1 WHERE a = 1`, '', 'p>t1:delete'],
     ['MERGE', `MERGE ${db}..T1 AS t USING dbo.S1 s ON 1 = 1 WHEN MATCHED THEN UPDATE SET t.a = 1;`, 's1>p', 's1>p, p>t1'],
     ['TRUNCATE', `TRUNCATE TABLE ${db}..T1`, '', 'p>t1:truncate'],

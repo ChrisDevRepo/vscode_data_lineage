@@ -192,7 +192,6 @@
   "[ai].[regionlookup] -> [ai].[spbuildsalesreport] body",
   "[ai].[regionlookup] -> [ai].[sprefreshprices] body",
   "[ai].[salesstaging] -> [ai].[sparchiveoldorders] body",
-  "[ai].[salesstaging] -> [ai].[sploadsalesstaging] body",
   "[ai].[salesstaging] -> [ai].[vwconsolidatedsales] body",
   "[ai].[salesstaging] -> [ai].[vwdiscountcalc] body",
   "[ai].[saporders] -> [ai].[vwexternalorders] body",

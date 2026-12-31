@@ -34,8 +34,8 @@ const ROWS: Row[] = [
   ['an empty first part is no name', 'SELECT a FROM [].T', ''],
   ['a column called from is no FROM', 'SELECT s.[from], 2 FROM dbo.S s', 's>main'],
   ['a column called from, not delimited, is no FROM', 'SELECT s.from, dbo.x FROM dbo.S s', 's>main'],
-  ['columns named like keywords do not end an UPDATE', 'UPDATE x SET x.[delete]=1, x.[select]=2 FROM dbo.T x WHERE x.a=1', 'main>t, t>main'],
-  ['a column named merge does not end an UPDATE', 'UPDATE x SET a=x.merge FROM dbo.T x', 'main>t, t>main'],
+  ['columns named like keywords do not end an UPDATE', 'UPDATE x SET x.[delete]=1, x.[select]=2 FROM dbo.T x WHERE x.a=1', 'main>t'],
+  ['a column named merge does not end an UPDATE', 'UPDATE x SET a=x.merge FROM dbo.T x', 'main>t'],
 
   // MERGE and OUTPUT.
   ['MERGE writes its target and reads its source', MERGE_DELETE, 'main>t, s>main'],
@@ -61,15 +61,15 @@ const ROWS: Row[] = [
   ['a common table expression that starts with FROM', 'WITH c AS (FROM dbo.S SELECT dbo.S.a, dbo.S.b) FROM c SELECT a, b', 's>main'],
 
   // The column a SET clause changes through a query that joins.
-  ['column.WRITE changes the table of the column', "WITH c AS (SELECT t.id, t.n, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) UPDATE c SET n.WRITE(N'x', 0, 1)", 't>main, s>main, main>t'],
-  ['column.modify changes the table of the column', "UPDATE d SET [doc].modify('delete /a') FROM (SELECT t.doc, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) d", 't>main, s>main, main>t'],
+  ['column.WRITE changes the table of the column', "WITH c AS (SELECT t.id, t.n, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) UPDATE c SET n.WRITE(N'x', 0, 1)", 's>main, main>t'],
+  ['column.modify changes the table of the column', "UPDATE d SET [doc].modify('delete /a') FROM (SELECT t.doc, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) d", 's>main, main>t'],
 
   // A statement ends where the next one starts, with or without a semicolon.
   ['VALUES completes an INSERT, so its target is no alias of the next query', 'INSERT INTO dbo.L (a) VALUES (1) SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
   ['DEFAULT VALUES completes an INSERT', 'INSERT INTO dbo.L DEFAULT VALUES SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
 
   // A query in parentheses ends the CTE named like the table S.
-  ['behind a DELETE', 'WITH S AS (SELECT a FROM dbo.T) DELETE FROM S WHERE a = 1 (SELECT a FROM S)', 's>main, t>main, main>t:delete'],
+  ['behind a DELETE', 'WITH S AS (SELECT a FROM dbo.T) DELETE FROM S WHERE a = 1 (SELECT a FROM S)', 's>main, main>t:delete'],
   ['behind ORDER BY ASC, in two pairs', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a ASC ((SELECT a FROM S))', 's>main, t>main'],
   ['behind ORDER BY DESC', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a DESC (SELECT a FROM S)', 's>main, t>main'],
   ['a query in parentheses gives an INSERT its rows', 'WITH S AS (SELECT a FROM dbo.T) INSERT INTO dbo.L (a) (SELECT a FROM S) SELECT a FROM S', 's>main, t>main, main>l'],
@@ -93,23 +93,23 @@ const ROWS: Row[] = [
   // UPDATE through an alias.
   ['an alias of another statement is not used', 'UPDATE x SET a=1 SELECT 1 FROM dbo.T x', 't>main'],
   ['an alias behind a semicolon is not used', 'UPDATE x SET a=1; SELECT 1 FROM dbo.T x', 't>main'],
-  ['an UPDATE behind an unclosed parenthesis', 'SELECT (1 UPDATE x SET a=1 FROM dbo.T x', 'main>t, t>main'],
-  ['a table hint behind the alias', 'UPDATE x SET a=1 FROM dbo.T x WITH (NOLOCK) WHERE x.a=1', 'main>t, t>main'],
-  ['an alias in another case', 'UPDATE X SET a=1 FROM dbo.T x WHERE x.a=1', 'main>t, t>main'],
+  ['an UPDATE behind an unclosed parenthesis', 'SELECT (1 UPDATE x SET a=1 FROM dbo.T x', 'main>t'],
+  ['a table hint behind the alias', 'UPDATE x SET a=1 FROM dbo.T x WITH (NOLOCK) WHERE x.a=1', 'main>t'],
+  ['an alias in another case', 'UPDATE X SET a=1 FROM dbo.T x WHERE x.a=1', 'main>t'],
   ['an unclosed TOP parenthesis', 'UPDATE TOP (5 dbo.T SET a=1', ''],
   ['another unclosed TOP parenthesis', 'UPDATE TOP ((5) dbo.T SET a=1', ''],
 
   // UPDATE through a CTE.
   ['a CTE over a join with a function writes the table of the column',
-    'WITH c AS (SELECT t.a FROM dbo.T t JOIN dbo.tvf(1) f ON 1=1) UPDATE c SET a=1', 'main>t, t>main, tvf>main'],
-  ['a CTE over one function writes to it', 'WITH c AS (SELECT a FROM dbo.tvf(1) f) UPDATE c SET a=1', 'main>tvf, tvf>main'],
+    'WITH c AS (SELECT t.a FROM dbo.T t JOIN dbo.tvf(1) f ON 1=1) UPDATE c SET a=1', 'main>t, tvf>main'],
+  ['a CTE over one function writes to it', 'WITH c AS (SELECT a FROM dbo.tvf(1) f) UPDATE c SET a=1', 'main>tvf'],
   ['a subquery in a CTE is not the written table',
-    'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a FROM dbo.T) UPDATE c SET a=1', 'main>t, s>main, t>main'],
+    'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a FROM dbo.T) UPDATE c SET a=1', 'main>t, s>main'],
   ['a CTE with only a subquery writes nothing', 'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a) UPDATE c SET a=1', 's>main'],
-  ['a CTE holds for one statement', 'WITH T AS (SELECT a FROM dbo.S) UPDATE T SET a=1 UPDATE T SET a=2', 'main>s, s>main'],
-  ['a CTE ends at the semicolon', 'WITH c AS (SELECT a FROM dbo.T) UPDATE c SET a=1; UPDATE c SET a=2', 'main>t, t>main'],
-  ['a CTE name in another case', 'WITH C AS (SELECT a FROM dbo.T) UPDATE c SET a=1', 'main>t, t>main'],
-  ['a CTE name in brackets and in another case', 'WITH c AS (SELECT a FROM dbo.T) UPDATE [C] SET a=1', 'main>t, t>main'],
+  ['a CTE holds for one statement', 'WITH T AS (SELECT a FROM dbo.S) UPDATE T SET a=1 UPDATE T SET a=2', 'main>s'],
+  ['a CTE ends at the semicolon', 'WITH c AS (SELECT a FROM dbo.T) UPDATE c SET a=1; UPDATE c SET a=2', 'main>t'],
+  ['a CTE name in another case', 'WITH C AS (SELECT a FROM dbo.T) UPDATE c SET a=1', 'main>t'],
+  ['a CTE name in brackets and in another case', 'WITH c AS (SELECT a FROM dbo.T) UPDATE [C] SET a=1', 'main>t'],
 
   // Comma joins.
   ['tables named output and window in a comma list', 'SELECT 1 FROM dbo.S, dbo.output, dbo.window', 'output>main, s>main, window>main'],

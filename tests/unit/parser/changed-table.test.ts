@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { buildGraph } from '../../../src/engine/graphBuilder';
+import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 import { readSql } from '../../../src/engine/shared/sqlReader';
 import { LOADS, catalogOf, lineageOf, load } from '../helpers/loadPaths';
 
@@ -131,6 +133,69 @@ describe.each(LOADS)('the changed table that is also read (%s)', path => {
       { name: 'dbo.P', type: 'procedure', sql },
     ] });
     expect(lineageOf(model).includes('t>p')).toBe(isRead);
+  });
+});
+
+/**
+ * The place a change writes is its target and no source, as in ScriptDom, sqlglot and SQLLens: its
+ * own condition and join make no read. Naming the table a second time reads it too.
+ */
+const places: [string, string, string][] = [
+  ['DELETE', 'DELETE dbo.T WHERE a = 1', 'p>t:delete'],
+  ['DELETE FROM', 'DELETE FROM dbo.T', 'p>t:delete'],
+  ['DELETE FROM with a condition', 'DELETE FROM dbo.T WHERE a = 1', 'p>t:delete'],
+  ['DELETE FROM without a schema', 'DELETE FROM T WHERE a = 1', 'p>t:delete'],
+  ['DELETE TOP FROM', 'DELETE TOP (5) FROM dbo.T', 'p>t:delete'],
+  ['DELETE and fill', 'DELETE FROM dbo.T; INSERT INTO dbo.T (a) SELECT c FROM dbo.S', 'p>t s>p'],
+  ['DELETE by an alias', 'DELETE x FROM dbo.T x WHERE x.a = 1', 'p>t:delete'],
+  ['DELETE by its name', 'DELETE T FROM dbo.T WHERE T.a = 1', 'p>t:delete'],
+  ['DELETE with a join', 'DELETE x FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t:delete s>p'],
+  ['DELETE FROM with a second FROM', 'DELETE FROM dbo.T FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t:delete s>p'],
+  ['DELETE without a schema, its place with one', 'DELETE T FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t:delete s>p'],
+  ['DELETE with the own database', 'DELETE FROM Own.dbo.T FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t:delete s>p'],
+  ['DELETE by a subquery', 'DELETE FROM dbo.T WHERE a IN (SELECT c FROM dbo.S)', 'p>t:delete s>p'],
+  ['DELETE by a subquery of itself', 'DELETE FROM dbo.T WHERE id NOT IN (SELECT MIN(id) FROM dbo.T GROUP BY a)', 'p>t:delete t>p'],
+  ['DELETE joined to itself', 'DELETE x FROM dbo.T x JOIN dbo.T y ON y.a = x.a AND y.id < x.id', 'p>t:delete t>p'],
+  ['DELETE by name, joined to itself', 'DELETE dbo.T FROM dbo.T JOIN dbo.T y ON y.a = T.a AND y.id < T.id', 'p>t:delete t>p'],
+  ['DELETE that hands its rows on', 'DELETE FROM dbo.T OUTPUT deleted.a INTO dbo.S (c)', 'p>s p>t:delete t>p'],
+  ['DELETE that shows its rows', 'DELETE FROM dbo.T OUTPUT deleted.a', 'p>t:delete'],
+  ['DELETE beside a read of its own', 'DELETE FROM dbo.T; SELECT a FROM dbo.T', 'p>t:delete t>p'],
+  ['DELETE through a CTE', 'WITH d AS (SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY id) n FROM dbo.T) DELETE FROM d WHERE n > 1', 'p>t:delete'],
+  ['DELETE through a CTE of a CTE', 'WITH c AS (SELECT a, id FROM dbo.T), d AS (SELECT a FROM c) DELETE FROM d', 'p>t:delete'],
+  ['UPDATE through a CTE that joins', 'WITH d AS (SELECT x.a FROM dbo.T x JOIN dbo.V v ON v.id = x.id) UPDATE d SET a = 1', 'p>t v>p'],
+  ['DELETE through a CTE with an alias', 'WITH d AS (SELECT a, id FROM dbo.T) DELETE x FROM d x JOIN dbo.S s ON s.sid = x.id', 'p>t:delete s>p'],
+  ['DELETE through a CTE that a subquery reads too', 'WITH d AS (SELECT a, id FROM dbo.T) DELETE FROM d WHERE id IN (SELECT MAX(id) FROM d)', 'p>t:delete t>p'],
+  ['DELETE through a CTE that a join reads too', 'WITH d AS (SELECT a, id FROM dbo.T) DELETE x FROM d x JOIN d y ON y.a = x.a AND y.id < x.id', 'p>t:delete t>p'],
+  ['DELETE through a CTE whose own CTE is read too', 'WITH c AS (SELECT a, id FROM dbo.T), d AS (SELECT a, id FROM c) DELETE FROM d WHERE id IN (SELECT MAX(id) FROM c)', 'p>t:delete t>p'],
+  ['DELETE through a CTE beside another one read twice', 'WITH c AS (SELECT sid FROM dbo.S), d AS (SELECT a, id FROM dbo.T) DELETE d FROM d JOIN c x ON x.sid = d.id JOIN c y ON y.sid = d.a', 'p>t:delete s>p'],
+  ['DELETE through a subquery', 'DELETE d FROM (SELECT TOP (5) a FROM dbo.T ORDER BY id) d', 'p>t:delete'],
+  ['UPDATE', 'UPDATE dbo.T SET a = b WHERE a = 1', 'p>t'],
+  ['UPDATE by an alias', 'UPDATE x SET a = x.b FROM dbo.T x WHERE x.a = 1', 'p>t'],
+  ['UPDATE with a join', 'UPDATE x SET a = s.c FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t s>p'],
+  ['UPDATE by its full name with a join', 'UPDATE dbo.T SET a = s.c FROM dbo.T x JOIN dbo.S s ON s.sid = x.id', 'p>t s>p'],
+  ['UPDATE from itself', 'UPDATE x SET a = y.a FROM dbo.T x JOIN dbo.T y ON y.id = x.b', 'p>t t>p'],
+  ['UPDATE from a subquery of itself', 'UPDATE dbo.T SET a = (SELECT MAX(a) FROM dbo.T)', 'p>t t>p'],
+  ['UPDATE that gives a value to a variable', 'DECLARE @v int; UPDATE x SET @v = x.a, b = 1 FROM dbo.T x', 'p>t t>p'],
+  ['UPDATE through a CTE that a model also reads', 'DECLARE @m varbinary(max); WITH d AS (SELECT id, a FROM dbo.T) UPDATE x SET a = 1 FROM d x JOIN PREDICT(MODEL = @m, DATA = d AS y) WITH (s float) AS p ON p.id = x.id', 'p>t t>p'],
+  ['UPDATE beside a model that reads another CTE', 'DECLARE @m varbinary(max); WITH c AS (SELECT sid FROM dbo.S), d AS (SELECT id, a FROM dbo.T) UPDATE x SET a = 1 FROM d x JOIN PREDICT(MODEL = @m, DATA = c AS y) WITH (s float) AS p ON p.sid = x.id', 'p>t s>p'],
+  ['UPDATE through a view', 'UPDATE x SET a = 1 FROM dbo.V x', 'p>v'],
+  ['UPDATE of a same-named table in another schema', 'UPDATE dbo.T SET a = x.a FROM stg.T x WHERE x.id = 1', 'p>t stg.t>p'],
+  ['UPDATE of a table beside a CTE of its name', 'WITH T AS (SELECT sid AS id FROM dbo.S) UPDATE dbo.T SET a = 1 FROM dbo.T x JOIN T ON T.id = x.id', 'p>t s>p'],
+  ['MERGE', 'MERGE dbo.T AS x USING dbo.S s ON s.sid = x.id WHEN MATCHED THEN UPDATE SET a = s.c;', 'p>t s>p'],
+  ['MERGE from itself', 'MERGE dbo.T AS x USING (SELECT MAX(id) id FROM dbo.T) s ON s.id = x.id WHEN MATCHED THEN DELETE;', 'p>t t>p'],
+  ['MERGE into a CTE', 'WITH d AS (SELECT id, a FROM dbo.T) MERGE d USING dbo.S s ON s.sid = d.id WHEN MATCHED THEN UPDATE SET a = s.c;', 'p>t s>p'],
+  ['INSERT into a CTE', 'WITH d AS (SELECT a FROM dbo.T) INSERT INTO d (a) SELECT c FROM dbo.S', 'p>t s>p'],
+  ['INSERT from itself', 'INSERT INTO dbo.T (a) SELECT b FROM dbo.T', 'p>t t>p'],
+];
+
+describe.each(LOADS)('the place a change writes is no source (%s)', path => {
+  it.each(places)('%s', async (_form, sql, links) => {
+    const table = { name: 'dbo.T', columns: ['id', 'a', 'b'] };
+    const model = await load(path, { database: 'Own', objects: [
+      table, ...(sql.includes('stg.T') ? [{ ...table, name: 'stg.T' }] : []), { name: 'dbo.S', columns: ['sid', 'c'] },
+      { name: 'dbo.V', type: 'view', columns: ['id', 'a'] }, { name: 'dbo.P', type: 'procedure', sql },
+    ] });
+    expect(lineageOf(model).sort()).toEqual(links.split(' ').sort());
   });
 });
 
@@ -355,7 +420,7 @@ describe('the value SET gives to a variable', () => {
       .some(({ use, parts }) => use === 'read' && parts.at(-1) === 'Missing')).toBe(isRead));
 
   it('comes from a changed table that is not loaded and stands in the table list', () =>
-    expect(readSql('UPDATE m SET @v = 1 + z FROM (SELECT * FROM dbo.Missing) m', false, catalog).names.map(({ use }) => use)).toEqual(['read', 'read', 'write']));
+    expect(readSql('UPDATE m SET @v = 1 + z FROM (SELECT * FROM dbo.Missing) m', false, catalog).names.map(({ use }) => use)).toEqual(['read', 'write']));
 
   it('is read in linear time', () => {
     const steps = (n: number) => readSql(`UPDATE dbo.T SET @v = ${'('.repeat(n)}a${')'.repeat(n)}${' + (SELECT MAX(c) FROM dbo.S)'.repeat(n)}`
@@ -760,4 +825,43 @@ it('resolves repeated and chained APPLY, set operators and MERGE values in linea
     };
     expect(cost(2_000) / cost(500), form(2)).toBeLessThan(1.1);
   }
+});
+
+describe.each(LOADS)('what the database lists changes no direction the SQL tells (%s)', path => {
+  it.each([
+    ['UPDATE', 'UPDATE Own.dbo.T SET a = 1', 'p>t', 'Own.dbo.T'],
+    ['DELETE', 'DELETE FROM Own.dbo.T WHERE a = 1', 'p>t:delete', 'Own.dbo.T'],
+    ['MERGE', 'MERGE Own.dbo.T x USING dbo.S s ON s.sid = x.id WHEN MATCHED THEN UPDATE SET a = s.c;', 'p>t s>p', 'Own.dbo.T dbo.S'],
+    ['INSERT', 'INSERT INTO Own.dbo.T (a) SELECT c FROM dbo.S', 'p>t s>p', 'Own.dbo.T dbo.S'],
+    ['UPDATE of another database', 'UPDATE Oth.dbo.T SET a = 1', 'p>oth.dbo.t', 'Oth.dbo.T'],
+    ['UPDATE of itself joined', 'UPDATE x SET a = 1 FROM Own.dbo.T x JOIN Own.dbo.T y ON y.a = x.id', 'p>t t>p', 'Own.dbo.T'],
+  ])('%s', async (_form, sql, links, names) => {
+    const model = await load(path, { database: 'Own', objects: [
+      { name: 'dbo.T', columns: ['id', 'a'] }, { name: 'dbo.S', columns: ['sid', 'c'] }, { name: 'dbo.P', type: 'procedure', sql },
+    ], listed: names.split(' ').map(name => {
+      const parts = name.split('.');
+      return parts.length === 3 ? ['dbo.P', parts.slice(1).join('.'), parts[0]] as const : ['dbo.P', name] as const;
+    }) });
+    expect(lineageOf(model).sort()).toEqual(links.split(' ').sort());
+  });
+});
+
+// A loads B, B fills C and D. A read of C that is none would make D depend on C.
+describe.each(LOADS)('a trace from a table a procedure fills does not reach what else it fills (%s)', path => {
+  it.each([
+    ['DELETE before the load', 'DELETE FROM dbo.C WHERE a = 1; INSERT INTO dbo.C (a) SELECT a FROM dbo.A', ''],
+    ['UPDATE through an alias', 'UPDATE x SET a = s.a FROM dbo.C x JOIN dbo.A s ON s.id = x.id WHERE x.a > 1', ''],
+    ['MERGE', 'MERGE dbo.C x USING dbo.A s ON s.id = x.id WHEN MATCHED THEN UPDATE SET a = s.a WHEN NOT MATCHED BY SOURCE THEN DELETE;', ''],
+    ['UPDATE through a CTE', 'WITH q AS (SELECT c.a, s.a AS n FROM dbo.C c JOIN dbo.A s ON s.id = c.id) UPDATE q SET a = n', ''],
+    ['rows of C moved to D', 'INSERT INTO dbo.C (a) SELECT a FROM dbo.A; DELETE FROM dbo.C OUTPUT deleted.a INTO dbo.D (a) WHERE a = 1', 'b d'],
+    ['C read again', 'INSERT INTO dbo.C (a) SELECT a FROM dbo.A; UPDATE dbo.C SET a = 0 WHERE id IN (SELECT id FROM dbo.C)', 'b d'],
+  ])('%s', async (_form, sql, below) => {
+    const model = await load(path, { objects: [
+      ...['dbo.A', 'dbo.C', 'dbo.D'].map(name => ({ name, columns: ['id', 'a'] })),
+      { name: 'dbo.B', type: 'procedure', sql: `${sql}; INSERT INTO dbo.D (a) SELECT a FROM dbo.A` },
+    ] });
+    const { graph } = buildGraph(model);
+    const trace = (up: number, down: number) => [...traceNodeWithLevels(graph, '[dbo].[c]', up, down).nodeIds].map(id => id.slice(7, -1)).filter(id => id !== 'c').sort().join(' ');
+    expect({ above: trace(Infinity, 0), below: trace(0, Infinity) }).toEqual({ above: 'a b', below });
+  });
 });

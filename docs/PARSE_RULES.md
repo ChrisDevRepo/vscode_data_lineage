@@ -73,9 +73,9 @@ Set the output channel **Data Lineage Viz** to the log level **Debug** and load 
 
 ## What the extension reads
 
-The extension looks up the names it finds in the SQL and adds the dependencies that the database or the `.dacpac` lists.
+The extension looks up the names it finds in the SQL and adds the dependencies that the database or the `.dacpac` lists. The SQL decides the direction; a listed object it does not name is taken as read, a procedure as called.
 
-- **Queries and data changes**, such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `CREATE TABLE AS SELECT`: read, write and delete links. A table whose rows or values `OUTPUT ... INTO` or `SET @v = column` hands on is read too.
+- **Queries and data changes**, such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `CREATE TABLE AS SELECT`: read, write and delete links. The object a command changes is its target and gets a write or delete link; every other object it names in `FROM`, `JOIN`, `USING` or a subquery is read. The changed table is read too only when the command names it a second time, as in a self join, or hands its rows or values on with `OUTPUT ... INTO` or `SET @v = column`. Its own `WHERE` is no read.
 - **Procedure calls** with `EXEC`: a call link.
 - **Files** in `BULK INSERT`, `COPY INTO` and `OPENROWSET(BULK ...)`: a file node.
 - **Names of other databases and servers**, such as `OtherDb.dbo.T`, also behind `OPENDATASOURCE(...)` or in `OPENROWSET('provider', 'connection', name)`: an external node.
