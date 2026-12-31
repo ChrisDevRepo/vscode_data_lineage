@@ -8,7 +8,6 @@
 import { schemaKey } from '../../utils/sql';
 import type { ColumnDef } from '../types';
 import { isTypeMethod } from './sqlMetadata';
-import { VARIABLE } from './sqlTokens';
 
 /** What the resolver needs of a column. */
 export type CatalogColumn = Pick<ColumnDef, 'name' | 'type' | 'hidden'>;
@@ -130,21 +129,23 @@ export interface Scope {
 
 /** A change whose target is resolved when every table list has been read. */
 export interface Change {
-  use: 'write' | 'delete' | 'truncate';
+  /** `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` or, for a new table, `INTO`. */
+  verb: string;
   parts: readonly string[];
-  /** UPDATE and DELETE can name their target by an alias of their table list. */
-  byAlias?: boolean;
   /** The tables of the statement: its `FROM` or, in a MERGE, `USING`. */
   sources: Sources;
   /** The first column written; through a query that joins, it names the table. */
   column?: string;
+  /** Without one it takes the first table: it sets only variables or, in a MERGE, deletes. */
+  firstTable?: boolean;
   /** `OUTPUT` or a variable hands its rows on, so it is read too. */
   handsOn?: boolean;
-  /** The object it names, then the one this resolves to. */
-  member?: Member;
+  /** What its name stands for alone. */
+  member: Member;
+  /** What it changes: that or an entry of its table list, none if two have the name. */
+  target?: Member;
   /** The names in the values that `SET @v = ..` gives to variables. */
   taken: Taken[];
-  changesRows?: boolean;
 }
 
 /** A name in a value; alone in the arguments of a function, not `direct`, it can be an option. */
@@ -166,6 +167,9 @@ const ROWSET_COLUMNS: Record<string, string[]> = {
   SEMANTICSIMILARITYTABLE: ['source_column_id', 'matched_column_id', 'matched_document_key', 'score'],
   SEMANTICSIMILARITYDETAILSTABLE: ['keyphrase', 'score'],
 };
+
+/** Verbs of a change to rows that are there. */
+export const ROW_VERBS: ReadonlySet<string> = new Set(['UPDATE', 'DELETE', 'MERGE']);
 
 /** A SELECT list or a table holds at most this many columns. */
 const MAX_COLUMNS = 4096;
@@ -203,11 +207,12 @@ export class SqlResolver {
   resolve(read: readonly ReadName[], changes: readonly Change[]): SqlName[] {
     const changed: SqlName[] = [];
     for (const change of changes) {
-      const { use, handsOn, taken, changesRows } = change, target = change.member = this.target(change);
-      const parts = this.baseTable(target, change);
+      const { verb, handsOn, taken } = change, target = change.target = this.target(change);
+      const parts = target && this.baseTable(target, change);
       if (!parts) continue;
-      if (handsOn || taken.some(name => this.isFrom(target!, name, change))) changed.push({ use: 'read', parts });
-      changed.push({ use, parts, ...(changesRows && { changesRows }) });
+      if (handsOn || taken.some(name => this.isFrom(target, name, change))) changed.push({ use: 'read', parts });
+      const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
+      changed.push({ use, parts, ...(ROW_VERBS.has(verb) && { changesRows: true }) });
     }
     return [...read.filter(name => !this.isMethod(name)).map(({ use, parts }) => ({ use, parts })), ...changed];
   }
@@ -234,8 +239,9 @@ export class SqlResolver {
   }
 
   /** What the target of a change names: an entry of its table list, a CTE or the object itself. */
-  private target({ parts, byAlias, member, sources }: Change): Member | undefined {
-    if (!byAlias || !member) return member;
+  private target({ verb, parts, member, sources }: Change): Member | undefined {
+    // UPDATE and DELETE can name their target by an alias of their table list.
+    if (verb !== 'UPDATE' && verb !== 'DELETE') return member;
     const members = entries(sources);
     this.steps += members.length;
     const found = parts.length === 1 ? members.filter(({ alias }) => alias === member.alias) : [];
@@ -262,8 +268,7 @@ export class SqlResolver {
 
   /** Whether neither the built-in function nor the one of the database has this column. */
   private hasNone(member: Member, column: string): boolean {
-    const both = member.local ? [builtInColumns(member), this.inCatalog(member.parts!)] : [undefined];
-    return both.every(columns => columns?.every(name => this.fold(name) !== column));
+    return member.local === true && [builtInColumns(member), this.inCatalog(member.parts!)].every(columns => columns?.every(name => this.fold(name) !== column));
   }
 
   /**
@@ -289,7 +294,7 @@ export class SqlResolver {
     for (let next: Sources | undefined = sources; next && found === undefined; next = next.outer) {
       this.steps++;
       passed.push(next);
-      const target = next.change?.member;
+      const target = next.change?.target;
       found = next.inSight?.has(alias) ? next.inSight.get(alias) : this.named(next, [alias])[0]
         ?? (target?.alias === alias || /^(inserted|deleted)$/i.test(alias) ? target : undefined);
     }
@@ -488,29 +493,30 @@ export class SqlResolver {
       || (parts !== undefined && qualifier.every((part, i) => part === this.fold(parts.at(i - qualifier.length) || part))));
   }
 
-  /** The one table a change of `member` reaches through queries, if there is a single one. */
-  private baseTable(member: Member | undefined, { column: written, byAlias }: Change): readonly string[] | undefined {
+  /** The one table a change of `target` reaches through queries, if there is a single one. */
+  private baseTable(target: Member, { verb, column: written, firstTable }: Change): readonly string[] | undefined {
     // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
-    if (member?.query?.members.length === 0) return;
-    // Where only variables change, the server takes the first table, or a function that reads one.
-    if (member?.query && written === VARIABLE) {
-      const tables = this.tablesBehind([member]);
+    if (target.query?.members.length === 0) return;
+    // The first table is what the server takes, or a function that reads one.
+    if (target.query && firstTable && written === undefined) {
+      const tables = this.tablesBehind([target]);
       return (tables.find(({ call, parts }) => !call || this.catalog?.readsTable(parts!)) ?? tables[0])?.parts;
     }
     // Without a column list, an INSERT or MERGE writes the first column.
-    let wanted: string | number | undefined = written || (byAlias ? undefined : 0);
+    let wanted: string | number | undefined = written || (verb === 'INSERT' || verb === 'MERGE' ? 0 : undefined);
+    let member: Member | undefined = target;
     const seen = new Set<Query>();
     // The query whose own tables take no change.
     let closed: Query | undefined;
     while (member?.query) {
-      const { query } = member;
+      const query: Query = member.query;
       if (query.union || seen.has(query)) return;
       seen.add(query);
       // A CTE stands elsewhere, but its tables belong to the query that names it.
       if (closed ? !this.isOwn(query.from, closed) : query.readOnly) closed = query;
       // A pivot leaves out columns of the tables it reads, so a position in it is none in them.
       if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnsIn(member)?.names[wanted];
-      const [members, column] = (wanted !== undefined && this.supplier(query, wanted, closed))
+      const [members, column]: readonly [readonly Member[], (string | number)?] = (wanted !== undefined && this.supplier(query, wanted, closed))
         // A column that is not found can come from around the query, a changed row cannot.
         || [wanted !== undefined && query.outer ? [] : entries(query)];
       if (column === undefined || members.length !== 1) return this.onlyTable(closed ? [] : members, typeof wanted === 'string');

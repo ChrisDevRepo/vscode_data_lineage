@@ -482,6 +482,8 @@ describe('`*` leaves out hidden columns in SELECT and INSERT and counts them in 
       [`WITH p AS (${BOTH}), q (a,b,c,d,e,f) AS (SELECT * FROM p) INSERT q (c) VALUES (1)`, 'hid>p p>x4 x4>p'],
       [`WITH p AS (${BOTH}), q (a,b,s,t,c,d,e,f) AS (SELECT * FROM p) UPDATE q SET c = 1`, 'hid>p p>x4 x4>p'],
       [`UPDATE q SET c = 1 FROM (${BOTH}) q (a,b,s,t,c,d,e,f)`, 'hid>p p>x4 x4>p'],
+      // An UPDATE inside an INSERT follows its own verb.
+      [`INSERT dbo.XV (c) SELECT z.c FROM (UPDATE q SET c = 1 OUTPUT inserted.c FROM (${BOTH}) q (a,b,s,t,c,d,e,f)) z`, 'hid>p p>x4 p>xv x4>p'],
       ['WITH q AS (SELECT h.*, x.* FROM dbo.Hid h, dbo.XV x) INSERT q (vf) VALUES (NULL)', 'hid>p p>xv xv>p'],
       ['WITH q AS (SELECT vf, d FROM dbo.Hid h, dbo.X4 x) INSERT q (vf) VALUES (DEFAULT)', 'hid>p p>hid x4>p'],
       [`${VALUE} dbo.Hid), c = 1`, 'hid>p p>xv'],

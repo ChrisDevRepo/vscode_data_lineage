@@ -11,7 +11,7 @@ import { schemaKey } from '../../utils/sql';
 import type { ExternalRef } from '../types';
 import { isTypeMethod } from './sqlMetadata';
 import { KEYWORDS_RE } from './sqlRegex';
-import { SqlResolver, type Change, type Member, type NameUse, type Output, type Query, type ReadName, type Scope,
+import { ROW_VERBS, SqlResolver, type Change, type Member, type NameUse, type Output, type Query, type ReadName, type Scope,
   type Sources, type SqlCatalog, type SqlName, type Taken } from './sqlResolver';
 import { NO_DATA, SET_OPERATOR, START, splitStatements, words, type SqlStatement } from './sqlStatements';
 import { VARIABLE, matchParens, tokenizeSql, type SqlToken } from './sqlTokens';
@@ -71,7 +71,7 @@ interface Wrapped {
 
 /** A statement or the inside of a parenthesis, with how far it is read. */
 interface Range extends SqlStatement {
-  /** The statement is an UPDATE, DELETE or MERGE. */
+  /** It belongs to an UPDATE, DELETE or MERGE, the statement itself or a change nested in it. */
   changesRows: boolean;
   scope?: Scope;
   /** What stands around it. */
@@ -98,8 +98,6 @@ interface Range extends SqlStatement {
 
 const TEXT_VERBS = words('READTEXT WRITETEXT UPDATETEXT');
 const CHANGE_VERBS = words('INSERT UPDATE DELETE MERGE TRUNCATE bulk_insert');
-/** Verbs of a change to rows that are there. */
-const ROW_VERBS = words('UPDATE DELETE MERGE');
 /** Arithmetic and bitwise operators, also as part of a compound assignment. */
 const OPERATOR = /^[+*/%&|^-]$/;
 /** Words that start another clause: a list of values or tables ends there. */
@@ -213,10 +211,10 @@ class SqlReader {
   private enter(at: number, outer?: Sources, query?: Query, inside?: Inside): number {
     const end = this.close.get(at);
     if (end === undefined) return at + 1;
-    const first = this.key(at + 1), { scope, plan, changesRows } = this.range;
+    const first = this.key(at + 1), { scope, plan } = this.range;
     this.ranges.push({
       from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1),
-      scope, plan, changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0,
+      scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0,
     });
     return end + 1;
   }
@@ -258,7 +256,7 @@ class SqlReader {
         if (verb !== 'MERGE' || !change) break;
         if (/^(UPDATE|DELETE)$/.test(this.key(at + 1))) range.changesOld = true;
         // A DELETE names no column: the server takes the first table, as with variables only.
-        if (this.key(at + 1) === 'DELETE') change.column ??= VARIABLE;
+        if (this.key(at + 1) === 'DELETE') change.firstTable = true;
         else if (this.key(at + 1) === 'INSERT') this.readFirstColumn(at + 2, change);
         break;
       case 'UNION': case 'EXCEPT': case 'INTERSECT':
@@ -496,7 +494,7 @@ class SqlReader {
     const change = this.range.change!, variable = this.tokens[at]?.parts[0] === VARIABLE;
     const compound = (field: number) => OPERATOR.test(this.key(field + 1)) && this.key(field + 2) === '=';
     values.taken = variable ? change.taken : undefined;
-    change.column ??= VARIABLE;
+    if (variable) change.firstTable = true;
     let value = at + 1;
     if (variable && (compound(at) || this.key(value) === '=')) {
       value = at = compound(at) ? at + 3 : at + 2;
@@ -505,12 +503,10 @@ class SqlReader {
       else if (!compound(at)) return at;
     }
     values.operand = variable;
-    if (change.column === VARIABLE) {
-      // `column.WRITE(..)` and `column.STSrid =` name the column first.
-      const name = this.nameAt(at), first = name?.at(-2);
-      const member = this.key(at + 1) === '(' || (first && this.fold(first) !== change.member!.alias);
-      change.column = this.fold((member ? first : name?.at(-1)) ?? '');
-    }
+    // `column.WRITE(..)` and `column.STSrid =` name the column first.
+    const name = this.nameAt(at), first = name?.at(-2);
+    const member = this.key(at + 1) === '(' || (first && this.fold(first) !== change.member.alias);
+    change.column ??= this.fold((member ? first : name?.at(-1)) ?? '');
     return value;
   }
 
@@ -526,7 +522,7 @@ class SqlReader {
 
   private readInto(at: number): number {
     const { range } = this, { change, verb } = range;
-    const sink = this.readChange('write', at + 1);
+    const sink = this.readChange('INTO', at + 1);
     if (change && range.output) change.handsOn ||= range.changesOld;
     else if (verb !== 'COPY') {
       this.creates(sink.change?.parts);
@@ -595,13 +591,13 @@ class SqlReader {
     return names;
   }
 
-  private readChange(use: Change['use'], at: number, byAlias?: boolean): { at: number; change?: Change } {
+  private readChange(verb: string, at: number): { at: number; change?: Change } {
     const { own: sources, plan } = this.range, { parts, last } = this.objectAt(at);
     if (!parts) return { at: last };
     // A name that a stray `]` follows is damaged text.
     if (this.key(last + 1) === ']') return { at: last + 1 };
     const member = { alias: this.fold(parts.at(-1)!), at: last, parts, query: this.cteOf(parts, last) };
-    const change: Change = { use, parts, sources, byAlias, member, taken: [] };
+    const change: Change = { verb, parts, sources, member, taken: [] };
     if (!plan) this.changes.push(change);
     return { at: last + 1, change };
   }
@@ -612,13 +608,11 @@ class SqlReader {
     let next = this.key(at + 2) === '(' ? this.readTop(at + 1) : at + 1;
     const from = this.key(next) === 'FROM';
     if (from || this.key(next) === 'INTO' || (verb === 'INSERT' && this.key(next) === 'OVER')) next++;
-    const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
-    const { at: behind, change } = this.readChange(use, next, verb === 'UPDATE' || verb === 'DELETE');
+    const { at: behind, change } = this.readChange(verb, next);
     if (change) {
       range.change = range.own.change = change;
       // An INSERT, also of a MERGE, hands on no row the table held.
       range.changesOld = verb === 'UPDATE' || verb === 'DELETE';
-      change.changesRows = ROW_VERBS.has(verb);
       // `DELETE FROM schema.table` also counts as a read of the table.
       if (verb === 'DELETE' && from && change.parts.at(-2)) this.add('read', change.parts);
       if (verb === 'INSERT') this.readFirstColumn(this.key(behind) === 'WITH' ? this.behind(behind + 1) : behind, change);
@@ -628,7 +622,7 @@ class SqlReader {
 
   /** The first name of an INSERT column list at `at`, if one is there. */
   private readFirstColumn(at: number, change: Change): void {
-    if (this.key(at) === '(' && (change.column ?? VARIABLE) === VARIABLE) change.column = this.last(at + 1);
+    if (this.key(at) === '(') change.column ??= this.last(at + 1);
   }
 
   /** Reads the alias of a MERGE target and its source: `MERGE dbo.T AS t USING dbo.S`. */
@@ -638,7 +632,7 @@ class SqlReader {
       const { parts, text } = this.tokens[next];
       if (parts[0]?.toUpperCase() !== 'USING' || !/^using/i.test(text)) continue;
       const alias = this.tokens[next - 1].parts.at(-1);
-      if (alias && change) change.member!.alias = this.fold(alias);
+      if (alias && change) change.member.alias = this.fold(alias);
       // Only here does USING.T mean USING .T instead of an alias.
       if (parts.length === 1) return this.readTableList(next + 1);
       return this.readTableList(next, parts.length === 2 ? ['', parts[1]] : parts.slice(1));
@@ -723,7 +717,7 @@ class SqlReader {
     }
     if (this.key(as) === 'WITH') as = this.behind(as + 1);
     if (this.key(as) !== 'AS' || !/^(\(|WITH|CLONE|SELECT|FROM)$/.test(this.key(as + 1))) return to;
-    this.readChange('write', name);
+    this.readChange('INTO', name);
     const source = this.key(as + 1) === 'CLONE' ? this.nameAt(as + 3) : undefined;
     if (source) this.add('read', source);
     else {
