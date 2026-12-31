@@ -32,7 +32,7 @@ const BLANK = String.raw`[\s\x01-\x1f\x85\u200b]`;
 const NAME = String.raw`${PART}(?:${BLANK}*\.(?:${BLANK}|\.)*(?:\$(?:rowguid|identity)(?![\p{ID_Continue}$#])|${PART}))*`;
 /** Fixed word groups, read as one mark. A group in capitals reads as that word. */
 const PHRASES: Readonly<Record<string, string>> = {
-  JOIN: '(?:INNER|(?:LEFT|RIGHT|FULL)(?: OUTER)?)(?: (?:HASH|LOOP|MERGE|REMOTE|REDUCE|REPLICATE|REDISTRIBUTE(?:\\s*\\(\\s*\\d+\\s*\\))?))? JOIN|(?:CROSS|OUTER) APPLY',
+  JOIN: '(?:INNER|(?:LEFT|RIGHT|FULL)(?: OUTER)?)(?: (?:HASH|LOOP|MERGE|REMOTE|REDUCE|REPLICATE|REDISTRIBUTE(?:\\s*\\(\\s*\\d+\\s*\\))?))? JOIN|(?:CROSS|OUTER) APPLY|CROSS JOIN',
   bulk_insert: 'BULK INSERT',
   INSERT: 'INSERT BULK',
   TRUNCATE: 'TRUNCATE TABLE',

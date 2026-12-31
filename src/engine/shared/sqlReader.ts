@@ -83,6 +83,10 @@ interface Range extends SqlStatement {
   /** The query this range is, so that its table list and its restrictions are kept. */
   query?: Query;
   inside?: Inside;
+  /** The table-list entry that the arguments of a rowset function tell about. */
+  tells?: Member;
+  /** The columns a table variable is declared with, filled while its parenthesis is read. */
+  names?: string[];
   /** The word in front of the parenthesis, such as the function it holds the arguments of. */
   before: string;
   change?: Change;
@@ -111,12 +115,12 @@ const NESTED_VERBS = words('INSERT UPDATE DELETE MERGE');
 /** Reserved words that are a value of their own. */
 const VALUE_WORD = words('NULL DEFAULT USER CURRENT_USER SESSION_USER SYSTEM_USER CURRENT_DATE CURRENT_TIME '
   + 'CURRENT_TIMESTAMP IDENTITYCOL ROWGUIDCOL');
-/** The word before the table in the arguments of a rowset function. */
-const TABLE_ARGUMENT: Readonly<Record<string, RegExp>> = {
-  CHANGETABLE: /^(CHANGES|VERSION)$/, CONTAINSTABLE: /^\($/, FREETEXTTABLE: /^\($/,
-  SEMANTICKEYPHRASETABLE: /^\($/, SEMANTICSIMILARITYTABLE: /^\($/,
-  SEMANTICSIMILARITYDETAILSTABLE: /^\($/, VECTOR_SEARCH: /^TABLE$/, PREDICT: /^DATA$/,
-};
+/** Rowset functions whose first argument is a table. */
+const TABLE_FIRST = words('CONTAINSTABLE FREETEXTTABLE SEMANTICKEYPHRASETABLE SEMANTICSIMILARITYTABLE SEMANTICSIMILARITYDETAILSTABLE');
+/** The first words of others; a function of the database with that name takes none of them. */
+const FIRST_WORDS: Readonly<Record<string, RegExp>> = { CHANGETABLE: /^(CHANGES|VERSION) {2},$/, VECTOR_SEARCH: /^TABLE =/, PREDICT: /^MODEL =/ };
+/** The name of the argument that is a table, whose rows and alias the query sees too. */
+const TABLE_ARGUMENT: Readonly<Record<string, string>> = { VECTOR_SEARCH: 'TABLE', PREDICT: 'DATA' };
 /** Table functions of SQL Server; an own one of the same name needs its schema in the SQL. */
 const BUILT_IN = words('STRING_SPLIT GENERATE_SERIES OPENJSON REGEXP_MATCHES REGEXP_SPLIT_TO_TABLE AI_GENERATE_CHUNKS');
 /** Functions whose first argument is a date part or a type. */
@@ -213,13 +217,13 @@ class SqlReader {
   }
 
   /** Queues the parenthesis at `at`; an unclosed one is read as if it were not there. */
-  private enter(at: number, outer?: Sources, query?: Query, inside?: Inside): number {
+  private enter(at: number, outer?: Sources, query?: Query, inside?: Inside, more?: Pick<Range, 'tells' | 'names'>): number {
     const end = this.close.get(at);
     if (end === undefined) return at + 1;
     const first = this.key(at + 1), { scope, plan } = this.range;
     this.ranges.push({
       from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1),
-      scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0,
+      scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0, ...more,
     });
     return end + 1;
   }
@@ -231,6 +235,7 @@ class SqlReader {
     let at = from;
     if (at < to && this.key(at) === 'WITH') at = this.readCtes(at + 1);
     if (inside && !query && !/^(SELECT|FROM|VALUES)$/.test(this.key(at))) at = this.startArguments(at, inside);
+    if (this.range.names) return this.readColumns(this.range.names);
     while (at < to) at = at === verbAt && CHANGE_VERBS.has(verb) ? this.readTarget(at) : this.readClause(at);
     this.endQuery();
   }
@@ -251,7 +256,7 @@ class SqlReader {
       // Query hints name no table: `OPTION (LOOP JOIN, FAST 10)` is no table list.
       case 'OPTION': if (this.key(at + 1) === '(') return this.behind(at + 1); break;
       // Synapse and Fabric also take a list: `BULK ('a', 'b')`.
-      case 'BULK': if (at === range.from && range.before === 'OPENROWSET') return this.readFiles(at + 1, 'openrowset'); break;
+      case 'BULK': if (at === range.from && range.before === 'OPENROWSET') return this.readFiles(at + 1, 'openrowset', range.tells); break;
       case 'RETURN':
         if (this.key(at + 1) !== '(') break;
         this.returned = { members: [], readOnly: false, from: at + 1, outputs: [] };
@@ -260,7 +265,7 @@ class SqlReader {
         if (!change) break;
         range.values = { operand: true, count: 0, entry: {}, list: 'SET' };
         return this.readField(range.values, at + 1);
-      case 'OUTPUT': this.startOutput(at); break;
+      case 'OUTPUT': this.startOutput(); break;
       case 'THEN':
         if (verb !== 'MERGE' || !change) break;
         if (/^(UPDATE|DELETE)$/.test(this.key(at + 1))) range.changesOld = true;
@@ -288,7 +293,11 @@ class SqlReader {
     else if (word === 'END' && range.cases) range.cases--;
     else if (word === 'CURSOR') this.unsupported.add('Cursor');
     // `DECLARE @t AS TABLE (a int)`
-    else if (word === 'TABLE' && this.key(at + 1) === '(') this.declare(at - (this.key(at - 1) === 'AS' ? 2 : 1), { names: this.columnNames(at + 1) });
+    else if (word === 'TABLE' && this.close.has(at + 1)) {
+      const names: string[] = [];
+      this.declare(at - (this.key(at - 1) === 'AS' ? 2 : 1), { names });
+      return this.enter(at + 1, own, undefined, undefined, { names });
+    }
     // `RESULT SETS (AS OBJECT dbo.T)` takes the columns of T, no rows.
     else if (word === 'AS' && this.key(at + 1) === 'OBJECT') this.define(at + 2);
     else if (word === 'NEXT' && this.key(at + 1) === 'VALUE' && (this.nameAt(at + 3)?.length ?? 0) > 2) this.define(at + 3);
@@ -373,7 +382,32 @@ class SqlReader {
     const word = TAKES_WORD.has(before) && !(before === 'CONVERT' && this.key(at - 3) === 'FN');
     range.values = { ...inside, operand: !word && (!odbc || fn), count: 0, entry: {} };
     const side = before === 'TRIM' && /^(BOTH|LEADING|TRAILING)$/.test(this.key(at)) && this.key(at + 1) !== 'FROM';
-    return at + Number(fn || side);
+    if (range.tells && TABLE_FIRST.has(before)) return this.readRows(at);
+    if (range.tells && before === 'CHANGETABLE') return this.readRows(at + 1);
+    return this.startArgument(at + Number(fn || side));
+  }
+
+  /** Reads the argument at `at` if it is the table of a rowset function: `DATA = dbo.T AS d`. */
+  private startArgument(at: number): number {
+    const { tells, before } = this.range;
+    return tells && this.key(at) === TABLE_ARGUMENT[before] && this.key(at + 1) === '=' ? this.readRows(at + 2, tells) : at;
+  }
+
+  /** Reads the table a rowset function names, with its alias, whose entry `rows` is. */
+  private readRows(at: number, rows?: Member): number {
+    const parts = this.nameAt(at);
+    if (!parts) return at;
+    if (!this.cteOf(parts, at)) this.add('read', parts);
+    const alias = this.key(at + 1) === 'AS' ? at + 2 : at + 1;
+    if (rows && this.isAlias(alias)) Object.assign(rows, { alias: this.last(alias), like: this.shapeOf(parts, at) });
+    this.range.values!.operand = false;
+    return rows ? alias + 1 : at + 1;
+  }
+
+  /** Reads the columns of a table variable: the first name of each entry. */
+  private readColumns(names: string[]): void {
+    const { from, to } = this.range;
+    for (let at = from, first = true; at < to; first = this.key(at) === ',', at = this.key(at) === '(' ? this.readParenthesis(at) : this.pass(at)) if (first) names.push(this.last(at));
   }
 
   /** What the parenthesis at `at` is to the values: an operand, arguments or neither. */
@@ -402,7 +436,7 @@ class SqlReader {
     if (this.key(at) === ',') {
       this.endEntry(values);
       Object.assign(values, { operand: true, count: 0, entry: {}, args: false, wrapped: undefined });
-      return values.list === 'SET' ? this.readField(values, at + 1) : this.readLabel(values, at + 1);
+      return values.list === 'SET' ? this.readField(values, at + 1) : this.startArgument(this.readLabel(values, at + 1));
     }
     if (values.operand) return this.readOperand(values, at);
     const word = this.key(at), { kind, period } = this.tokens[at], name = this.nameAt(at);
@@ -519,8 +553,8 @@ class SqlReader {
     return value;
   }
 
-  /** OUTPUT can also name a field before the clause or label one at its end. */
-  private startOutput(at: number): void {
+  /** Starts the clause; where a value is expected, `output` is a column. */
+  private startOutput(): void {
     const { range } = this, { change, values } = range;
     if (!change || range.output || values?.operand) return;
     this.endValues();
@@ -668,9 +702,8 @@ class SqlReader {
   }
 
   /** BULK paths share the DATA_SOURCE of their own option list. */
-  private readFiles(at: number, kind: string): number {
+  private readFiles(at: number, kind: string, entry?: Member): number {
     const rowset = kind === 'openrowset';
-    const open = at - 2; // OPENROWSET ( BULK ...
     const list = rowset && this.key(at) === '(';
     const first = this.files.length;
     if (list) at++;
@@ -687,17 +720,18 @@ class SqlReader {
     if (list && this.key(at) === ')') at++;
     // Options end at the matching parenthesis of OPENROWSET or BULK INSERT ... WITH (...).
     if (!rowset && (kind !== 'bulk_from' || this.key(at) !== 'WITH' || this.key(at + 1) !== '(')) return at;
-    const end = this.close.get(rowset ? open : at + 1) ?? at;
+    const end = rowset ? this.range.to : this.close.get(at + 1) ?? at;
     for (let i = rowset ? at + 1 : at + 2; i < end; i = this.behind(i)) {
+      // `SINGLE_CLOB` gives the whole file as one column.
+      if (entry && /^SINGLE_N?[BC]LOB$/.test(this.key(i))) entry.builtIn = 'SINGLE';
       if (this.key(i) !== 'DATA_SOURCE' || this.key(i + 1) !== '=') continue;
       // If '=' ends the list, the next token is its closing parenthesis, which is no literal.
       const source = this.literal(i + 2);
-      if (!source) break;
+      if (!source) continue;
       const key = this.fold(source);
       for (let j = first; j < this.files.length; j++) this.files[j].dataSource = key;
-      break;
     }
-    return at;
+    return end;
   }
 
   private creates(name: readonly string[] | undefined): void {
@@ -746,7 +780,7 @@ class SqlReader {
       let { outer } = operand;
       if (key === ',') operand.start = members.length;
       else if (/APPLY$/i.test(text)) outer = { members, start: operand.start, end: members.length, outer };
-      else if (key === 'JOIN' && this.key(at - 2) !== 'CROSS') operands.push({ start: members.length, outer });
+      else if (key === 'JOIN' && !/^CROSS/i.test(text)) operands.push({ start: members.length, outer });
       for (let inner; this.key(at) === '(' && this.close.has(at) && (inner = this.joinStart(at)) >= 0; at = inner) {
         operands.push({ start: members.length, end: this.close.get(at), outer });
       }
@@ -791,54 +825,37 @@ class SqlReader {
       return this.enter(at, outer, query, inside);
     }
     const { parts = source, last } = source ? { last: at } : this.objectAt(at);
-    const open = last + 1, opens = this.key(open) === '(', argument = this.tableArgument(at);
+    const open = last + 1, opens = this.key(open) === '(', word = this.key(at);
+    const tabular = opens && (TABLE_FIRST.has(word) || FIRST_WORDS[word]?.test([1, 2, 3].map(i => this.key(open + i)).join(' ')));
     const callName = parts && !parts.at(-2) && opens ? parts.at(-1)!.toUpperCase() : '';
     // `[OPENJSON](..)` is never the built-in one. An older compatibility level may call a function
     // of the database instead: certain for one argument of a REGEXP rowset, which requires two.
     const builtIn = BUILT_IN.has(callName) && (callName !== 'OPENJSON' || this.key(at) !== '');
     const local = builtIn && this.catalog?.localFunction(parts!);
-    const rowset = !parts || argument || (builtIn && !(local && callName.startsWith('REGEXP_') && this.behind(open + 1) === this.close.get(open)));
+    const rowset = !parts || tabular || (builtIn && !(local && callName.startsWith('REGEXP_') && this.behind(open + 1) === this.close.get(open)));
     // A rowset function: built in, or named by a reserved word.
     if (rowset && !opens) return at;
     // Only the function of the database can take a change.
     const name = rowset && !local ? undefined : parts, query = !rowset && this.cteOf(parts, at) || undefined;
-    const single = this.key(at) === 'OPENROWSET' && this.tokens.slice(open, this.close.get(open)).some(({ key }) => /^SINGLE_N?[BC]LOB$/.test(key));
     const args: Output[] | undefined = rowset && callName === 'STRING_SPLIT' ? [] : undefined;
     const member: Member = { alias: this.fold(name?.at(-1) ?? ''), at, implied: !query && parts && parts.length > 1, parts: query ? undefined : name, query,
-      call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: single ? 'SINGLE' : callName || this.key(at), local }) };
+      call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: callName || this.key(at), local }) };
     members.push(member);
     const table = parts && !query && this.localTable(at);
     if (table) this.local.push({ name: table, member });
-    if (argument) {
-      if (!this.cteOf(argument.parts, at)) this.add('read', argument.parts);
-      if (argument.alias) members.push({ alias: argument.alias, at, like: this.shapeOf(argument.parts, argument.at) });
-    } else if (!rowset && !query) this.add('read', parts, { member });
+    if (!rowset && !query) this.add('read', parts, { member });
     if (!member.call) return open;
     if (!rowset && isTypeMethod(parts.at(-1)!)) this.take(at, taken, true);
-    return this.enter(open, outer, undefined, args ? { taken, entries: args } : inside);
+    if (!rowset) return this.enter(open, outer, undefined, inside);
+    const rows: Member | undefined = tabular && TABLE_ARGUMENT[word] ? { alias: '', at } : undefined;
+    if (rows) members.push(rows);
+    return this.enter(open, outer, undefined, { taken, entries: args }, { tells: rows ?? member });
   }
 
   /** A query that gives the columns of the table named at `at`. */
   private shapeOf(parts: readonly string[], at: number): Query {
     const query = this.cteOf(parts, at), member: Member = { alias: this.fold(parts.at(-1)!), at, ...(query ? { query } : { parts }) };
     return { members: [member], readOnly: true, from: at - 1, outputs: [{ star: true }] };
-  }
-
-  /** The table a rowset function names in its arguments, with its alias. */
-  private tableArgument(at: number): { parts: readonly string[]; alias: string; at: number } | undefined {
-    const marker = TABLE_ARGUMENT[this.key(at)];
-    const end = this.close.get(at + 1);
-    if (!marker || end === undefined) return;
-    for (let next = at + 1; next < end; next++) {
-      if (marker.test(this.key(next))) {
-        if (this.key(at) === 'PREDICT' && (this.key(next - 1) !== ',' || this.key(next + 1) !== '=')) continue;
-        if (this.key(at) === 'CHANGETABLE' && (next !== at + 2 || this.key(next + 2) !== ',')) continue;
-        const name = this.key(next + 1) === '=' ? next + 2 : next + 1;
-        const parts = this.nameAt(name), alias = this.fold(this.nameAt(name + (this.key(name + 1) === 'AS' ? 2 : 1))?.[0] ?? '');
-        return parts && { parts, alias, at: name };
-      }
-      if (next > at + 1) next = this.close.get(next) ?? next;
-    }
   }
 
   /**

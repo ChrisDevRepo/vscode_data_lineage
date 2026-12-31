@@ -41,6 +41,7 @@ it.each([
   ['SELECT * FROM (((SELECT id FROM dbo.A) q, dbo.C c))', ['dbo.A', 'dbo.C']],
   ['CREATE VIEW dbo.V AS SELECT v FROM dbo.A WITH CHECK OPTION', ['dbo.A']],
   ['SELECT v FROM dbo.A; SELECT NEXT VALUE FOR', ['dbo.A']],
+  ["SELECT v FROM dbo.A, CONTAINSTABLE(*, v, 'y') k", ['dbo.A']],
   ["SELECT v 'label FROM dbo.A", []],
   ['SELECT v AS FROM dbo.A', ['dbo.A']],
 ] satisfies [string, string[]][])('finds source objects: %s', (sql, expected) => {
