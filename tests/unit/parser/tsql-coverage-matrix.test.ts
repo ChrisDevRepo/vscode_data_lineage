@@ -6,7 +6,8 @@
  * and procedure calls — and compares the parser's output exactly, so a missing edge and an
  * invented one both fail. `t` holds the tables written by anything but DELETE and TRUNCATE; a row
  * that states `m` also compares every physical mutation, those two included.
- * Unqualified, temp (`#`), variable (`@`) and CTE names never become references.
+ * One-part names are resolved against the catalog when the model is built. Temp tables,
+ * variables and CTE names do not identify persistent lineage objects.
  */
 import { describe, expect, it } from 'vitest';
 import { buildModel } from '../../../src/engine/modelBuilder';
@@ -208,10 +209,10 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['two-part target compared in WHERE', 'UPDATE dbo.T SET x=s.x FROM dbo.S s WHERE s.id=dbo.T.id', { s: ['dbo.S'], t: ['dbo.T'] }],
   ],
   'DELETE, TRUNCATE and MERGE': [
-    ['DELETE alias FROM ... JOIN reads the joined table', 'DELETE t FROM dbo.T t JOIN dbo.S s ON s.id=t.id', { s: ['dbo.S'] }],
-    ['DELETE without FROM keyword', 'DELETE dbo.T WHERE x=1', {}],
-    ['DELETE ... OUTPUT INTO writes the archive', 'DELETE FROM dbo.T OUTPUT deleted.* INTO dbo.Hist WHERE x=1', { s: ['dbo.T'], t: ['dbo.Hist'] }],
-    ['TRUNCATE TABLE', 'TRUNCATE TABLE dbo.T', {}],
+    ['DELETE alias FROM ... JOIN reads the joined table', 'DELETE t FROM dbo.T t JOIN dbo.S s ON s.id=t.id', { s: ['dbo.S'], m: ['delete dbo.T'] }],
+    ['DELETE without FROM keyword', 'DELETE dbo.T WHERE x=1', { m: ['delete dbo.T'] }],
+    ['DELETE ... OUTPUT INTO writes the archive', 'DELETE FROM dbo.T OUTPUT deleted.* INTO dbo.Hist WHERE x=1', { s: ['dbo.T'], t: ['dbo.Hist'], m: ['delete dbo.T', 'write dbo.Hist'] }],
+    ['TRUNCATE TABLE', 'TRUNCATE TABLE dbo.T', { m: ['truncate dbo.T'] }],
     ['MERGE target, USING table and OUTPUT INTO', 'MERGE dbo.T AS tgt USING dbo.S AS src ON tgt.id=src.id WHEN MATCHED THEN UPDATE SET x=src.x WHEN NOT MATCHED THEN INSERT (id) VALUES (src.id) OUTPUT $action INTO dbo.Audit (a);', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T', 'dbo.Audit'] }],
     ['MERGE INTO with a USING subquery', 'MERGE INTO dbo.T t USING (SELECT * FROM dbo.S JOIN dbo.S2 ON 1=1) s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.S', 'dbo.S2'], t: ['dbo.T'] }],
     ['MERGE with a parenthesised joined table as USING source', 'MERGE dbo.T t USING (dbo.A a JOIN dbo.B b ON a.id=b.id) ON t.id=a.id WHEN MATCHED THEN DELETE; MERGE dbo.U u USING((dbo.C c JOIN dbo.D d ON 1=1) JOIN dbo.E e ON 1=1) ON u.id=c.id WHEN MATCHED THEN DELETE;', { s: ['dbo.A', 'dbo.B', 'dbo.C', 'dbo.D', 'dbo.E'], t: ['dbo.T', 'dbo.U'] }],
@@ -229,7 +230,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['EXECUTE AS is a context switch, not a call', "CREATE PROCEDURE dbo.p WITH EXECUTE AS OWNER AS EXECUTE AS USER = 'u'; SELECT * FROM dbo.A; REVERT", { s: ['dbo.A'] }],
   ],
   'names, functions and cross-database references': [
-    ['2-part synonym is an ordinary reference', 'SELECT * FROM dbo.SynA', { s: ['dbo.SynA'] }],
+    ['a two-part FROM name is a read candidate before catalog resolution', 'SELECT * FROM dbo.SynA', { s: ['dbo.SynA'] }],
     ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'linksrv.db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
     ['a schema-qualified system type with a length is no function call', 'DECLARE @a sys.varchar(10), @b sys.decimal(10,2), @c [sys].[nvarchar](max); SELECT CAST(x AS sys.nvarchar(20)), CONVERT(sys.varchar(10), 1), TRY_CAST(1 AS SYS.DateTime2(3)) FROM dbo.A', { s: ['dbo.A'] }],
     ['a system type in parameters, RETURNS, a table variable and OPENJSON WITH is no function call', "CREATE PROCEDURE dbo.p @a sys.varchar(10), @b sys.varbinary(max) AS DECLARE @t TABLE (c sys.char(1)); SELECT * FROM dbo.A a CROSS APPLY OPENJSON(a.js) WITH (c sys.char(1) '$.x', d sys.decimal(5,2) '$.y') j; GO CREATE FUNCTION dbo.f (@a sys.nchar(3)) RETURNS sys.nvarchar(5) AS BEGIN RETURN 1 END", { s: ['dbo.A'] }],

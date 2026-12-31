@@ -9,6 +9,11 @@ import { within } from '../helpers/timeLimit';
 // Recovery cases assert only the reader output affected by the damaged syntax.
 const catalog = catalogOf(() => undefined);
 
+it('reads the following SELECT after a malformed INSERT target', () => {
+  const { names } = readSql('INSERT dbo.A] SELECT v FROM dbo.A', false, catalog);
+  expect(names).toEqual([{ use: 'read', parts: ['dbo', 'A'] }]);
+});
+
 it.each([
   ['UPDATE dbo.A SET v=7 OUTPUT FROM_OLD + deleted.v INTO dbo.H', ['dbo.A']],
   ['UPDATE dbo.A SET v=7 OUTPUT TOTALFROM + deleted.v INTO dbo.H', ['dbo.A']],
@@ -31,7 +36,6 @@ it.each([
   ['INSERT dbo.H SELECT * FROM (UPDATE dbo.A SET v=99 OUTPUT inserted.v AS fresh FROM deleted.Archive s) d', ['dbo.A', 'deleted.Archive']],
   ['SELECT * FROM PREDICT(MODEL=(SELECT weights FROM (SELECT weights, DATA=dbo.Bump(id) FROM dbo.Models) M), DATA=dbo.A) p',
     ['dbo.A', 'dbo.Models']],
-  ['INSERT dbo.A] SELECT v FROM dbo.A', ['dbo.A']],
   ['UPDATE dbo.A SET point.MoveX(7) OUTPUT inserted.other INTO dbo.H', ['dbo.A']],
   ['SELECT EXTRACT(year FROM dbo.A)', ['dbo.A']],
   ['SELECT TRIM(leading FROM name FROM dbo.B)', ['dbo.B']],
@@ -50,7 +54,6 @@ it.each([
 });
 
 it.each([
-  ['INSERT dbo.A] SELECT v FROM dbo.A', []],
   ['INSERT TOP 3 dbo.A SELECT v FROM dbo.A', []],
   ['UPDATE dbo.A SET = 7', ['dbo.A']],
   ['UPDATE dbo.A SET WRITE(1)', ['dbo.A']],

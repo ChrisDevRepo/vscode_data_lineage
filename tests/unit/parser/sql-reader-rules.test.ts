@@ -92,8 +92,8 @@ describe('statement limits and permission lists', () => {
   });
 });
 
-describe('a changed table is read where MAIN shows it', () => {
-  // bare names resolve only with the dependency the database reports
+describe('writes and independent reads of a DML target', () => {
+  // Repeat with the object dependencies reported by the database.
   const listed = (sql: string) => ['T1', 'T2', 'S1'].filter(name => sql.includes(name)).join(' ');
   const rows: Row[] = [
     ['DELETE FROM with WHERE', 'DELETE FROM dbo.T1 WHERE a = 2', 'p>t1:delete'],
@@ -152,7 +152,7 @@ describe('a changed table is read where MAIN shows it', () => {
   });
 });
 
-describe('a write through a CTE or derived table that joins goes to the table of its first column', () => {
+describe('writes through a joined CTE or derived table follow the affected columns', () => {
   const join = 'FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id';
   const cte = (columns: string) => `WITH c AS (SELECT ${columns} ${join}) `;
   const read = 's1>p t1>p';
@@ -208,7 +208,9 @@ describe('OPENROWSET(BULK ..) and words that name no table', () => {
     ['the queue of RECEIVE in WAITFOR and behind BEGIN', 'BEGIN RECEIVE dbo.fn(a) FROM S1 END; WAITFOR (RECEIVE * FROM S2), TIMEOUT 1', 'fn>p'],
     ['the queue of RECEIVE behind BEGIN TRY and a label', 'BEGIN TRY RECEIVE a FROM S1 END TRY BEGIN CATCH PRINT 1 END CATCH\nagain: RECEIVE a FROM S2', ''],
     ['the queue of GET CONVERSATION GROUP', 'GET CONVERSATION GROUP @g FROM S1; WAITFOR (GET CONVERSATION GROUP @g FROM S2); SELECT a FROM dbo.S3', 's3>p'],
-    ['a queue of another database', 'RECEIVE * FROM Oth.dbo.q; GET CONVERSATION GROUP @g FROM Oth..q', ''],
+    ['modeled reads exclude local and remote queues and keep the real table',
+      'DECLARE @g uniqueidentifier; GET CONVERSATION GROUP @g FROM dbo.Q1; '
+      + 'RECEIVE TOP (1) message_body FROM Oth.dbo.q; GET CONVERSATION GROUP @g FROM Oth..q; SELECT a FROM dbo.S1', 's1>p'],
     ['receive as a column before FROM', 'SELECT receive FROM S1; SELECT (SELECT receive FROM S2) FROM dbo.S3', 's1>p s2>p s3>p'],
   ])('%s', expectLinks);
 

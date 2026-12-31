@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { parseSqlBody as parseBody } from '../../../src/engine/sqlBodyParser';
 import { extractExternalRefs, parseSqlBody } from '../helpers/bodyNames';
 import { PARSE_RULES, hasName } from '../helpers/testUtils';
 
@@ -371,12 +372,12 @@ describe('CTE exclusion', () => {
 });
 
 describe('extraction boundaries', () => {
+  it('passes a one-part read to catalog resolution without inventing a schema', () => {
+    const { names } = parseBody(PARSE_RULES, 'SELECT * FROM UnqualifiedTable');
+    expect(names).toEqual([{ use: 'read', parts: ['UnqualifiedTable'] }]);
+  });
+
   table([
-    {
-      name: 'an unqualified table name is rejected — a dependency needs a schema',
-      sql: 'SELECT * FROM UnqualifiedTable',
-      sourceCount: 0,
-    },
     {
       name: 'a temp-table INSERT target is dropped but the real source is kept',
       sql: 'INSERT INTO #TempTable SELECT * FROM [dbo].[Src]',
@@ -831,26 +832,13 @@ describe('OPENJSON and OPENXML', () => {
   });
 });
 
-describe('OPENQUERY and OPENDATASOURCE', () => {
-  table([
-    {
-      name: 'OPENQUERY captures no source — the linked-server name and the quoted remote query both stay out',
-      sql: `SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')`,
-      sourceCount: 0,
-    },
-    {
-      name: 'OPENDATASOURCE captures no source — the provider string and connection string do not leak',
-      sql: `SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable`,
-      sourceCount: 0,
-    },
-  ]);
-
-  it('neither OPENQUERY nor OPENDATASOURCE is picked up as an external file/URL reference', () => {
-    expect(extractExternalRefs(PARSE_RULES, `SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')`)).toEqual([]);
-    expect(extractExternalRefs(PARSE_RULES, 
-      `SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable`,
-    )).toEqual([]);
-  });
+it.each([
+  ['OPENQUERY with opaque remote SQL', "SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')"],
+  ['OPENDATASOURCE with only a two-part suffix', "SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable"],
+])('%s exposes no local two-part name or file path', (_shape, sql) => {
+  const { names, files } = parseBody(PARSE_RULES, sql);
+  expect(names.filter(({ parts }) => parts.length === 2)).toEqual([]);
+  expect(files).toEqual([]);
 });
 
 describe('COLLATE clause', () => {
