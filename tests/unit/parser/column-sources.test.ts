@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readSql } from '../../../src/engine/shared/sqlReader';
-import { catalogOf, lineageOf, load, type SourceObject } from '../helpers/loadPaths';
+import { LOADS, catalogOf, lineageOf, load, type SourceObject } from '../helpers/loadPaths';
 
 const OBJECTS: SourceObject[] = [
   { name: 'dbo.T', columns: ['id', 'a', 'b', 'd'] }, { name: 'dbo.S', columns: ['sid', 'c', 'g'] },
@@ -242,7 +242,7 @@ describe('a set operator, DISTINCT and GROUP BY keep the names and pass on an ou
 });
 
 describe('a column list proves how many columns a `*` over an xml column gives', () => {
-  // Without a column the INSERT takes the first one; a `*` gives one column at least and the last `*` all the others.
+  // Without a column the INSERT takes the first one; the last `*` gives all that are left.
   it.each([
     ['WITH q AS (SELECT x.* FROM dbo.Xa x, dbo.T t) INSERT q VALUES (1, NULL)', 'xa < t xa'],
     ['WITH q AS (SELECT x.*, t.a FROM dbo.Xa x, dbo.T t) INSERT q VALUES (1, NULL, 1)', 'xa < t xa'],
@@ -465,4 +465,32 @@ describe('an entry that only converts or signs one column passes it on, a string
     ["b 'c' FROM dbo.S", 's t'], ["sid 'b' FROM dbo.S", 's'], ["z.b FROM (SELECT sid 'b' FROM dbo.S) z", 's'], ["b FROM (SELECT sid 'x', 1 'b' FROM dbo.S) z", 's'],
     ["b FROM (SELECT sid N'x' FROM dbo.S) z", 's t'],
   ])('SELECT TOP 1 %s', async (value, reads) => expect(await valueOf(value)).toBe(`t < ${reads}`));
+});
+
+describe('`*` leaves out hidden columns in SELECT and INSERT and counts them in UPDATE, DELETE and MERGE', () => {
+  const objects: SourceObject[] = [
+    { name: 'dbo.Hid', columns: ['a', 'b', 'vf:datetime2:hidden', 'vt:datetime2:hidden'] },
+    { name: 'dbo.X4', columns: ['c', 'd', 'e', 'f'] }, { name: 'dbo.XV', columns: ['c', 'vf:datetime2'] },
+  ];
+  const BOTH = 'SELECT h.*, x.* FROM dbo.Hid h, dbo.X4 x', VALUE = 'UPDATE dbo.XV SET @v = (SELECT TOP 1 vf FROM';
+  describe.each(LOADS)('%s', by => {
+    it.each([
+      [`WITH q (a,b,c,d,e,f) AS (${BOTH}) INSERT q (c) VALUES (1)`, 'hid>p p>x4 x4>p'],
+      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) UPDATE q SET c = 1`, 'hid>p p>x4 x4>p'],
+      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) UPDATE q SET b = 1`, 'hid>p p>hid x4>p'],
+      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) MERGE q USING (SELECT 1 z) s ON 1 = 0 WHEN MATCHED THEN UPDATE SET c = 1;`, 'hid>p p>x4 x4>p'],
+      [`WITH p AS (${BOTH}), q (a,b,c,d,e,f) AS (SELECT * FROM p) INSERT q (c) VALUES (1)`, 'hid>p p>x4 x4>p'],
+      [`WITH p AS (${BOTH}), q (a,b,s,t,c,d,e,f) AS (SELECT * FROM p) UPDATE q SET c = 1`, 'hid>p p>x4 x4>p'],
+      [`UPDATE q SET c = 1 FROM (${BOTH}) q (a,b,s,t,c,d,e,f)`, 'hid>p p>x4 x4>p'],
+      ['WITH q AS (SELECT h.*, x.* FROM dbo.Hid h, dbo.XV x) INSERT q (vf) VALUES (NULL)', 'hid>p p>xv xv>p'],
+      ['WITH q AS (SELECT vf, d FROM dbo.Hid h, dbo.X4 x) INSERT q (vf) VALUES (DEFAULT)', 'hid>p p>hid x4>p'],
+      [`${VALUE} dbo.Hid), c = 1`, 'hid>p p>xv'],
+      [`${VALUE} (SELECT * FROM dbo.Hid) q), c = 1`, 'hid>p p>xv'],
+      [`${VALUE} (SELECT a, b FROM dbo.Hid) q), c = 1`, 'hid>p p>xv xv>p'],
+      [`WITH p AS (SELECT * FROM dbo.Hid) ${VALUE} p), c = 1`, 'hid>p p>xv'],
+      [`SELECT * INTO #t FROM dbo.Hid; ${VALUE} #t), c = 1`, 'hid>p p>xv xv>p'],
+    ])('%s', async (sql, links) => {
+      expect(lineageOf(await load(by, { objects: [...objects, { name: 'dbo.P', type: 'procedure', sql }] })).join(' ')).toBe(links);
+    });
+  });
 });

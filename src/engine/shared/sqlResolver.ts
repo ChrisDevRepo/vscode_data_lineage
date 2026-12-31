@@ -11,7 +11,7 @@ import { isTypeMethod } from './sqlMetadata';
 import { VARIABLE } from './sqlTokens';
 
 /** What the resolver needs of a column. */
-export type CatalogColumn = Pick<ColumnDef, 'name' | 'type'>;
+export type CatalogColumn = Pick<ColumnDef, 'name' | 'type' | 'hidden'>;
 
 export interface SqlCatalog {
   resolveFile(source: string, path: string): string;
@@ -91,6 +91,8 @@ export interface Sources {
 export interface Query extends Sources, Asked {
   readOnly: boolean;
   union?: boolean;
+  /** A `*` in it also gives hidden columns: in UPDATE, DELETE and MERGE, no other statement. */
+  givesHidden?: boolean;
   /** Whether a column list shows that each `*` in it gives all columns the catalog has. */
   exact?: boolean;
   from: number;
@@ -345,7 +347,14 @@ export class SqlResolver {
 
   /** The members behind each `*` of a query, or behind those that can give `column`. */
   private stars(query: Query, column = ''): Member[] {
-    return query.outputs.flatMap(output => (output.star && !output.uses?.has(column) ? this.starred(query, output) : []));
+    return query.outputs.flatMap(output => (output.star && !output.uses?.has(column)
+      ? this.starred(query, output).filter(member => !this.isHidden(query, member, column)) : []));
+  }
+
+  /** Whether a `*` of the query leaves out this column of the member. */
+  private isHidden({ givesHidden }: Query, { parts, query }: Member, column: string): boolean {
+    return !givesHidden && !query && parts !== undefined
+      && Boolean(this.catalog?.columns(parts)?.some(({ name, hidden }) => hidden && this.fold(name) === column));
   }
 
   /** The members a `*` stands for; a name that no table has is one of unknown columns. */
@@ -377,8 +386,8 @@ export class SqlResolver {
     return asked(member) ?? undefined;
   }
 
-  /** The columns of the member in their order, if all are known. */
-  private columnsIn(member: Member): Columns | undefined {
+  /** The columns that a `*` of `by` gives of the member in their order, if all are known. */
+  private columnsIn(member: Member, by?: Query): Columns | undefined {
     const open = [member];
     for (let next = open.at(-1); next; next = open.at(-1)) {
       this.steps++;
@@ -392,7 +401,7 @@ export class SqlResolver {
       open.pop();
       if (query?.columns === null) query.columns = this.gathered(query);
     }
-    return this.keptColumns(member);
+    return this.keptColumns(member, by);
   }
 
   /** The columns of a query from those its members keep. */
@@ -400,7 +409,7 @@ export class SqlResolver {
     const all: Columns = { names: [], xml: false };
     for (const output of query.outputs) {
       for (const each of output.star ? this.starred(query, output) : [undefined]) {
-        const columns = each ? this.keptColumns(each) : { names: [output.label], xml: false };
+        const columns = each ? this.keptColumns(each, query) : { names: [output.label], xml: false };
         if (!columns || all.names.length > MAX_COLUMNS) return null;
         for (const name of columns.names) if (!output.uses?.has(name ?? '')) all.names.push(name);
         all.xml ||= columns.xml;
@@ -410,10 +419,10 @@ export class SqlResolver {
   }
 
   /** The columns of the member as its column list, its query or the catalog tells them. */
-  private keptColumns(member: Member): Columns | undefined {
+  private keptColumns(member: Member, by?: Query): Columns | undefined {
     const { parts, query } = member, names = query ? query.names : this.columnsOf(member);
     if (!names) return queryOf(member)?.columns ?? undefined;
-    return { names: [...names], xml: Boolean(parts && this.catalog?.columns(parts)?.some(({ type }) => /^xml\b/i.test(type))) };
+    return { names: by ? names.filter(name => !this.isHidden(by, member, name)) : [...names], xml: Boolean(parts && this.catalog?.columns(parts)?.some(({ type }) => /^xml\b/i.test(type))) };
   }
 
   /**
@@ -429,7 +438,7 @@ export class SqlResolver {
       const parts = query.outputs.flatMap((output): { member?: Member; ref?: readonly string[]; width?: number; xml?: boolean }[] => {
         if (!output.star) return [{ ref: output.ref, width: 1 }];
         return this.starred(query, output).map(member => {
-          const columns = this.columnsIn(member);
+          const columns = this.columnsIn(member, query);
           return { member, width: columns?.names.length, xml: columns?.xml };
         });
       });
@@ -461,7 +470,7 @@ export class SqlResolver {
       const direct = query.outputs.find(({ label }) => label === wanted);
       ref = direct ? direct.ref : [wanted];
       if (!direct) {
-        const stars = [...new Set(this.stars(query))].filter(member => this.passes(member, wanted));
+        const stars = [...new Set(this.stars(query, wanted))].filter(member => this.passes(member, wanted));
         if (stars.length === 1) return [stars, wanted];
         sources = { members: stars };
       }

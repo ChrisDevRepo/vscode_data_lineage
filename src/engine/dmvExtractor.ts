@@ -367,6 +367,7 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
     if (defaultExpression || !colColIdx.has('default_expression')) col.defaultExpression = defaultExpression;
     const computedExpression = cellValue(row, colColIdx, 'computed_expression');
     if (computedExpression) col.computedExpression = computedExpression;
+    if (isTruthy(cellValue(row, colColIdx, 'is_hidden'))) col.hidden = true;
     const pkOrdinalRaw = cellValue(row, colColIdx, 'pk_ordinal');
     if (pkOrdinalRaw) {
       const pk = parseInt(pkOrdinalRaw, 10);
