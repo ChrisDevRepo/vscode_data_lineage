@@ -116,7 +116,8 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['CTE as MERGE source', 'WITH s AS (SELECT * FROM dbo.S) MERGE dbo.T t USING s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.S'], t: ['dbo.T'] }],
     ['a later INSERT into a table named like an earlier CTE writes no CTE source', 'WITH Stage AS (SELECT * FROM dbo.Src) SELECT * FROM Stage; INSERT INTO Stage SELECT * FROM dbo.X', { s: ['dbo.Src', 'dbo.X'] }],
     ['a later MERGE into a table named like an earlier CTE writes no CTE source', 'WITH Stage AS (SELECT * FROM dbo.Src) SELECT * FROM Stage; MERGE Stage AS t USING dbo.X s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.Src', 'dbo.X'] }],
-    ['MERGE into a joining CTE writes no single table', 'WITH c AS (SELECT * FROM dbo.A a JOIN dbo.B b ON a.id=b.id) MERGE c AS t USING dbo.S s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.A', 'dbo.B', 'dbo.S'], m: [] }],
+    // SQL Server 2025 deletes the row of A, the first table.
+    ['a MERGE that only deletes from a joining CTE takes the rows of its first table', 'WITH c AS (SELECT b.id, a.x FROM dbo.A a JOIN dbo.B b ON a.id=b.id) MERGE c AS t USING dbo.S s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.A', 'dbo.B', 'dbo.S'], t: ['dbo.A'] }],
     ['UPDATE through a CTE over a derived table writes its base table', 'WITH c AS (SELECT * FROM (SELECT * FROM dbo.T) d) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE filtered by a subquery writes the CTE base table', 'WITH c AS (SELECT * FROM dbo.T WHERE id IN (SELECT id FROM dbo.S)) UPDATE c SET x=1', { s: ['dbo.T', 'dbo.S'], t: ['dbo.T'] }],
     ['UPDATE through a CTE filtered by IS DISTINCT FROM writes its base table', 'WITH c AS (SELECT x FROM dbo.T WHERE a IS DISTINCT FROM b) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],

@@ -135,6 +135,10 @@ class SqlReader {
   private range!: Range;
   private readonly changes: Change[] = [];
   private readonly names: ReadName[] = [];
+  /** The columns of the table variables and temp tables; none for one made twice or altered. */
+  private readonly declared = new Map<string, Pick<Member, 'names' | 'like'>>();
+  /** The table-list entries that name one of them. */
+  private readonly local: { name: string; member: Member }[] = [];
   /** From the outermost to the innermost. */
   private readonly wrapped: Wrapped[] = [];
   private readonly files: ExternalRef[] = [];
@@ -150,15 +154,24 @@ class SqlReader {
 
   read(): SqlReading {
     for (const statement of splitStatements(this.tokens, this.close)) {
-      this.ranges.push({ ...statement, own: { members: [] }, before: '', cases: 0 });
+      this.ranges.push(this.statement(statement, statement.verb === 'SELECT'));
     }
     // The list grows while it is read.
     for (this.range of this.ranges) this.readRange();
     for (const wrapped of this.wrapped.reverse()) this.unwrap(wrapped);
+    // A called procedure or dynamic SQL can alter a temp table, never a table variable.
+    const altered = this.unsupported.has('Dynamic SQL') || this.names.some(({ use }) => use === 'exec');
+    for (const { name, member } of this.local) if (!altered || name[0] === '@') Object.assign(member, this.declared.get(name));
     const resolver = new SqlResolver(this.caseSensitive, this.catalog);
     const names = resolver.resolve(this.names, this.changes);
     const { files, defined, created, unsupported } = this;
     return { names, files, defined, created, unsupported, steps: this.steps + resolver.steps };
+  }
+
+  /** A range for a statement; a query keeps its SELECT list, as a table can be made of it. */
+  private statement(statement: SqlStatement, isQuery: boolean): Range {
+    const query: Query | undefined = isQuery ? { members: [], readOnly: false, from: statement.from - 1, outputs: [] } : undefined;
+    return { ...statement, own: query ?? { members: [] }, query, before: '', cases: 0 };
   }
 
   private key(at: number): string {
@@ -240,6 +253,8 @@ class SqlReader {
       case 'THEN':
         if (verb !== 'MERGE' || !change) break;
         if (/^(UPDATE|DELETE)$/.test(this.key(at + 1))) range.changesOld = true;
+        // A DELETE names no column: the server takes the first table, as with variables only.
+        if (this.key(at + 1) === 'DELETE') change.column ??= VARIABLE;
         else if (this.key(at + 1) === 'INSERT') this.readFirstColumn(at + 2, change);
         break;
       case 'UNION': case 'EXCEPT': case 'INTERSECT':
@@ -261,6 +276,8 @@ class SqlReader {
     if (word === 'CASE') range.cases++;
     else if (word === 'END' && range.cases) range.cases--;
     else if (word === 'CURSOR') this.unsupported.add('Cursor');
+    // `DECLARE @t AS TABLE (a int)`
+    else if (word === 'TABLE' && this.key(at + 1) === '(') this.declare(at - (this.key(at - 1) === 'AS' ? 2 : 1), { names: this.columnNames(at + 1) });
     // `RESULT SETS (AS OBJECT dbo.T)` takes the columns of T, no rows.
     else if (word === 'AS' && this.key(at + 1) === 'OBJECT') this.define(at + 2);
     else if (word === 'NEXT' && this.key(at + 1) === 'VALUE' && (this.nameAt(at + 3)?.length ?? 0) > 2) this.define(at + 3);
@@ -269,6 +286,17 @@ class SqlReader {
       query.union ||= word === 'UNION';
     }
     return at + 1;
+  }
+
+  /** The table variable or temp table named at `at`, also as `tempdb..#t`. */
+  private localTable(at: number): string | undefined {
+    const { text, parts } = this.tokens[at], name = parts[0] === VARIABLE ? text : parts.at(-1);
+    return name && /^[@#]/.test(name) ? this.fold(name) : undefined;
+  }
+
+  private declare(at: number, columns: Pick<Member, 'names' | 'like'>): void {
+    const name = this.localTable(at);
+    if (name) this.declared.set(name, this.declared.has(name) ? {} : columns);
   }
 
   private define(at: number): void {
@@ -383,6 +411,8 @@ class SqlReader {
       values.operand = true;
       return at + 3;
     }
+    // `PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY a)` gives a value of a.
+    if (word === 'WITHIN') values.args = true;
     if (word === 'COLLATE' || word === 'WITHIN' || (word === 'OVER' && this.key(at + 1) !== '(')) return at + 2;
     // `).method(..)`
     if (period) values.args = true;
@@ -494,7 +524,10 @@ class SqlReader {
     const { range } = this, { change, verb } = range;
     const sink = this.readChange('write', at + 1);
     if (change && range.output) change.handsOn ||= range.changesOld;
-    else if (verb !== 'COPY') this.creates(sink.change?.parts);
+    else if (verb !== 'COPY') {
+      this.creates(sink.change?.parts);
+      if (range.query && sink.change) this.declare(sink.at - 1, { like: range.query });
+    }
     range.output = false;
     return sink.at;
   }
@@ -667,6 +700,7 @@ class SqlReader {
   /** The names of a statement that defines something; `CREATE TABLE .. AS` also has a query. */
   private readDefinition(): void {
     const { from, to, verb } = this.range, end = verb === 'CREATE' ? this.readCtas(from) : to;
+    if (verb === 'ALTER' && this.key(from + 1) === 'TABLE') this.declared.set(this.localTable(from + 2) ?? '', {});
     for (let at = from; at < end; at++) this.define(at);
   }
 
@@ -679,13 +713,20 @@ class SqlReader {
     if (this.key(name - 1) !== 'TABLE') return to;
     this.creates(this.nameAt(name));
     let as = name + 1;
-    if (this.key(as) === '(') as = this.behind(as);
+    if (this.key(as) === '(') {
+      this.declare(name, { names: this.columnNames(as) });
+      as = this.behind(as);
+    }
     if (this.key(as) === 'WITH') as = this.behind(as + 1);
     if (this.key(as) !== 'AS' || !/^(\(|WITH|CLONE|SELECT|FROM)$/.test(this.key(as + 1))) return to;
     this.readChange('write', name);
     const source = this.key(as + 1) === 'CLONE' ? this.nameAt(as + 3) : undefined;
     if (source) this.add('read', source);
-    else this.ranges.push({ from: as + 1, to, at: to, verb: '', own: { members: [] }, before: '', cases: 0 });
+    else {
+      const query = this.statement({ from: as + 1, to, at: to, verb: '' }, true);
+      this.ranges.push(query);
+      this.declare(name, { like: query.query });
+    }
     return as;
   }
 
@@ -754,21 +795,47 @@ class SqlReader {
     if (rowset && !opens) return at;
     // Only the function of the database can take a change.
     const name = rowset && !local ? undefined : parts, query = !rowset && this.cteOf(parts, at) || undefined;
+    const single = this.key(at) === 'OPENROWSET' && this.tokens.slice(open, this.close.get(open)).some(({ key }) => /^SINGLE_N?[BC]LOB$/.test(key));
     const args: Output[] | undefined = rowset && callName === 'STRING_SPLIT' ? [] : undefined;
     const member: Member = { alias: this.fold(name?.at(-1) ?? ''), at, implied: !query && parts && parts.length > 1, parts: query ? undefined : name, query,
-      call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: callName || this.key(at), local }) };
+      call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: single ? 'SINGLE' : callName || this.key(at), local }) };
     members.push(member);
+    const table = parts && !query && this.localTable(at);
+    if (table) this.local.push({ name: table, member });
     if (argument) {
       if (!this.cteOf(argument.parts, at)) this.add('read', argument.parts);
-      members.push({ alias: argument.alias, at });
+      if (this.key(at) === 'CHANGETABLE') member.query = this.changesOf(argument.parts, argument.at);
+      if (argument.alias) members.push({ alias: argument.alias, at, like: this.shapeOf(argument.parts, argument.at) });
     } else if (!rowset && !query) this.add('read', parts, { member });
     if (!member.call) return open;
     if (!rowset && isTypeMethod(parts.at(-1)!)) this.take(at, taken, true);
     return this.enter(open, outer, undefined, args ? { taken, entries: args } : inside);
   }
 
+  /** A query that gives the columns of the table named at `at`. */
+  private shapeOf(parts: readonly string[], at: number): Query {
+    const query = this.cteOf(parts, at), member: Member = { alias: this.fold(parts.at(-1)!), at, ...(query ? { query } : { parts }) };
+    return { members: [member], readOnly: true, from: at - 1, outputs: [{ star: true }] };
+  }
+
+  /**
+   * What `CHANGETABLE(CHANGES T, 0)` or `CHANGETABLE(VERSION T, (key), (1))` gives: its own columns
+   * and the key of T, the table named at `at`. A change passes through VERSION.
+   */
+  private changesOf(parts: readonly string[], at: number): Query {
+    const isVersion = this.key(at - 1) === 'VERSION';
+    const own = isVersion ? 'version context' : 'version creation_version operation columns context';
+    let keys = this.catalog?.columns(parts)?.filter(({ pkOrdinal }) => pkOrdinal)
+      .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!).map(({ name }) => this.fold(name));
+    if (!keys?.length && isVersion) keys = this.columnNames(at + 2);
+    return { ...this.shapeOf(parts, at), readOnly: !isVersion, outputs: [
+      ...own.split(' ').map(name => ({ label: this.fold(`SYS_CHANGE_${name.toUpperCase()}`) })),
+      ...(keys?.length ? keys.map(key => ({ label: key, ref: [key] })) : [{ star: true }]),
+    ] };
+  }
+
   /** The table a rowset function names in its arguments, with its alias. */
-  private tableArgument(at: number): { parts: readonly string[]; alias: string } | undefined {
+  private tableArgument(at: number): { parts: readonly string[]; alias: string; at: number } | undefined {
     const marker = TABLE_ARGUMENT[this.key(at)];
     const end = this.close.get(at + 1);
     if (!marker || end === undefined) return;
@@ -778,7 +845,7 @@ class SqlReader {
         if (this.key(at) === 'CHANGETABLE' && (next !== at + 2 || this.key(next + 2) !== ',')) continue;
         const name = this.key(next + 1) === '=' ? next + 2 : next + 1;
         const parts = this.nameAt(name), alias = this.fold(this.nameAt(name + (this.key(name + 1) === 'AS' ? 2 : 1))?.[0] ?? '');
-        return parts && { parts, alias };
+        return parts && { parts, alias, at: name };
       }
       if (next > at + 1) next = this.close.get(next) ?? next;
     }
@@ -803,10 +870,13 @@ class SqlReader {
         aliased = false;
         at = this.behind(at + 1);
       } else if (word === '(') at = this.enter(at, own);
-      else if (word === 'WITH' && member?.builtIn?.startsWith('OPEN')) {
+      else if (word === 'WITH' && member?.builtIn && /^(OPEN|SINGLE|PREDICT)/.test(member.builtIn)) {
         // `OPENXML(..) WITH dbo.T` takes the columns of T.
         const table = member.builtIn === 'OPENXML' && this.nameAt(at + 1);
-        if (table) this.add('read', table);
+        if (table) {
+          this.add('read', table);
+          member.like = this.shapeOf(table, at + 1);
+        }
         member.names = this.columnNames(at + 1);
         at = this.behind(at + 1);
       } else if (member && !aliased && this.isAlias(at)) {

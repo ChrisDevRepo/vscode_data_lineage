@@ -8,13 +8,22 @@ import { buildModel } from '../../../src/engine/modelBuilder';
 import { extractDacpacFiltered, extractSchemaPreview } from '../../../src/engine/dacpacExtractor';
 import { buildModelFromDmv } from '../../../src/engine/dmvExtractor';
 import type { DatabaseModel } from '../../../src/engine/types';
+import type { SqlCatalog } from '../../../src/engine/shared/sqlReader';
 import { PARSE_RULES, dmvColumnNames, makeDmvResult } from './testUtils';
 
 type ObjectKind = 'table' | 'view' | 'procedure' | 'function' | 'external';
 /** `schema.object`, each part bare or in brackets; a module has the SQL behind its header. */
-/** A column is its name, or `name:type`; without a type it is an `int`. */
+/** A column is `name`, `name:type` or, in the primary key, `name:type:key`; else an `int`. */
 export interface SourceObject { name: string; type?: ObjectKind; sql?: string; columns?: string[] }
-const columnOf = (column: string) => ({ name: column.split(':')[0], type: column.split(':')[1] ?? 'int' });
+const columnOf = (column: string) => {
+  const [name, type = 'int', mark] = column.split(':');
+  return { name, type, ...(mark === 'key' && { pkOrdinal: 1 }) };
+};
+
+/** A catalog for `readSql` that knows only the columns of tables. */
+export const catalogOf = (columns: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
+  resolveFile: (_, path) => path, localFunction: () => false, targetSchema: () => 'dbo', columns: parts => columns(parts)?.map(columnOf),
+});
 
 export interface Source {
   objects: SourceObject[];

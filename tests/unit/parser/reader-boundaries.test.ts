@@ -1,13 +1,12 @@
 import { expect, it } from 'vitest';
-import { readSql, type SqlCatalog } from '../../../src/engine/shared/sqlReader';
+import { readSql } from '../../../src/engine/shared/sqlReader';
 import { compileParseRules, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { splitStatements } from '../../../src/engine/shared/sqlStatements';
 import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
+import { catalogOf } from '../helpers/loadPaths';
 
 // Recovery cases assert only the reader output affected by the damaged syntax.
-const catalog: SqlCatalog = {
-  resolveFile: (_source, path) => path, localFunction: () => false, targetSchema: () => 'dbo', columns: () => undefined, hasXmlColumn: () => false,
-};
+const catalog = catalogOf(() => undefined);
 
 it.each([
   ['UPDATE dbo.A SET v=7 OUTPUT FROM_OLD + deleted.v INTO dbo.H', ['dbo.A']],

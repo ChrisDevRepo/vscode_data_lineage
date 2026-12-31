@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readSql } from '../../../src/engine/shared/sqlReader';
-import { lineageOf, load, type SourceObject } from '../helpers/loadPaths';
+import { catalogOf, lineageOf, load, type SourceObject } from '../helpers/loadPaths';
 
 const OBJECTS: SourceObject[] = [
   { name: 'dbo.T', columns: ['id', 'a', 'b', 'd'] }, { name: 'dbo.S', columns: ['sid', 'c', 'g'] },
@@ -14,6 +14,7 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.Xa', columns: ['aid', 'xa:xml'] }, { name: 'dbo.Xb', columns: ['bid', 'xb:xml'] }, { name: 'dbo.Sp', columns: ['id', 's1', 's2', 'cs:xml'] },
  
   { name: 'dbo.D', columns: ['did', 'dbo:xml'] }, { name: 'dbo.H', columns: ['hid', 'dbo:hierarchyid'] },
+  { name: 'dbo.Ck', columns: ['ckid:int:key', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
   { name: 'dbo.nodes', type: 'function', columns: ['c'] },
   { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
 ];
@@ -344,8 +345,7 @@ describe('the first entry behind DISTINCT, ALL and TOP can start with its label'
 });
 
 it('reads many of these forms in one statement in linear time', () => {
-  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: (parts: readonly string[]) => /^X/.test(parts.at(-1)!),
-    columns: (parts: readonly string[]) => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns };
+  const catalog = catalogOf(parts => OBJECTS.find(({ name }) => name === parts.join('.'))?.columns);
   const each = (n: number, part: (i: number) => string, between = ' ') => Array.from({ length: n }, (_, i) => part(i)).join(between);
   const forms: ((n: number) => string)[] = [
     n => `UPDATE dbo.T SET @v = (SELECT TOP 1 b FROM (SELECT c AS x0, g AS y0 FROM dbo.S) s ${
@@ -364,4 +364,103 @@ it('reads many of these forms in one statement in linear time', () => {
     const cost = (n: number) => readSql(form(n), false, catalog).steps / form(n).length;
     expect(cost(2_000) / cost(500), form(2)).toBeLessThan(1.1);
   }
+});
+
+describe('a table variable, a temp table and a rowset function have the columns that the SQL or the function gives', () => {
+  const FROM_BULK = "FROM OPENROWSET(BULK 'f', SINGLE_CLOB) x";
+  it.each([
+    // [declaration in front, value of the variable, tables read]
+    ['DECLARE @t TABLE (x int, y int)', 'b FROM @t', 't'],
+    ['DECLARE @t TABLE (x int, b int)', 'b FROM @t', ''],
+    ['DECLARE @t AS TABLE (x int IDENTITY(1,1), [b] decimal(5,2) DEFAULT (1), INDEX ix (x))', 'B FROM @T', ''],
+    ['DECLARE @t TABLE (x int, y int, PRIMARY KEY (x), CHECK (y > 0))', 'b FROM @t t1 WHERE x = 1', 't'],
+    ['DECLARE @u int, @t TABLE (x int)', 'b FROM (SELECT * FROM @t) q', 't'],
+    ['DECLARE @t dbo.Type', 'b FROM @t', ''],
+    ['CREATE TABLE #t (x int, y int)', 'b FROM #t', 't'],
+    ['CREATE TABLE tempdb..#t (x int, y int)', 'b FROM [#t] AS q', 't'],
+    ['CREATE TABLE #t (x int, b int)', 'b FROM #t', ''],
+    ['CREATE TABLE #t (x int); ALTER TABLE #t ADD b int', 'b FROM #t', ''],
+    ['IF 1 = 1 CREATE TABLE #t (x int) ELSE CREATE TABLE #t (b int)', 'b FROM #t', ''],
+    ['CREATE TABLE #t (x int); EXEC dbo.Alters', 'b FROM #t', ''],
+    ["CREATE TABLE #t (x int); EXEC ('ALTER TABLE #t ADD b int')", 'b FROM #t', ''],
+    ['DECLARE @t TABLE (x int); EXEC dbo.Alters', 'b FROM @t', 't'],
+    ['SELECT sid, c INTO #t FROM dbo.S', 'b FROM #t', 's t'],
+    ['SELECT sid, c AS b INTO #t FROM dbo.S', 'b FROM #t', 's'],
+    ['SELECT * INTO #t FROM dbo.S', 'b FROM #t', 's t'],
+    ['SELECT * INTO #t FROM dbo.N', 'b FROM #t', 'n'],
+    ['', 'b FROM #made_elsewhere', ''],
+    ['', "b FROM OPENXML(@h, '/r')", 't'],
+    ['', "id FROM OPENXML(@h, '/r')", ''],
+    ['', "b FROM OPENXML(@h, '/r') WITH (b int)", ''],
+    ['', "b FROM OPENXML(@h, '/r') WITH dbo.S", 's t'],
+    ['', "b FROM OPENXML(@h, '/r') WITH dbo.W", 'w'],
+    ['', "b FROM OPENXML(@h, '/r') WITH dbo.N", 'n'],
+    ['', "b FROM OPENXML(@h, '/r') x CROSS JOIN dbo.W", 'w'],
+    ['', `b ${FROM_BULK}`, 'f t'],
+    ['', `bulkcolumn + b ${FROM_BULK}`, 'f t'],
+    ['', `BulkColumn ${FROM_BULK}`, 'f'],
+    ['', `b ${FROM_BULK} (b)`, 'f'],
+    ['', "b FROM OPENROWSET(BULK 'f', FORMATFILE = 'g') x", 'f'],
+    ['', 'b FROM dbo.J CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = j, CHUNK_TYPE = FIXED, CHUNK_SIZE = 10) c', 'j t'],
+    ['', 'chunk_order FROM dbo.J CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = j, CHUNK_TYPE = FIXED, CHUNK_SIZE = 10) c', 'j'],
+    ['', 'b FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck t'],
+    ['', 'a FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck t'],
+    ['', 'ckid FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck'],
+    ['', 'SYS_CHANGE_OPERATION FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck'],
+    ['', 'SYS_CHANGE_VERSION + b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct', 'ck t'],
+    ['', 'a FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) AS ct', 'ck t'],
+    ['', 'b FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct (v, w, o, c, x, b)', 'ck'],
+    ['', 'b FROM CHANGETABLE(CHANGES dbo.Ch, 0) ct', 'ch'],
+    ['', 'b FROM CHANGETABLE(VERSION dbo.Ch, (id), (1)) ct', 'ch t'],
+    ['', 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY b) OVER (PARTITION BY c) FROM dbo.S', 's t'],
+    ['', 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY c DESC) OVER (PARTITION BY g) FROM dbo.S', 's'],
+  ])('%s; %s', async (before, value, read) => {
+    expect(await flow(`${before}; DECLARE @v int, @h int; UPDATE dbo.T SET @v = (SELECT TOP 1 ${value}), a = 1;`)).toBe(`t < ${read}`);
+  });
+
+  it('gives each table variable of a body its own columns', async () => {
+    const second = 'DECLARE @b TABLE (b int)';
+    expect(await flow(`DECLARE @v int; DECLARE @a TABLE (x int); ${second}; UPDATE dbo.T SET @v = (SELECT b FROM @b), a = 1`)).toBe('t < ');
+    expect(await flow(`DECLARE @v int; DECLARE @a TABLE (x int); ${second}; UPDATE dbo.T SET @v = (SELECT b FROM @a), a = 1`)).toBe('t < t');
+  });
+
+  it.each([
+    ['UPDATE ct SET ckid = 5 FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct', 'ck < ck'],
+    ['WITH q AS (SELECT * FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct) UPDATE q SET ckid = 5', 'ck < ck'],
+    ['WITH q AS (SELECT ct.ckid AS k, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
+    ['WITH q AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct (v, c, k), dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
+    ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
+    ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET b = 5', 't < ck t'],
+  ])('a change passes through CHANGETABLE(VERSION ..) to its table: %s', async (sql, links) => {
+    expect(await flow(sql)).toBe(links);
+  });
+});
+
+describe('a MERGE that only deletes takes the rows of the first table, a named column names its own', () => {
+  const merge = (query: string, action: string) => flow(`WITH q AS (${query}) MERGE q USING dbo.R r ON r.rid = q.sid WHEN MATCHED ${action};`);
+  const JOIN = 'dbo.U u JOIN dbo.S s ON u.uid = s.sid';
+  it.each([
+    ['SELECT s.* FROM dbo.U u CROSS JOIN dbo.S s', 'THEN DELETE', 'u'], ['SELECT s.* FROM dbo.S s CROSS JOIN dbo.U u', 'THEN DELETE', 's'],
+    [`SELECT s.sid, u.k FROM ${JOIN}`, 'THEN DELETE', 'u'], ['SELECT s.sid FROM (SELECT * FROM dbo.U) u JOIN dbo.S s ON u.uid = s.sid', 'THEN DELETE', 'u'],
+    ['SELECT s.sid FROM (VALUES (1)) v (x) CROSS JOIN dbo.S s', 'THEN DELETE', 's'],
+    [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN UPDATE SET sid = 9 WHEN MATCHED THEN DELETE', 's'],
+    [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN DELETE WHEN MATCHED THEN UPDATE SET sid = 9', 's'],
+    [`SELECT s.sid, u.k FROM ${JOIN}`, 'THEN DELETE WHEN NOT MATCHED THEN INSERT (sid) VALUES (5)', 's'],
+  ])('%s: %s', async (query, action, changed) => {
+    expect((await merge(query, action)).split(' <')[0]).toBe(changed);
+  });
+});
+
+describe('an entry that only converts or signs one column passes it on, a string names an entry without AS', () => {
+  it.each([
+    ['CAST(c AS int)'], ['TRY_CAST(c AS int)'], ['CONVERT(int, c)'], ['TRY_CONVERT(int, c)'], ['{fn CONVERT(c, SQL_INTEGER)}'], ['+c'], ['(c)'], ['((CAST((c) AS int)))'],
+  ])('UPDATE through %s', async entry => {
+    expect(await flow(`WITH q AS (SELECT ${entry} AS k, uid FROM dbo.U, dbo.S) UPDATE q SET k = 1`)).toBe('s < s u');
+    expect(await flow(`UPDATE z SET k = 1 FROM dbo.U CROSS APPLY (SELECT ${entry} AS k FROM dbo.S) z`)).toBe('s < s u');
+  });
+
+  it.each([
+    ["b 'c' FROM dbo.S", 's t'], ["sid 'b' FROM dbo.S", 's'], ["z.b FROM (SELECT sid 'b' FROM dbo.S) z", 's'], ["b FROM (SELECT sid 'x', 1 'b' FROM dbo.S) z", 's'],
+    ["b FROM (SELECT sid N'x' FROM dbo.S) z", 's t'],
+  ])('SELECT TOP 1 %s', async (value, reads) => expect(await valueOf(value)).toBe(`t < ${reads}`));
 });

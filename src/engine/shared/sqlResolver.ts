@@ -6,17 +6,19 @@
  */
 
 import { schemaKey } from '../../utils/sql';
+import type { ColumnDef } from '../types';
 import { isTypeMethod } from './sqlMetadata';
 import { VARIABLE } from './sqlTokens';
+
+/** What the resolver needs of a column. */
+export type CatalogColumn = Pick<ColumnDef, 'name' | 'type' | 'pkOrdinal'>;
 
 export interface SqlCatalog {
   resolveFile(source: string, path: string): string;
   localFunction(parts: readonly string[]): boolean;
   targetSchema(name: string): string;
   /** The columns of a loaded table or view in their order. */
-  columns(parts: readonly string[]): readonly string[] | undefined;
-  /** An `xml` column can be a column set; `*` then leaves out the sparse columns. */
-  hasXmlColumn(parts: readonly string[]): boolean;
+  columns(parts: readonly string[]): readonly CatalogColumn[] | undefined;
 }
 
 export type NameUse = 'read' | 'call' | 'write' | 'delete' | 'truncate' | 'exec';
@@ -62,6 +64,8 @@ export interface Member extends Asked {
   builtIn?: string;
   local?: boolean;
   query?: Query;
+  /** The query that gives a named object its columns but takes no change: `SELECT .. INTO #t`. */
+  like?: Query;
 }
 
 /** The tables a name can mean: those of its query, then those around it. */
@@ -151,6 +155,12 @@ const ROWSET_COLUMNS: Record<string, string[]> = {
   STRING_SPLIT: ['value'], 'STRING_SPLIT 1': ['value', 'ordinal'], OPENJSON: ['key', 'value', 'type'], GENERATE_SERIES: ['value'],
   REGEXP_SPLIT_TO_TABLE: ['value', 'ordinal'],
   REGEXP_MATCHES: ['match_id', 'start_position', 'end_position', 'match_value', 'substring_matches'],
+  AI_GENERATE_CHUNKS: ['chunk', 'chunk_order', 'chunk_offset', 'chunk_length', 'chunk_set_id'],
+  OPENXML: ['id', 'parentid', 'nodetype', 'localname', 'prefix', 'namespaceuri', 'datatype', 'prev', 'text'],
+  SINGLE: ['BulkColumn'], VECTOR_SEARCH: ['distance'], CONTAINSTABLE: ['KEY', 'RANK'], FREETEXTTABLE: ['KEY', 'RANK'],
+  SEMANTICKEYPHRASETABLE: ['column_id', 'document_key', 'keyphrase', 'score'],
+  SEMANTICSIMILARITYTABLE: ['source_column_id', 'matched_column_id', 'matched_document_key', 'score'],
+  SEMANTICSIMILARITYDETAILSTABLE: ['keyphrase', 'score'],
 };
 
 /** A SELECT list or a table holds at most this many columns. */
@@ -162,6 +172,12 @@ function* fromLast({ members, start = 0, end = members.length }: Sources): Gener
 }
 
 const entries = (sources: Sources): Member[] => [...fromLast(sources)].reverse();
+
+/** The query that tells the columns of a member. */
+const queryOf = ({ query, like }: Member): Query | undefined => query ?? like;
+
+/** What keeps the answers for the columns of a member. */
+const keeper = (member: Member): Asked => queryOf(member) ?? member;
 
 /** The columns of a built-in table function; the third argument of STRING_SPLIT can add one. */
 function builtInColumns({ builtIn = '', args }: Member): string[] | undefined {
@@ -230,14 +246,19 @@ export class SqlResolver {
 
   /** The columns of a named object, as far as the SQL, its function or the catalog tells them. */
   private columnsOf(member: Member): readonly string[] | undefined {
-    const { names, parts, builtIn, local } = member;
-    return names ?? (local ? undefined : builtInColumns(member))
-      ?? (parts && builtIn === undefined ? this.catalog?.columns(parts)?.map(column => this.fold(column)) : undefined);
+    const { names, parts, builtIn, local, like } = member;
+    if (names || like) return names;
+    return (local ? undefined : builtInColumns(member) ?? (parts && builtIn === undefined ? this.inCatalog(parts) : undefined))
+      ?.map(column => this.fold(column));
+  }
+
+  private inCatalog(parts: readonly string[]): readonly string[] | undefined {
+    return this.catalog?.columns(parts)?.map(({ name }) => name);
   }
 
   /** Whether neither the built-in function nor the one of the database has this column. */
   private hasNone(member: Member, column: string): boolean {
-    const both = member.local ? [builtInColumns(member), this.catalog?.columns(member.parts!)] : [undefined];
+    const both = member.local ? [builtInColumns(member), this.inCatalog(member.parts!)] : [undefined];
     return both.every(columns => columns?.every(name => this.fold(name) !== column));
   }
 
@@ -333,11 +354,10 @@ export class SqlResolver {
 
   /** Whether the member has this column; `undefined` when a part of it is unknown. */
   private hasColumn(member: Member, column: string): boolean | undefined {
-    const open = [member], asked = ({ query, has }: Member) => (query ? query.has : has)?.get(column);
+    const open = [member], asked = (each: Member) => keeper(each).has?.get(column);
     for (let next = open.at(-1); next; next = open.at(-1)) {
       this.steps++;
-      const { query } = next, { has = new Map() } = query ?? next, columns = query ? query.names : this.columnsOf(next);
-      (query ?? next).has = has;
+      const query = queryOf(next), has = keeper(next).has ??= new Map(), columns = next.query ? next.query.names : this.columnsOf(next);
       // Each source keeps its answer, so a chain of queries is walked once.
       if (has.get(column) === null) has.set(column, this.stars(query!, column).some(each => asked(each) === undefined) ? undefined : false);
       else if (!has.has(column)) {
@@ -347,7 +367,7 @@ export class SqlResolver {
       }
       if (asked(next)) {
         // So has every query whose `*` led here.
-        for (const each of open) if (asked(each) === null) (each.query ?? each).has!.set(column, true);
+        for (const each of open) if (asked(each) === null) keeper(each).has!.set(column, true);
         return true;
       }
       if (asked(next) !== null) open.pop();
@@ -360,7 +380,7 @@ export class SqlResolver {
     const open = [member];
     for (let next = open.at(-1); next; next = open.at(-1)) {
       this.steps++;
-      const { query } = next;
+      const query = queryOf(next);
       if (query && query.columns === undefined) {
         // Unknown until those behind it are known, so a query that names itself stays unknown.
         query.columns = null;
@@ -390,7 +410,8 @@ export class SqlResolver {
   /** The columns of the member as its column list, its query or the catalog tells them. */
   private keptColumns(member: Member): Columns | undefined {
     const { parts, query } = member, names = query ? query.names : this.columnsOf(member);
-    return names ? { names: [...names], xml: Boolean(parts && this.catalog?.hasXmlColumn(parts)) } : query?.columns ?? undefined;
+    if (!names) return queryOf(member)?.columns ?? undefined;
+    return { names: [...names], xml: Boolean(parts && this.catalog?.columns(parts)?.some(({ type }) => /^xml\b/i.test(type))) };
   }
 
   /**

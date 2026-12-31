@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSql } from '../../../src/engine/shared/sqlReader';
-import { LOADS, lineageOf, load } from '../helpers/loadPaths';
+import { LOADS, catalogOf, lineageOf, load } from '../helpers/loadPaths';
 
 // Each row is the table SQL Server 2025 reports as updated (sys.dm_sql_referenced_entities).
 const cases: [string, string, string][] = [
@@ -341,8 +341,7 @@ describe('the value SET gives to a variable', () => {
     'dbo.t': ['id', 'a', 'b', 'd', 'e', 'g', 'w', 'status', 'address', 'zone', 'max', 'year', 'value', 'ordinal', 'match_id'], 'dbo.s': ['sid', 'c', 'g'], 'dbo.u': ['id', 'a'],
     'stg.t': ['oid', 'a'], 'dbo.status': ['sid'], 'dbo.address': ['id', 'pin', 'customerid'], 'dbo.region': ['code'],
   };
-  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: () => false,
-    columns: (parts: readonly string[]) => columns[parts.slice(-2).join('.').toLowerCase()] };
+  const catalog = catalogOf(parts => columns[parts.slice(-2).join('.').toLowerCase()]);
   const reads = (sql: string) => readSql(sql, false, catalog).names.some(({ use, parts }) => use === 'read' && parts.join('.') === 'dbo.T');
   const rows = [...takesValue.map((set): [string, boolean] => [set, true]), ...takesNone.map((set): [string, boolean] => [set, false])];
 
@@ -411,8 +410,7 @@ describe.each(LOADS)('columns of a table that is not certain (%s)', path => {
 it('ends a star over stars that doubles its columns', () => {
   const nested = Array.from({ length: 20 }, (_, i) => `c${i + 1} AS (SELECT a.*, b.* FROM c${i} a JOIN c${i} b ON 1 = 1)`);
   const sql = `WITH c0 AS (SELECT * FROM dbo.T), ${nested.join(', ')}, c (p, q) AS (SELECT c20.*, S.c FROM c20 JOIN dbo.S ON 1 = 1) UPDATE c SET q = 1`;
-  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: () => false,
-    columns: () => ['id', 'a'] };
+  const catalog = catalogOf(() => ['id', 'a']);
   expect(readSql(sql, false, catalog).steps).toBeLessThan(50_000);
 });
 
@@ -740,8 +738,7 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
 
 it('resolves repeated and chained APPLY, set operators and MERGE values in linear time', () => {
   const columns: Record<string, string[]> = { T: ['a', 'b'], S: ['i', 'c'], L2: ['f'], U: ['a', 'b'] };
-  const catalog = { resolveFile: (_: string, path: string) => path, targetSchema: () => 'dbo', localFunction: () => false, hasXmlColumn: () => false,
-    columns: (parts: readonly string[]) => columns[parts.at(-1)!] };
+  const catalog = catalogOf(parts => columns[parts.at(-1)!]);
   const each = (n: number, part: (i: number) => string, between = ' ') => Array.from({ length: n }, (_, i) => part(i)).join(between);
   const forms: [(n: number) => string, string][] = [
     [n => `WITH q AS (SELECT t.a FROM dbo.T t ${each(n, i => `CROSS APPLY (SELECT t.b AS k) z${i}`)}) DELETE q`, 'T'],

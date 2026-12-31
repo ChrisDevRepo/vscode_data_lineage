@@ -443,8 +443,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
-      columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns?.map(({ name }) => name),
-      hasXmlColumn: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns?.some(({ type }) => /^xml\b/i.test(type)) ?? false,
+      columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
     : undefined;
   if (ctx.externalRefsEnabled) for (const file of body?.files ?? []) linkFile(node, file, ctx);
