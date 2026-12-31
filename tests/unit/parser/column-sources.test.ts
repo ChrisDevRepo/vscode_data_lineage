@@ -471,6 +471,18 @@ describe('the words around a name decide what it is', () => {
   it('a compound assignment behind a variable names the written column', async () =>
     expect(await flow('DECLARE @v int; WITH q AS (SELECT s.c, u.k, s.sid FROM dbo.U u, dbo.S s) UPDATE q SET @v = c += 1')).toBe('s < s u'));
   it('a reserved word that is a value takes a name behind it', async () => expect(await valueOf('CURRENT_TIMESTAMP b FROM dbo.S')).toBe('t < s'));
+  it('`$IDENTITY` is a value and takes a name behind it', async () => expect(await valueOf('$IDENTITY b FROM dbo.S')).toBe('t < s'));
+  it('`output` is a column where a value is expected', async () =>
+    expect(await flow('DECLARE @v int; UPDATE dbo.N SET @v = output, a = 1')).toBe('n < n'));
+  it('a static method names its type, no column', async () =>
+    expect(await flow("DECLARE @g geometry; UPDATE dbo.N SET @g = geometry::Parse('POINT(1 1)'), a = 1")).toBe('n < '));
+  // The database lists both names; neither hands on a row.
+  it.each([
+    ['EXEC dbo.Q WITH RESULT SETS (AS OBJECT dbo.T)', 'dbo.T', undefined], ['INSERT dbo.S (c) VALUES (NEXT VALUE FOR Oth.dbo.Seq)', 'dbo.Seq', 'Oth'],
+  ] as const)('%s reads nothing', async (sql, name, database) => {
+    const model = await load('model', { database: 'Own', objects: [...OBJECTS, { name: 'dbo.P', type: 'procedure', sql }], listed: [['dbo.P', name, database]] });
+    expect(lineageOf(model).filter(link => link.endsWith('>p'))).toEqual([]);
+  });
   // The value of a constant condition is not worked out: the server writes S here.
   it.each([['CASE WHEN 1=0 THEN u.k ELSE s.c END'], ['IIF(1=0, u.k, s.c)']])('%s names no wrong table', async entry =>
     expect((await flow(`WITH q AS (SELECT ${entry} AS k FROM dbo.U u, dbo.S s) UPDATE q SET k = 1`)).split(' <')[0]).toBe(''));

@@ -522,7 +522,7 @@ class SqlReader {
   /** OUTPUT can also name a field before the clause or label one at its end. */
   private startOutput(at: number): void {
     const { range } = this, { change, values } = range;
-    if (!change || range.output || values?.operand || /^(=|,|INTO|FROM|WHERE|\))$/.test(this.key(at + 1))) return;
+    if (!change || range.output || values?.operand) return;
     this.endValues();
     range.output = true;
     // `INSERT .. SELECT .. FROM (UPDATE .. OUTPUT ..) d`
