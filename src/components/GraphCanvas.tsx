@@ -43,7 +43,7 @@ import { TRACE_ICON } from './ui/TraceIcon';
 import { ModeBanner } from './ModeBanner';
 import { PathFinderBar } from './PathFinderBar';
 import { TRACE_NAVIGATOR_WIDTH, TraceTreePanel } from './TraceTreePanel';
-import { buildTraceTree } from '../engine/traceTree';
+import { buildTraceTree, type TraceTreeSide } from '../engine/traceTree';
 import { AnalysisBanner } from './AnalysisBanner';
 import { AnalysisSidebar } from './AnalysisSidebar';
 import { AiViewBanner } from './AiViewBanner';
@@ -80,7 +80,7 @@ import {
 
 import { createEdgeDecorationCache, decorateFlowEdges, edgeDensity } from '../engine/edgeDecoration';
 import { ColumnHoverProvider, type ColumnHoverState } from '../contexts/ColumnHoverContext';
-import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, unionConnectingPaths } from '../engine/traceScope';
+import { isEditableTraceMode, isManualTraceScopeEdit, traceRemovalSides, traceSidePruneChoices, type TraceRouteTarget, unionConnectingPaths } from '../engine/traceScope';
 import { directNeighborIds, type NeighborSide, type RemovalSide } from '../engine/graphGuards';
 import { normalizeColName, schemaKey } from '../utils/sql';
 import { computedColumns } from '../engine/shared/columnFacts';
@@ -357,7 +357,7 @@ const SELECTION_ACTIVE_CLASS_NAME = 'ln-has-selection';
 const EDGE_DENSITY_CLASS_NAME = 'ln-edge-density';
 
 /** Stable empty route-target list for the navigator outside a focus. */
-const NO_FOCUS_TARGETS: readonly string[] = [];
+const NO_FOCUS_TARGETS: readonly TraceRouteTarget[] = [];
 
 /** Stable empty stale-name list for the AI preview info card. */
 const NO_STALE_NAMES: string[] = [];
@@ -540,13 +540,13 @@ interface GraphCanvasProps extends ForwardedToolbarProps {
   /** Full-model traversal graph backing the tree and row path lighting. */
   modelGraph?: Graph | null;
   /** Shows only the routes to the given targets; an empty list restores the full trace. */
-  setFocusTargets?: (targetIds: string[]) => boolean;
+  setFocusTargets?: (targets: readonly TraceRouteTarget[]) => boolean;
   /** Exits an active focus, restoring the full scope. */
   exitFocusPaths?: () => void;
   /** Whether a tree focus narrowing is on stage. */
   isFocusPaths?: boolean;
   /** Checked route targets while a focus is on stage. */
-  focusTargetIds?: readonly string[];
+  focusTargets?: readonly TraceRouteTarget[];
   /** The pre-focus trace while routes are shown, else the trace; the navigator lists it. */
   navigatorTrace?: TraceState;
   onResetTrace?: () => void;
@@ -666,7 +666,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
     setFocusTargets,
     exitFocusPaths,
     isFocusPaths,
-    focusTargetIds,
+    focusTargets,
     navigatorTrace,
     onResetTrace,
     onAddTraceNeighbors,
@@ -1076,11 +1076,11 @@ export function GraphCanvas(props: GraphCanvasProps) {
    * lit). While routes are shown a click only selects: every route stays lit and the camera keeps
    * framing their union.
    */
-  const handleTreeRowSelect = useCallback((nodeId: string) => {
+  const handleTreeRowSelect = useCallback((nodeId: string, side: TraceTreeSide) => {
     selectTreeNode(nodeId);
     const originId = trace.selectedNodeId;
-    const path = originId && nodeId !== originId && traceScopeGraph && !isFocusPaths
-      ? unionConnectingPaths(traceScopeGraph, originId, [nodeId])
+    const path = side !== 'connected' && originId && nodeId !== originId && traceScopeGraph && !isFocusPaths
+      ? unionConnectingPaths(traceScopeGraph, originId, [{ nodeId, side }])
       : null;
     if (!path) {
       setTreeRoute(null);
@@ -2107,7 +2107,7 @@ export function GraphCanvas(props: GraphCanvasProps) {
                         onSelectNode={handleTreeRowSelect}
                         onFocusNode={selectTreeNode}
                         onShowWhole={handleTraceShowWhole}
-                        focusTargetIds={focusTargetIds ?? NO_FOCUS_TARGETS}
+                        focusTargets={focusTargets ?? NO_FOCUS_TARGETS}
                         onFocusTargets={setFocusTargets}
                         onStageIds={isFocusPaths ? trace.tracedNodeIds : null}
                         editCounts={traceEditCounts}

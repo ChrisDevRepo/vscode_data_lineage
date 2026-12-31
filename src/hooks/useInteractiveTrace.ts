@@ -3,7 +3,7 @@ import Graph from 'graphology';
 import type { Node as FlowNode, Edge as FlowEdge } from '@xyflow/react';
 import { TraceState, ExtensionConfig, DEFAULT_CONFIG, AnalysisType, DatabaseModel, type CustomNodeData } from '../engine/types';
 import { applyTraceToFlow, buildGraphologyGraph } from '../engine/graphBuilder';
-import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, unionConnectingPaths } from '../engine/traceScope';
+import { buildTraceScopeGraph, buildVisibleTraceScope, canPruneTraceNode, isEditableTraceMode, traceRemovalSides, type TraceRouteTarget, unionConnectingPaths } from '../engine/traceScope';
 import { useHostDiagnostics } from './useHostDiagnostics';
 import { directNeighborIds } from '../engine/graphGuards';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../engine/shared/lineageTrace';
@@ -46,16 +46,16 @@ interface UseInteractiveTraceReturn {
   /** Node count a trace from the current origin at these depths would render; BFS, no layout. */
   estimateTraceSize: (upstreamLevels: number, downstreamLevels: number) => number;
   /**
-   * Shows only the origin→target routes for `targetIds`, against the pre-focus scope; an empty list
+   * Shows only the origin→target routes for `targets`, against the pre-focus scope; an empty list
    * restores it. Returns false and leaves the scope untouched when a route is unreachable.
    */
-  setFocusTargets: (targetIds: string[]) => boolean;
+  setFocusTargets: (targets: readonly TraceRouteTarget[]) => boolean;
   /** Restores the scope stashed by the last focus, or ends the trace when nothing was stashed. */
   exitFocusPaths: () => void;
   /** Whether a tree focus narrowing is on stage. */
   isFocusPaths: boolean;
   /** Targets whose routes the focus shows; empty outside a focus. */
-  focusTargetIds: readonly string[];
+  focusTargets: readonly TraceRouteTarget[];
   /** The pre-focus trace while a focus is shown, else the trace itself; the navigator lists it. */
   navigatorTrace: TraceState;
   /** Drops manual add/prune edits, restoring the starting scope while staying in the trace. */
@@ -72,7 +72,7 @@ interface UseInteractiveTraceReturn {
   fullGraph: Graph | null;
 }
 
-const NO_TARGETS: readonly string[] = [];
+const NO_TARGETS: readonly TraceRouteTarget[] = [];
 
 const createInitialTrace = (config: ExtensionConfig): TraceState => ({
   mode: 'none',
@@ -127,7 +127,7 @@ export function useInteractiveTrace(
   const { webLog, notifyUser, graphDiagnostics } = useHostDiagnostics();
   const [trace, setTrace] = useState<TraceState>(() => createInitialTrace(config));
   const [useFullModel, setUseFullModel] = useState(false);
-  const [focus, setFocus] = useState<{ previous: TraceState; targetIds: readonly string[] } | null>(null);
+  const [focus, setFocus] = useState<{ previous: TraceState; targets: readonly TraceRouteTarget[] } | null>(null);
 
   const fullGraph = useMemo(() => model ? buildGraphologyGraph(model, graphDiagnostics) : null, [model, graphDiagnostics]);
   const growsOnFullModel = useFullModel || !!trace.autoPromoted;
@@ -399,20 +399,20 @@ export function useInteractiveTrace(
    * any route is unreachable the scope is untouched. Routes resolve against the pre-focus scope, so
    * a target hidden by the current focus can be added.
    */
-  const setFocusTargets = useCallback((targetIds: string[]): boolean => {
+  const setFocusTargets = useCallback((targets: readonly TraceRouteTarget[]): boolean => {
     const base = focus?.previous ?? trace;
-    if (targetIds.length === 0) {
+    if (targets.length === 0) {
       if (focus) exitFocusPaths();
       return true;
     }
     if (!base.selectedNodeId || !isEditableTraceMode(base.mode) || !focusBaseGraph) return false;
-    const union = unionConnectingPaths(focusBaseGraph, base.selectedNodeId, targetIds);
+    const union = unionConnectingPaths(focusBaseGraph, base.selectedNodeId, targets);
     if (!union) {
       webLog('Filter', 'debug', `Focus paths skipped — a route is unreachable`);
       return false;
     }
-    webLog('Filter', 'debug', `Focus paths: "${base.selectedNodeId}" → ${targetIds.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`);
-    setFocus({ previous: base, targetIds });
+    webLog('Filter', 'debug', `Focus paths: "${base.selectedNodeId}" → ${targets.length} targets, ${union.nodeIds.size} nodes, ${union.edgeIds.size} edges`);
+    setFocus({ previous: base, targets });
     setTrace(createTrace(config, {
       mode: 'path-applied',
       selectedNodeId: base.selectedNodeId,
@@ -457,5 +457,5 @@ export function useInteractiveTrace(
 
   const addTraceNeighbor = useCallback((nodeId: string) => addTraceNeighbors([nodeId]), [addTraceNeighbors]);
 
-  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel: pruneTraceNodes, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargetIds: focus?.targetIds ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph };
+  return { trace, tracedNodes, tracedEdges, traceGraph, startTraceConfig, startTraceImmediate, applyTrace, startPathFinding, applyPath, applyAnalysisSubset, endTrace, useFullModel, toggleUseFullModel, filteredOutCount, addTraceNeighbor, pruneTraceNode, pruneTraceLevel: pruneTraceNodes, estimateTraceSize, setFocusTargets, exitFocusPaths, isFocusPaths: focus !== null, focusTargets: focus?.targets ?? NO_TARGETS, navigatorTrace: focus?.previous ?? trace, resetTraceToStart, addTraceNeighbors, growableTraceNodeIds, traceScopeGraph, fullGraph };
 }

@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Tree, type NodeApi, type NodeRendererProps, type TreeApi } from 'react-arborist';
+import type { TraceRouteTarget } from '../engine/traceScope';
 import type { TraceTree, TraceTreeGroup, TraceTreeLevel, TraceTreeSide } from '../engine/traceTree';
 import type { ObjectType } from '../engine/types';
 import { TYPE_COLORS } from '../utils/schemaColors';
@@ -41,15 +42,15 @@ export interface TraceTreePanelProps {
   /** Canvas selection, mirrored as the active row. */
   selectedNodeId: string | null;
   /** Row activation; the canvas owns selection and route lighting. */
-  onSelectNode: (id: string) => void;
+  onSelectNode: (id: string, side: TraceTreeSide) => void;
   /** Keyboard focus of a leaf. Selects it; does not run the click's route camera. */
   onFocusNode: (id: string) => void;
   /** Starting-point activation: clears the selection and frames every node on stage. */
   onShowWhole: () => void;
   /** Checked route targets; owned by the trace. */
-  focusTargetIds: readonly string[];
+  focusTargets: readonly TraceRouteTarget[];
   /** Shows only the routes to `targets` (empty restores); false when a route is unreachable. */
-  onFocusTargets: (ids: string[]) => boolean;
+  onFocusTargets: (targets: readonly TraceRouteTarget[]) => boolean;
   /** Nodes on the canvas while routes are shown; null when the full trace is on stage. */
   onStageIds: ReadonlySet<string> | null;
   /** Manual scope edits since the trace started. */
@@ -96,7 +97,7 @@ interface PanelRow {
 
 interface PanelContext {
   checkedIds: ReadonlySet<string>;
-  onToggleCheck: (id: string) => void;
+  onToggleCheck: (target: TraceRouteTarget) => void;
   onStageIds: ReadonlySet<string> | null;
   onGrowLevel: (candidateIds: string[]) => void;
   onShrinkLevel: TraceTreePanelProps['onShrinkLevel'];
@@ -209,8 +210,10 @@ function SideRow({ row }: { row: PanelRow }) {
 function LeafRow({ row }: { row: PanelRow }) {
   const { checkedIds, onToggleCheck } = useContext(PanelRowContext);
   const nodeId = row.nodeId!;
-  const routable = row.side !== 'connected';
-  const checked = checkedIds.has(nodeId);
+  const side = row.side;
+  const routable = side === 'up' || side === 'down';
+  const checked = checkedIds.has(row.id);
+  const toggleRoute = () => { if (routable) onToggleCheck({ nodeId, side }); };
   return (
     <>
       <Tooltip content={!routable ? 'No route from the starting point' : checked ? 'Remove this route' : 'Add the route to this node (⌘/Ctrl+click)'}>
@@ -219,7 +222,7 @@ function LeafRow({ row }: { row: PanelRow }) {
           aria-label={`Show route to ${row.name}`}
           disabled={!routable}
           checked={checked}
-          onChange={() => onToggleCheck(nodeId)}
+          onChange={toggleRoute}
           onClick={(event) => event.stopPropagation()}
           className="w-3.5 h-3.5 rounded-sm cursor-pointer ln-checkbox"
         />
@@ -229,7 +232,7 @@ function LeafRow({ row }: { row: PanelRow }) {
         onClickCapture={(event) => {
           if (!routable || !(event.metaKey || event.ctrlKey)) return;
           event.stopPropagation();
-          onToggleCheck(nodeId);
+          toggleRoute();
         }}
       >
         <span className="ln-tree-type" aria-hidden="true">{row.typeIcon}</span>
@@ -352,7 +355,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
   onSelectNode,
   onFocusNode,
   onShowWhole,
-  focusTargetIds,
+  focusTargets,
   onFocusTargets,
   onStageIds,
   editCounts,
@@ -431,12 +434,14 @@ export const TraceTreePanel = memo(function TraceTreePanel({
     refreshVisibleRows();
   }, [data, refreshVisibleRows, collapsed]);
 
-  const checkedIds = useMemo(() => new Set(focusTargetIds), [focusTargetIds]);
+  const checkedIds = useMemo(() => new Set(focusTargets.map(({ side, nodeId }) => `${side}:${nodeId}`)), [focusTargets]);
 
-  const toggleCheck = useCallback((id: string) => {
-    const next = checkedIds.has(id) ? focusTargetIds.filter((target) => target !== id) : [...focusTargetIds, id];
+  const toggleCheck = useCallback((target: TraceRouteTarget) => {
+    const next = checkedIds.has(`${target.side}:${target.nodeId}`)
+      ? focusTargets.filter(t => t.nodeId !== target.nodeId || t.side !== target.side)
+      : [...focusTargets, target];
     setRouteRefused(!onFocusTargets(next));
-  }, [checkedIds, focusTargetIds, onFocusTargets]);
+  }, [checkedIds, focusTargets, onFocusTargets]);
 
   const rowContext = useMemo<PanelContext>(
     () => ({
@@ -499,7 +504,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
   }, [data]);
 
   const activateRow = useCallback((node: NodeApi<PanelRow>) => {
-    if (node.data.nodeId) onSelectNode(node.data.nodeId);
+    if (node.data.nodeId && node.data.side) onSelectNode(node.data.nodeId, node.data.side);
     else if (node.data.kind !== 'side') {
       openDecisions.current.add(node.id);
       node.toggle();
@@ -534,7 +539,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
     );
   }
 
-  const routeCount = focusTargetIds.length;
+  const routeCount = focusTargets.length;
   const edited = editCounts.added + editCounts.trimmed > 0;
   const editSummary = [
     editCounts.trimmed > 0 ? `${editCounts.trimmed} trimmed` : null,
@@ -625,7 +630,7 @@ export const TraceTreePanel = memo(function TraceTreePanel({
                     setFindIndex((index) => (index + matches.length - 1) % matches.length);
                   } else if (event.key === 'Enter' && currentMatch) {
                     event.preventDefault();
-                    if (currentMatch.nodeId) onSelectNode(currentMatch.nodeId);
+                    if (currentMatch.nodeId && currentMatch.side) onSelectNode(currentMatch.nodeId, currentMatch.side);
                   } else if (event.key === 'Escape') {
                     event.stopPropagation();
                     closeFind();

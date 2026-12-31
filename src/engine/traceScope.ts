@@ -99,25 +99,34 @@ export function buildTraceScopeGraph(model: DatabaseModel, nodeIds: ReadonlySet<
   return buildGraphologyGraph(restrictToNodes(model, nodeIds));
 }
 
+/** A selectable route in the trace navigator. Reciprocal objects have a route on each side. */
+export interface TraceRouteTarget {
+  nodeId: string;
+  side: 'up' | 'down';
+}
+
 /**
  * Unions the origin↔target paths for a route set: nodes on some directed path (both branches of a
  * diamond kept, cycles through an endpoint excluded). Returns null if the origin is unknown or any
  * target is unreachable; all-or-nothing.
  *
- * @param targetIds - Route end node ids; the origin itself is skipped.
+ * @param targets - A tree target fixes the route direction. An unqualified ID tries both directions.
  */
 export function unionConnectingPaths(
   graph: Graph,
   originId: string,
-  targetIds: ReadonlyArray<string>,
+  targets: ReadonlyArray<string | TraceRouteTarget>,
 ): { nodeIds: Set<string>; edgeIds: Set<string> } | null {
   if (!graph.hasNode(originId)) return null;
   const nodeIds = new Set<string>([originId]);
   const edgeIds = new Set<string>();
-  for (const targetId of targetIds) {
+  for (const target of targets) {
+    const targetId = typeof target === 'string' ? target : target.nodeId;
     if (targetId === originId) continue;
     if (!graph.hasNode(targetId)) return null;
-    const route = pathsBetween(graph, originId, targetId) ?? pathsBetween(graph, targetId, originId);
+    const side = typeof target === 'string' ? undefined : target.side;
+    let route = side === 'up' ? pathsBetween(graph, targetId, originId) : pathsBetween(graph, originId, targetId);
+    if (!route && !side) route = pathsBetween(graph, targetId, originId);
     if (!route) return null;
     for (const id of route.nodeIds) nodeIds.add(id);
     for (const id of route.edgeIds) edgeIds.add(id);

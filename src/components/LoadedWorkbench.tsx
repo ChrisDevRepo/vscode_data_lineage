@@ -331,7 +331,7 @@ export function GraphWorkbench({
     setFocusTargets,
     exitFocusPaths,
     isFocusPaths,
-    focusTargetIds,
+    focusTargets,
     navigatorTrace,
     resetTraceToStart,
     addTraceNeighbors,
@@ -1804,7 +1804,7 @@ export function GraphWorkbench({
         setFocusTargets={setFocusTargets}
         exitFocusPaths={exitFocusPaths}
         isFocusPaths={isFocusPaths}
-        focusTargetIds={focusTargetIds}
+        focusTargets={focusTargets}
         navigatorTrace={navigatorTrace}
         onResetTrace={resetTraceToStart}
         onAddTraceNeighbors={addTraceNeighbors}

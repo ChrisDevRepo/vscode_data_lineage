@@ -211,6 +211,19 @@ describe("Trace Scope Safety Tests", () => {
   expect(check.cutNodeIds).toEqual([]);
 });
 
+it('uses the selected trace side for a reciprocal target and for their union', () => {
+  const graph = makeGraph(['O', 'U', 'T'].map(id => ({ id })), [['T', 'U'], ['U', 'O'], ['O', 'T']]);
+  const up = { nodeId: 'T', side: 'up' } as const;
+  const down = { nodeId: 'T', side: 'down' } as const;
+  expect(unionConnectingPaths(graph, 'O', [up])?.edgeIds).toEqual(new Set(['T→U', 'U→O']));
+  expect(unionConnectingPaths(graph, 'O', [down])?.edgeIds).toEqual(new Set(['O→T']));
+  expect(unionConnectingPaths(graph, 'O', [up, down])?.edgeIds).toEqual(new Set(['T→U', 'U→O', 'O→T']));
+  expect(unionConnectingPaths(graph, 'T', [{ nodeId: 'U', side: 'up' }])?.edgeIds)
+    .toEqual(new Set(['U→O', 'O→T']));
+  graph.dropEdge('O→T');
+  expect(unionConnectingPaths(graph, 'O', [down])).toBeNull();
+});
+
   it("union: origin-anchored legs merge, origin target skipped", () => {
   const g = makeGraph(
     [{ id: 'O' }, { id: 'A' }, { id: 'B' }, { id: 'C' }],
