@@ -16,6 +16,8 @@ export type CatalogColumn = Pick<ColumnDef, 'name' | 'type'>;
 export interface SqlCatalog {
   resolveFile(source: string, path: string): string;
   localFunction(parts: readonly string[]): boolean;
+  /** Whether the body of a loaded function reads a table, which a change through it can reach. */
+  readsTable(parts: readonly string[]): boolean;
   targetSchema(name: string): string;
   /** The columns of a loaded table or view in their order. */
   columns(parts: readonly string[]): readonly CatalogColumn[] | undefined;
@@ -483,7 +485,7 @@ export class SqlResolver {
     // Where only variables change, the server takes the first table, or a function that reads one.
     if (member?.query && written === VARIABLE) {
       const tables = this.tablesBehind([member]);
-      return (tables.find(({ call }) => !call) ?? tables[0])?.parts;
+      return (tables.find(({ call, parts }) => !call || this.catalog?.readsTable(parts!)) ?? tables[0])?.parts;
     }
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (byAlias ? undefined : 0);

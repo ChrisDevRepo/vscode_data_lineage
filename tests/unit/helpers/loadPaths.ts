@@ -19,7 +19,7 @@ const columnOf = (column: string) => ({ name: column.split(':')[0], type: column
 
 /** A catalog for `readSql` that knows only the columns of tables. */
 export const catalogOf = (columns: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
-  resolveFile: (_, path) => path, localFunction: () => false, targetSchema: () => 'dbo', columns: parts => columns(parts)?.map(columnOf),
+  resolveFile: (_, path) => path, localFunction: () => false, readsTable: () => false, targetSchema: () => 'dbo', columns: parts => columns(parts)?.map(columnOf),
 });
 
 export interface Source {
@@ -52,10 +52,12 @@ const targetOf = ([, to, database, server]: Listed) => {
   const prefix = server ? [server, database] : database ? [database] : [];
   return prefix.map(part => `${part ? quote(part) : ''}.`).join('') + fullNameOf(to);
 };
-const KEYWORD = { view: 'VIEW', procedure: 'PROCEDURE' } as const;
-const moduleText = ({ name, type, sql }: SourceObject) =>
-  (type === 'view' || type === 'procedure') && sql !== undefined
-    ? `CREATE ${KEYWORD[type]} ${fullNameOf(name)}\nAS\n${sql}` : undefined;
+const HEADER = { view: ['VIEW', 'AS'], procedure: ['PROCEDURE', 'AS'], function: ['FUNCTION', '()'] } as const;
+const moduleText = ({ name, type, sql }: SourceObject) => {
+  if (sql === undefined || !type || !(type in HEADER)) return;
+  const [keyword, behind] = HEADER[type as keyof typeof HEADER];
+  return `CREATE ${keyword} ${fullNameOf(name)}\n${behind}\n${sql}`;
+};
 
 function viaModel({ objects, unloaded = [], database, caseSensitive, listed = [] }: Source): DatabaseModel {
   const extracted = (object: SourceObject) => ({

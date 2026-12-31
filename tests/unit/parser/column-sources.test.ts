@@ -16,7 +16,8 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.D', columns: ['did', 'dbo:xml'] }, { name: 'dbo.H', columns: ['hid', 'dbo:hierarchyid'] },
   { name: 'dbo.Ck', columns: ['ckid', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
   { name: 'dbo.nodes', type: 'function', columns: ['c'] },
-  { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
+  { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'], sql: 'RETURNS TABLE AS RETURN SELECT uid AS f, k AS fc FROM dbo.U' },
+  { name: 'dbo.Fr', type: 'function', columns: ['n'], sql: 'RETURNS TABLE AS RETURN SELECT value AS n FROM GENERATE_SERIES(1, 9)' },
 ];
 
 /** `t < s u`: the procedure changes T and reads S and U. */
@@ -428,7 +429,10 @@ describe('a MERGE that only deletes takes the rows of the first table, a named c
     ['SELECT s.* FROM dbo.U u CROSS JOIN dbo.S s', 'THEN DELETE', 'u'], ['SELECT s.* FROM dbo.S s CROSS JOIN dbo.U u', 'THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'THEN DELETE', 'u'], ['SELECT s.sid FROM (SELECT * FROM dbo.U) u JOIN dbo.S s ON u.uid = s.sid', 'THEN DELETE', 'u'],
     ['SELECT s.sid FROM (VALUES (1)) v (x) CROSS JOIN dbo.S s', 'THEN DELETE', 's'],
-    ['SELECT s.sid FROM GENERATE_SERIES(1, 1) g, dbo.S s', 'THEN DELETE', 's'],
+    ['SELECT s.sid FROM GENERATE_SERIES(1, 1) g, dbo.S s', 'THEN DELETE', 's'], ['SELECT s.sid FROM dbo.S s, dbo.Ft(1) f', 'THEN DELETE', 's'],
+    // A function that reads a table is changed like a view, one that only makes rows is not.
+    ['SELECT s.sid FROM dbo.Ft(1) f, dbo.S s', 'THEN DELETE', 'ft'], ['SELECT s.sid FROM (SELECT * FROM dbo.Ft(1)) f, dbo.S s', 'THEN DELETE', 'ft'],
+    ['SELECT s.sid FROM dbo.Fr(1) f, dbo.S s', 'THEN DELETE', 's'],
     ['SELECT s.sid FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) f, dbo.S s', 'THEN DELETE', 's'],
     ['SELECT s.sid FROM CHANGETABLE(CHANGES dbo.Ck, 0) f, dbo.S s', 'THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN UPDATE SET sid = 9 WHEN MATCHED THEN DELETE', 's'],

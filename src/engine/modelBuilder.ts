@@ -442,6 +442,10 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         ? ctx.types.get(ownObject(parts, node, ctx)!) === 'function'
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
+      readsTable: parts => {
+        const text = ctx.nodes.get(ownObject(parts, node, ctx)!)?.bodyScript;
+        return text !== undefined && parseSqlBody(ctx.parseRules, text, '', ctx.identifierCaseSensitive).names.some(({ use }) => use === 'read');
+      },
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
       columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
