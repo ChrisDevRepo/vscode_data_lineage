@@ -474,20 +474,22 @@ export class ChatController {
     } finally {
       this.flushText(turn);
       if (sink.terminalStatus === 'error' && this.ownsTurn(turn)) {
-        // The log line carries the stop fields and model entry. The shown message can name catalog
-        // objects, so it and the sanitized cause chain go to debug only.
+        // The log line carries the stop fields, the error text and the model entry. The shown
+        // message can name catalog objects, so it and the sanitized cause chain go to debug only.
         const pointer = sink.diagnostics?.pointer;
+        // Without a stop the turn never reached the model, so no sender is named.
         const toastMessage = stop
-          ? describeTurnStopToast(stop, entry?.name ?? '', pointer)
-          : failure instanceof ModelPortError
-            ? `Data Lineage: ${failure.message.replace(/\.$/, '')}${pointer ? ` — ${pointer}` : ''}.`
-            : `Data Lineage internal error (${failure instanceof Error ? failure.name : 'Error'})${pointer ? ` — ${pointer}` : ''}.`;
-        createNotices(this.deps.failedTurnToast === false ? undefined : this.deps.notifier).notifyError(
-          turnLogger,
-          `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`,
-          toastMessage,
-          failure,
-        );
+          ? describeTurnStopToast(stop, pointer)
+          : `${failure instanceof ModelPortError ? 'Data Lineage: The model request could not start' : 'Data Lineage internal error'}${pointer ? ` — ${pointer}` : ''}.`;
+        const notifier = this.deps.failedTurnToast === false ? undefined : this.deps.notifier;
+        const line = `Chat turn failed${stop ? ` ${turnStopLogFields(stop)}` : ''}${entry ? ` model=${entry.id}` : ''}`;
+        // A failure the port wrote on its error line repeats here at debug only.
+        if (stop?.logged) {
+          turnLogger.debug(line);
+          notifier?.error(toastMessage);
+        } else {
+          createNotices(notifier).notifyError(turnLogger, line, toastMessage, failure);
+        }
         if (shown) turnLogger.debug(`Chat turn failed — userMessage="${sanitizeForLog(shown)}"`);
         if (stop?.diagnostic) turnLogger.debug(`Chat turn failed — ${formatProviderErrorDiagnostic(stop.diagnostic)}`);
       }

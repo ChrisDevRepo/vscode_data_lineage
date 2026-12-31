@@ -920,7 +920,10 @@ export function buildAgentGraph(
     if (res.stop === 'cancelled') return { outcome: 'cancelled', toolAttempt: null, phase: 'done' };
     const nextAttempt = recordAttempt(priorAttempt, res, 'gate_refine', refineStartedAt, plan.input.stepEndingTools);
     if (res.stop === 'error') {
-      deps.logger?.warn(`Scope refinement failed — ${turnStopLogFields(res.turnStop)}, proposal kept pending`);
+      // A failure the port wrote on its error line warns here without the text.
+      const line = (stop: TurnStop) => `Scope refinement failed — ${turnStopLogFields(stop)}, proposal kept pending`;
+      if (res.turnStop.logged) deps.logger?.warn(line({ ...res.turnStop, diagnostic: undefined }));
+      else deps.logger?.error(line(res.turnStop), undefined);
       return keepPendingGate(res.turnStop);
     }
     if (res.stop === 'gate') {

@@ -23,8 +23,6 @@ const LOG_CALL = /\.(?:debug|info|warn|error|trace|log)\(|\b(?:log|debugLog|debu
  */
 const ALLOWLIST = [
   { file: 'src/ai/agent/graph.ts', symbol: "const display = truncAtWordBoundary(committedFinding.value.summary.replace(/\\s+/g, ' ').trim(), 135);", reason: 'chat-preview-display-exception: display only, complete summary stays in memory and model context' },
-  { file: 'src/ai/support/text.ts', symbol: 'PROVIDER_ERROR_MAX', reason: 'provider error shown with visible "…", full text in the log' },
-  { file: 'src/ai/support/text.ts', symbol: 'slice(0, max - 1)', reason: 'trunc definition; call sites are policed here' },
   { file: 'src/ai/sm/smBase.ts', symbol: 'const excludeNodeIdsLine', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/tools/toolProvider.ts', symbol: 'const preview = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },
   { file: 'src/ai/tools/toolProvider.ts', symbol: 'const inputJson = trunc(', reason: 'log-only: value reaches a log line, trace or debug dump, never a user or model surface' },

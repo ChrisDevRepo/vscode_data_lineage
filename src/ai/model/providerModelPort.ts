@@ -186,7 +186,7 @@ export interface ProviderChat {
   /** Extracts a viewer-facing reason while the SDK exception remains the diagnostic cause. */
   readonly errorMessage?: (error: unknown) => string | undefined;
   /** Throws the {@link ModelPortError} of a chunk that ends generation as a provider failure. */
-  check?(chunk: AIMessageChunk): void;
+  check?(chunk: AIMessageChunk, apiKey?: string): void;
   /** Validates the protocol's terminal status after a streamed reply's chunks have joined. */
   finishStream?(message: AIMessageChunk): void;
 }
@@ -540,7 +540,7 @@ export class ProviderModelPort implements ModelPort {
         // line. A complete message is the whole reply: joining it would merge its calls that share
         // an ID.
         message = calls ? chunk : message.concat(chunk);
-        this.chat.check?.(chunk);
+        this.chat.check?.(chunk, this.chat.apiKey);
         const delta = chunk.text;
         if (delta) onTextDelta?.(delta);
       }
@@ -618,6 +618,7 @@ export class ProviderModelPort implements ModelPort {
           || this.chat.strictSchemaRefused?.(failure.message));
       if (!cancelled && !refused) {
         this.options.logger?.error(providerErrorLine(this.identity.vendor, failure, this.identity.id, this.chat.apiKey), undefined);
+        failure.logged = this.options.logger !== undefined;
         const finish = message.response_metadata.finish_reason;
         this.options.logger?.debug(
           `usage phase=${phase ?? 'unknown'} outcome=failed call=${generation} code=${failure.code}`

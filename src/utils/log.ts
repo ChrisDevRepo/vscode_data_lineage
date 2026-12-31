@@ -75,8 +75,8 @@ export class Logger {
    */
   warn(msg: string): void { this.ch.warn(this.line(msg)); }
   /**
-   * Logs the failed operation at error level (operation, error class, code) and the message and
-   * stack on a companion debug line.
+   * Logs the failed operation at error level (operation, error class, code, message) and the stack
+   * on a companion debug line.
    *
    * @param op - Operation label of the error line.
    */
@@ -143,12 +143,12 @@ export function trunc(val: string | unknown[], max: number): string {
 }
 
 /**
- * One line for the Output Channel: whitespace and control characters collapse to spaces.
+ * One line for the Output Channel: whitespace, control and bidirectional characters become spaces.
  * Backslashes are left alone, so `C:\new\temp` stays as written.
  */
 export function sanitizeForLog(s: string): string {
   return s
-    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -160,9 +160,9 @@ function identifierOrUndefined(value: unknown): string | undefined {
 }
 
 /**
- * The **error** line carries only operation, error class and code (`FAILED: op — Class code=X`),
- * never message or location. Message, stack and `diagnostic` go to a debug line. A plain
- * `{ code, number? }` object logs only `code=X number=N`.
+ * The **error** line carries operation, error class, code and the whole message with secrets
+ * removed (`FAILED: op — Class code=X: message`). Stack and `diagnostic` go to a debug line. A
+ * plain `{ code, number?, message? }` object states `code=X number=N` and its message.
  */
 function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown, tag = ''): void {
   const operation = normalizeLogMessage(op);
@@ -171,7 +171,9 @@ function logError(ch: LogChannel, cat: LogCategory, op: string, err: unknown, ta
   const number = (err as { number?: unknown } | null | undefined)?.number;
   const tail = [err instanceof Error ? identifierOrUndefined(err.name) ?? 'Error' : err === undefined || detail ? '' : 'NonError', code ? `code=${code}` : '', typeof number === 'number' ? `number=${number}` : '']
     .filter(Boolean).join(' ');
-  ch.error(`[${cat}] FAILED: ${operation}${tail ? ` — ${tail}` : ''}${tag}`);
+  const message = (err as { message?: unknown } | null | undefined)?.message ?? (detail ? undefined : err);
+  const text = message === undefined ? '' : normalizeLogMessage(String(message));
+  ch.error(`[${cat}] FAILED: ${operation}${tail ? ` — ${tail}` : ''}${text ? `: ${text}` : ''}${tag}`);
   if (detail || err === undefined) return;
 
   const diagnostic = (err as { diagnostic?: unknown } | null)?.diagnostic;

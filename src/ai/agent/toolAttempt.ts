@@ -253,7 +253,7 @@ interface ToolGenerationAttemptInput {
   readonly stepEndingTools: ReadonlySet<string>;
   /** Phase hook that observes each canonical dispatch result. */
   readonly onToolResult?: (toolName: string, input: unknown, isError: boolean, rejection: ToolRejection | null) => void;
-  /** Unexpected dispatch errors: secret-safe debug lines; at error, the tool and class only. */
+  /** Unexpected dispatch errors: at error, the tool and the error's text, secrets removed. */
   readonly logger?: Logger;
   /** See {@link ToolAttemptExecutionOptions.traceSyntheticRejection}. */
   readonly traceSyntheticRejection?: SyntheticRejectionTrace;
@@ -671,7 +671,7 @@ async function dispatchRegistryTool(
       return toolResult(makeRejection({ fault: { code: REJECTION_CODES.noProjectLoaded } }));
     }
     const diagnostic = sanitizeProviderErrorDiagnostic(error, input.phase);
-    input.logger?.error(`tool-execution-error source=dispatcher tool=${call.toolName} class=${diagnostic.name}`, undefined);
+    input.logger?.error(`tool-execution-error source=dispatcher tool=${call.toolName}`, error);
     input.logger?.debug(`tool-execution-error source=dispatcher tool=${call.toolName} callId=${safeCallId(call.callId)} ${formatProviderErrorDiagnostic(diagnostic)}`);
     return toolResult(makeRejection({ fault: { code: REJECTION_CODES.toolExecutionError } }));
   }

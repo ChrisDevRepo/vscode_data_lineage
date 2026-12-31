@@ -79,8 +79,7 @@ export function postValidated<S extends z.ZodTypeAny>(
   const parsed = schema.safeParse(msg);
   if (!parsed.success) {
     const type = (msg as { type?: string }).type ?? '?';
-    // The reason goes in the operation: the error line carries no message, and the toast points
-    // here.
+    // The toast points at this line, so the reason is part of it.
     const issues = parsed.error.issues.map(({ path, code }) => `${path.join('.') || '(root)'}:${code}`);
     const operation = `${label}(${type}) — dropped, failed validation issues=${issues.join(', ')}`;
     if (!onDrop) {
@@ -227,7 +226,7 @@ export interface HandlerPorts {
       hooks: {
         retry?: (patch?: Partial<StoredConnectionInfo>) => Promise<void> | void;
         grant?: string;
-        /** Names the query in the log, which then leaves out the text of a numbered failure. */
+        /** Names the query on the error line of a numbered failure. */
         queryOperation?: string;
       },
     ): { message: string; transient: boolean } | undefined;

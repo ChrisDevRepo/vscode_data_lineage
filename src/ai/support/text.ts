@@ -7,15 +7,13 @@ import { isRecord } from '../../utils/isRecord';
 import { redactSecrets } from '../../utils/redact';
 import { safeIdentifier } from './logIdentifier';
 
-/** Caps provider error text so a response body is never dumped into a sink. */
-const PROVIDER_ERROR_MAX = 300;
 const PROVIDER_ERROR_CAUSE_DEPTH = 3;
 
 /** Sanitized allowlisted fields retained from one provider exception or nested cause. */
 export interface ProviderErrorCauseDiagnostic {
   /** Sanitized exception name, reduced to diagnostic-safe characters. */
   readonly name: string;
-  /** Redacted, length-capped error message. */
+  /** Redacted error message, never cut. */
   readonly message: string;
   /** Connection-level or provider code when one survives sanitization (e.g. `ECONNRESET`). */
   readonly code?: string;
@@ -69,11 +67,6 @@ export function codeSpan(value: string, { escapePipe = false }: { escapePipe?: b
   return `${fence}${pad}${escapePipe ? cell() : value}${pad}${fence}`;
 }
 
-/** Truncates `text` to `max` characters (default 60, inclusive) with a trailing `…`. */
-function trunc(text: string, max = 60): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 /**
  * Shortens a status preview at a clause or word boundary; `max` includes the trailing `...`. An
  * unbroken token that cannot fit is dropped, not split. Stored findings are untouched.
@@ -99,32 +92,35 @@ export function escapeDelimitedJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
 }
 
-/** Replaces exact matches of an active secret (raw and URL-encoded) before pattern redaction. */
+/**
+ * Replaces exact matches of an active secret (raw and URL-encoded), also where line breaks, real or
+ * written as `\n` / `\r`, split one, before pattern redaction.
+ */
 export function maskSecretLiteral(text: string, secret?: string): string {
   const trimmed = secret?.trim();
   if (!trimmed) return text;
-  const encoded = encodeURIComponent(trimmed);
-  const masked = text.replaceAll(trimmed, '[token removed]');
-  return encoded !== trimmed ? masked.replaceAll(encoded, '[token removed]') : masked;
+  return [trimmed, encodeURIComponent(trimmed)].reduce((masked, form) => masked.replace(
+    new RegExp(Array.from(form, (char) => char.replace(/[\\^$.*+?()[\]{}|]/, '\\$&')).join(String.raw`(?:(?:[\r\n]|\\[rn])(?:\s|\\[rn])*)?`), 'g'),
+    '[token removed]',
+  ), text);
 }
 
 /**
- * Redacts likely secrets from a provider error before a log, webview or telemetry sink. A
- * `401`/`403` body can echo the key, so {@link maskSecretLiteral} and {@link redactSecrets} run
- * first and over-redaction is acceptable.
+ * Redacts likely secrets from a provider error before a log, webview or telemetry sink, and puts
+ * it on one line; the text is never cut. A `401`/`403` body can echo the key, so
+ * {@link maskSecretLiteral} and {@link redactSecrets} run first and over-redaction is acceptable.
  */
 export function sanitizeProviderError(message: string, secret?: string): string {
-  const redacted = redactSecrets(maskSecretLiteral(message, secret))
+  return redactSecrets(maskSecretLiteral(message, secret))
     .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '‹redacted›')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '‹redacted-url›')
+    .replace(/\b[a-z][a-z0-9+.-]{0,63}:\/\/[^\s"'<>]+/gi, '‹redacted-url›')
     .replace(/\b(endpoint|uri|url|base[_-]?url)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1=‹redacted›')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  return trunc(redacted, PROVIDER_ERROR_MAX);
 }
 
-/** Retains only bounded, sanitized provider-error fields, at most three nested causes deep. */
+/** Retains only sanitized provider-error fields, at most three nested causes deep. */
 export function sanitizeProviderErrorDiagnostic(
   error: unknown,
   phase: string,
@@ -243,6 +239,8 @@ export interface TurnStop {
   readonly detail?: string;
   /** Sanitized error chain; its message is quoted verbatim for an external source. */
   readonly diagnostic?: ProviderErrorDiagnostic;
+  /** The model port already wrote the failure on an error line. */
+  readonly logged?: boolean;
 }
 
 /** Codes carried by an error's causes: the provider's or transport's own, not the port's. */
@@ -274,15 +272,14 @@ function quotedExternalMessage(stop: TurnStop): string | undefined {
   return external && `"${escapeMarkdownText(external.message)}"`;
 }
 
-/** Fields of a turn stop for its log line. The sanitized diagnostic stays out (debug only). */
+/** Fields of a turn stop for its log line, with the whole sanitized error message. */
 export function turnStopLogFields(stop: TurnStop): string {
-  const external = externalDiagnostic(stop);
   const causes = stop.diagnostic ? causeCodes(stop.diagnostic) : [];
   const name = stop.diagnostic?.name;
   const cls = stop.source === 'internal' && name !== undefined && name !== stop.code ? ` class=${name}` : '';
   const paths = (stop.issuePaths ?? []).slice(0, 16).map((path) => safeDiagnosticToken(path, 'path'));
   return `source=${stop.source}${cls} code=${stop.code}`
-    + `${causes.length ? ` cause=${causes.join(',')}` : ''}${external ? ` message="${external.message}"` : ''}`
+    + `${causes.length ? ` cause=${causes.join(',')}` : ''}${stop.diagnostic ? ` message="${stop.diagnostic.message}"` : ''}`
     + `${stop.phase ? ` phase=${safeDiagnosticToken(stop.phase, 'unknown')}` : ''}`
     + `${stop.tool ? ` tool=${safeDiagnosticToken(stop.tool, 'unknown')}` : ''}${paths.length ? ` field=${paths.join(',')}` : ''}`;
 }
@@ -307,25 +304,13 @@ export function describeTurnStop(stop: TurnStop, modelName: string, diagnosticsL
 }
 
 /**
- * Builds the plain-text notification toast for a turn-ending error: the error category, sender or
- * code, and original message (for external sources) up front, followed by the diagnostics pointer
- * for full logs. Internal stops never leak raw exception text.
+ * The plain-text error toast of a turn: what failed and where the details are. The error text and
+ * codes go to the chat line and the log.
  */
-export function describeTurnStopToast(stop: TurnStop, modelName: string, diagnosticsPointer?: string): string {
+export function describeTurnStopToast(stop: Pick<TurnStop, 'source'>, diagnosticsPointer?: string): string {
   const { label } = STOP_LINE[stop.source];
-  const external = externalDiagnostic(stop);
-  const cause = external && stop.diagnostic ? causeCodes(stop.diagnostic) : [];
-  const codes = cause.length ? cause : [stop.code];
-  const sender = stop.source === 'provider'
-    ? [modelName, ...codes].filter(Boolean)
-    : stop.source === 'model_replies'
-      ? (stop.detail ? [] : codes)
-      : codes;
-  const text = (external?.message ?? stop.detail)?.replace(/\.$/, '');
-  const prefix = stop.source === 'internal' ? label : `Data Lineage: ${label}`;
-  const head = `${prefix}${sender.length ? ` (${sender.join(', ')})` : ''}`;
-  const body = text ? `${head}: ${text}` : head;
-  return diagnosticsPointer ? `${body} — ${diagnosticsPointer}.` : /[.!?]$/.test(body) ? body : `${body}.`;
+  const title = stop.source === 'internal' ? label : `Data Lineage: ${label}`;
+  return diagnosticsPointer ? `${title} — ${diagnosticsPointer}.` : `${title}.`;
 }
 
 function safeDiagnosticToken(value: string, fallback: string): string {
