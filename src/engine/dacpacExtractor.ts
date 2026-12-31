@@ -640,6 +640,7 @@ function extractColumnsFromXml(el: XmlElement, computedSources: Map<string, stri
     }
 
     const column = buildColumnDef(colName, typeName, isNullable, isIdentity, isComputed, length, precision, scale, true);
+    if (props.some(p => p['@_Name'] === 'IsHidden' && p['@_Value'] === 'True')) column.hidden = true;
     const fullName = colEl['@_Name'];
     const defaultExpression = fullName && columnDefaults.get(expressionReferenceKey(fullName, identifierCaseSensitive));
     if (defaultExpression) column.defaultExpression = defaultExpression;

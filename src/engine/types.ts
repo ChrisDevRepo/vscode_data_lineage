@@ -312,6 +312,8 @@ export interface ColumnDef {
   check?: string;
   /** Primary key ordinal (1-based) if the column is part of the PK. */
   pkOrdinal?: number;
+  /** A `*` leaves the column out, as it does the period of a temporal table made `HIDDEN`. */
+  hidden?: boolean;
 }
 
 /** Exact source metadata for a column expression reference, without inferred SQL semantics. */

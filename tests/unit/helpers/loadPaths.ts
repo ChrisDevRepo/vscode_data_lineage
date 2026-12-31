@@ -13,11 +13,11 @@ import { PARSE_RULES, dmvColumnNames, makeDmvResult } from './testUtils';
 
 type ObjectKind = 'table' | 'view' | 'procedure' | 'function' | 'external';
 /** `schema.object`, each part bare or in brackets; a module has the SQL behind its header. */
-/** A column is `name`, `name:type` or, in the primary key, `name:type:key`; else an `int`. */
+/** A column is `name`, an `int`, or `name:type`; `name:type:key` and `name:type:hidden` mark it. */
 export interface SourceObject { name: string; type?: ObjectKind; sql?: string; columns?: string[] }
 const columnOf = (column: string) => {
   const [name, type = 'int', mark] = column.split(':');
-  return { name, type, ...(mark === 'key' && { pkOrdinal: 1 }) };
+  return { name, type, ...(mark === 'key' && { pkOrdinal: 1 }), ...(mark === 'hidden' && { hidden: true }) };
 };
 
 /** A catalog for `readSql` that knows only the columns of tables. */
@@ -84,8 +84,8 @@ async function viaDacpac({ objects, unloaded = [], database, caseSensitive, list
     const deps = listed.filter(([from]) => fullNameOf(from) === full)
       .map(entry => `<Entry><References Name="${xml(targetOf(entry))}"/></Entry>`).join('');
     const relation = deps && `<Relationship Name="BodyDependencies">${deps}</Relationship>`;
-    const columns = object.columns && `<Relationship Name="Columns">${object.columns.map(columnOf).map(({ name, type }) =>
-      `<Entry><Element Type="SqlSimpleColumn" Name="${xml(`${full}.${quote(name)}`)}"><Relationship Name="TypeSpecifier"><Entry><Element Type="SqlTypeSpecifier">`
+    const columns = object.columns && `<Relationship Name="Columns">${object.columns.map(columnOf).map(({ name, type, hidden }) =>
+      `<Entry><Element Type="SqlSimpleColumn" Name="${xml(`${full}.${quote(name)}`)}">${hidden ? '<Property Name="IsHidden" Value="True"/>' : ''}<Relationship Name="TypeSpecifier"><Entry><Element Type="SqlTypeSpecifier">`
       + `<Relationship Name="Type"><Entry><References ExternalSource="BuiltIns" Name="[${type}]"/></Entry></Relationship></Element></Entry></Relationship></Element></Entry>`).join('')}</Relationship>`;
     const type = object.type === 'function' && object.columns ? 'SqlInlineTableValuedFunction' : DACPAC_TYPE[object.type ?? 'table'];
     return `<Element Type="${type}" Name="${xml(full)}">${body}${columns ?? ''}${relation}</Element>`;
@@ -110,8 +110,8 @@ function viaLiveImport({ objects, unloaded = [], database, caseSensitive, listed
       [...parts(object.name), TYPE_CODE[object.type ?? 'table'], moduleText(object) ?? null])),
     allObjects: makeDmvResult(['schema_name', 'object_name', 'type_code'], catalog.map(object =>
       [...parts(object.name), TYPE_CODE[object.type ?? 'table']])),
-    columns: makeDmvResult(dmvColumnNames.columns, objects.flatMap(({ name, columns = [] }) => columns.map(columnOf).map((column, at) =>
-      [...parts(name), String(at + 1), column.name, column.type, '4', '10', '0', '1', '0', '0']))),
+    columns: makeDmvResult([...dmvColumnNames.columns, 'is_hidden'], objects.flatMap(({ name, columns = [] }) => columns.map(columnOf).map((column, at) =>
+      [...parts(name), String(at + 1), column.name, column.type, '4', '10', '0', '1', '0', '0', column.hidden ? '1' : '0']))),
     dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'referenced_database', 'referenced_server'],
       listed.map(([from, to, referencedDatabase, server]) => [...parts(from), ...parts(to), referencedDatabase ?? null, server ?? null])),
   }, database);

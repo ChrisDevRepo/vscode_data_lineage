@@ -131,6 +131,7 @@ const ColumnDefSchema = z.object({
   unique: z.string().optional(),
   check: z.string().optional(),
   pkOrdinal: z.number().optional(),
+  hidden: z.boolean().optional(),
 });
 
 /** Zod schema for a table's foreign key constraint, mirroring `ForeignKeyInfo`. */
