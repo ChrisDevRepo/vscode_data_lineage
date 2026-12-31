@@ -467,6 +467,15 @@ describe('a MERGE that only deletes takes the rows of the first table, a named c
   });
 });
 
+describe('a DELETE through a query takes its only table', () => {
+  it.each([
+    ['dbo.Vv f, dbo.S s', 's'], ['dbo.Vn f, dbo.S s', 's'], ['dbo.S s, dbo.Vv f', 's'], ['dbo.Fr(1) f, dbo.S s', 's'], ['dbo.Fw() f, dbo.S s', 's'],
+    ['dbo.Ft(1) f, dbo.Vv v, dbo.Fr(1) r', 'ft'], ['dbo.Gone(1) f, dbo.S s', 's'], ['dbo.Gone(1) f, dbo.S s, dbo.Vv v', 's'],
+    // SQL Server refuses a query with two tables, one of them behind a view or a function.
+    ['dbo.Vt f, dbo.S s', ''], ['dbo.Ft(1) f, dbo.S s', ''],
+  ])('%s', async (from, changed) => expect((await flow(`WITH q AS (SELECT 1 AS k FROM ${from}) DELETE q`)).split(' <')[0]).toBe(changed));
+});
+
 describe('the words around a name decide what it is', () => {
   it('a compound assignment behind a variable names the written column', async () =>
     expect(await flow('DECLARE @v int; WITH q AS (SELECT s.c, u.k, s.sid FROM dbo.U u, dbo.S s) UPDATE q SET @v = c += 1')).toBe('s < s u'));

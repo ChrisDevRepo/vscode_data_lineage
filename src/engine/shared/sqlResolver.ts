@@ -523,20 +523,21 @@ export class SqlResolver {
     return closed ? undefined : member?.parts;
   }
 
-  /** The one table behind `members`, if any; a column that is `named` can be a function's. */
+  /** The one table behind `members`, if any; for a column that is `named`, every source counts. */
   private onlyTable(members: readonly Member[], named: boolean): readonly string[] | undefined {
     const tables = this.tablesBehind(members);
-    const sure = named || tables.length === 1 ? tables : tables.filter(({ call }) => !call);
+    // SQL Server refuses a second table, so a function that is not loaded has none beside one.
+    const sure = named || tables.length === 1 ? tables : tables.filter(table => this.standsOnTable(table, false));
     return sure.length === 1 ? sure[0].parts : undefined;
   }
 
-  /** Whether a table is behind the member; what the catalog has no query for counts as one. */
-  private standsOnTable(member: Member): boolean {
+  /** Whether a table is behind the member; `unknown` for a function that is not loaded. */
+  private standsOnTable(member: Member, unknown = true): boolean {
     const open = [member], seen = new Set<Query>();
     for (let next = open.pop(); next; next = open.pop()) {
       const query = this.catalog?.query(next.parts!);
       // `x.nodes(..) AS n (c)` makes its rows from a value.
-      if (!query && !(next.call && next.names)) return true;
+      if (!query && !(next.call && (next.names || !unknown))) return true;
       if (query && !seen.has(query)) open.push(...this.tablesBehind([{ alias: '', at: 0, query }]));
       if (query) seen.add(query);
     }
