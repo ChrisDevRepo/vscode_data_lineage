@@ -443,6 +443,39 @@ describe('the value SET gives to a variable', () => {
     ['a function with a damaged column list', "UPDATE dbo.T SET @v = (SELECT a FROM OPENJSON(@w) WITH ('x', a int)), b = 1", false],
     ['a target without a table', 'MERGE @t USING.S s ON s.sid = 1 WHEN MATCHED THEN UPDATE SET @v = a;', false],
   ])('takes the value of %s', (_form, sql, isRead) => expect(reads(sql)).toBe(isRead));
+
+  // `q` joins the changed table with another one; the value is of the table its column comes from.
+  it.each([
+    ['t.a', 'q.a', true], ['t.a', 'a', true], ['s.c', 'c', false], ['s.c', 'q.c', false], ['s.c AS k', 'k', false], ['1 AS k', 'k', false], ['NULL AS k', 'k', false],
+    ['t.a + 1 AS k', 'k', true], ['s.c + 1 AS k', 'k', false], ['s.c + t.a AS k', 'k', true], ['k = s.c * 2', 'k', false], ['GETDATE() AS k', 'k', false],
+    ['ISNULL(s.c, 0) AS k', 'k', false], ['ISNULL(s.c, t.a) AS k', 'k', true], ['UPPER(a) AS k', 'k', true], ['DATEPART(year, s.c) AS k', 'k', false],
+    ['CASE WHEN s.c = 1 THEN 2 ELSE t.a END AS k', 'k', true], ['CASE WHEN s.c = 1 THEN 2 END AS k', 'k', false],
+    ['(SELECT MAX(u.a) FROM dbo.U u) AS k', 'k', false], ['(SELECT MAX(u.a + t.a) FROM dbo.U u) AS k', 'k', true], ['s.*', 'c', false], ['t.*', 'a', true], ['*', 'c', false], ['*', 'd', true],
+  ])('of a query that gives %s, asked for %s', (given, value, isRead) => {
+    const query = `SELECT t.b AS w, ${given} FROM dbo.T t CROSS JOIN dbo.S s`;
+    expect(reads(`WITH q AS (${query}) UPDATE q SET @v = ${value}, w = 1`), 'CTE').toBe(isRead);
+    expect(reads(`UPDATE q SET @v = ${value}, w = 1 FROM (${query}) q`), 'subquery').toBe(isRead);
+    expect(reads(`WITH n AS (${query}), q AS (SELECT * FROM n) UPDATE q SET @v = ${value}, w = 1`), 'two CTEs').toBe(isRead);
+    expect(reads(`WITH q AS (${query}) MERGE q USING dbo.U o ON 1 = 1 WHEN MATCHED THEN UPDATE SET @v = ${value}, w = 1;`), 'MERGE').toBe(isRead);
+  });
+
+  it.each([
+    ['a named column', 'WITH q (w, k) AS (SELECT t.b, s.c + 1 FROM dbo.T t CROSS JOIN dbo.S s) UPDATE q SET @v = k, w = 1', false],
+    ['a named column of the changed table', 'WITH q (w, k) AS (SELECT t.b, t.a + 1 FROM dbo.T t CROSS JOIN dbo.S s) UPDATE q SET @v = k, w = 1', true],
+    ['a column by its position', 'WITH n AS (SELECT t.b, s.c + 1 AS m FROM dbo.T t CROSS JOIN dbo.S s), q (w, k) AS (SELECT * FROM n) UPDATE q SET @v = k, w = 1', false],
+    ['a table that is not loaded', 'WITH q AS (SELECT * FROM dbo.T t CROSS JOIN dbo.Missing m) UPDATE q SET @v = z, b = 1', false],
+    ['a function of a table that is not loaded', 'WITH q AS (SELECT t.b, ABS(z) AS k FROM dbo.T t CROSS JOIN dbo.Missing m) UPDATE q SET @v = k, b = 1', false],
+    ['one of two tables that are not loaded', 'WITH q (w, x, y, k) AS (SELECT t.b, m.*, g.* FROM dbo.T t CROSS JOIN dbo.Missing m CROSS JOIN dbo.Gone g) UPDATE q SET @v = k, w = 1', true],
+    ['a row beside it', 'WITH q AS (SELECT t.b, z.k FROM dbo.T t CROSS JOIN dbo.S s CROSS APPLY (VALUES (s.c + 1)) z(k)) UPDATE q SET @v = k, b = 1', false],
+    ['a row made of the changed table', 'WITH q AS (SELECT t.b, z.k FROM dbo.T t CROSS APPLY (VALUES (t.a + 1)) z(k)) UPDATE q SET @v = k, b = 1', true],
+    ['a pivot beside it', 'WITH q AS (SELECT t.b, p.[1] FROM dbo.T t CROSS JOIN (SELECT * FROM dbo.S PIVOT (MAX(sid) FOR c IN ([1], [2])) x) p) UPDATE q SET @v = [1], b = 1', false],
+  ])('of %s behind the changed query', (_form, sql, isRead) => expect(reads(sql)).toBe(isRead));
+
+  it('of a chain of queries is followed in linear time', () => {
+    const steps = (n: number) => readSql(`WITH q0 AS (SELECT t.b, s.c + 1 AS k FROM dbo.T t CROSS JOIN dbo.S s)${
+      Array.from({ length: n }, (_, i) => `, q${i + 1} AS (SELECT b, k + k AS k FROM q${i})`).join('')} UPDATE q${n} SET @v = k, b = 1`, false, catalog).steps;
+    expect(steps(2_000) / steps(1_000)).toBeLessThan(2.1);
+  });
 });
 
 describe.each(LOADS)('columns of a table that is not certain (%s)', path => {
@@ -825,6 +858,15 @@ it('resolves repeated and chained APPLY, set operators and MERGE values in linea
     };
     expect(cost(2_000) / cost(500), form(2)).toBeLessThan(1.1);
   }
+});
+
+describe.each(LOADS)('a target without a schema (%s)', path => {
+  it('is the table of its schema in the table list', async () => {
+    const model = await load(path, { objects: [
+      { name: 's.T', columns: ['a'] }, { name: 'dbo.T', columns: ['a'] }, { name: 's.P', type: 'procedure', sql: 'UPDATE T SET a = 1 FROM s.T x' },
+    ] });
+    expect(lineageOf(model)).toEqual(['s.p>s.t']);
+  });
 });
 
 describe.each(LOADS)('what the database lists changes no direction the SQL tells (%s)', path => {

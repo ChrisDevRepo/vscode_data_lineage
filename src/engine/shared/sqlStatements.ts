@@ -65,7 +65,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
   let due = true;
   /** How often the running query can still take `FROM`, `SELECT` and `SET`. */
   let froms = 1, selects = 0, sets = 0;
-  let cases = 0, topEnd = -1;
+  let cases = 0, topEnd = -1, alias = -1;
   let header: Header = '';
 
   const key = (at: number): string => tokens[at]?.key ?? '';
@@ -107,6 +107,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
   for (let at = 0; at < tokens.length; at++) {
     const word = key(at);
     if (word === 'TOP') topEnd = close.get(at + 1) ?? at + 1;
+    if (word === 'AS') alias = at + 1;
     if (word === '(') {
       const prev = key(at - 1);
       const main = current.verb === 'WITH' && prev === ')';
@@ -118,7 +119,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
         if (main) Object.assign(current, { verb: 'SELECT', at });
         else if (current.verb === 'INSERT' && selects > 0) froms = selects = 0;
         else if (!cases && (prev === ')' || NO_DATA.has(current.verb) || /^(NULL|ASC|DESC)$/.test(prev)
-          || tokens[at - 1]?.text.startsWith('@') || current.verb === 'SELECT' && current.at < at - 2 && key(at - 2) === 'AS'
+          || tokens[at - 1]?.text.startsWith('@') || current.verb === 'SELECT' && alias === at - 1
           || tokens[at - 1]?.kind === 'number' || tokens[at - 1]?.kind === 'string')) end(at);
       }
       at = close.get(at) ?? at;

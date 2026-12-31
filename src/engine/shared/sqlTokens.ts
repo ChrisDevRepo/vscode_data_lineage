@@ -18,6 +18,8 @@ export interface SqlToken {
   text: string;
   /** A period stands in front of it. */
   period?: boolean;
+  /** It is a member of the value in parentheses before it: `f().p.m()`. */
+  member?: boolean;
 }
 
 // A closing delimiter that is doubled is an escape, so it never ends the quoted text.
@@ -36,6 +38,7 @@ const PHRASES: Readonly<Record<string, string>> = {
   bulk_insert: 'BULK INSERT',
   INSERT: 'INSERT BULK',
   TRUNCATE: 'TRUNCATE TABLE',
+  RECEIVE: 'GET CONVERSATION GROUP',
   ALTER: '(?:ENABLE|DISABLE) TRIGGER',
   update_statistics: 'UPDATE STATISTICS',
   set_identity_insert: 'SET IDENTITY_INSERT',
@@ -52,7 +55,7 @@ const PHRASE_RE = new RegExp(`(?:${PHRASE})(?!${TAIL})`, 'iuy');
 const NAME_RE = new RegExp(`(?<name>${NAME})|(?<open>["\\[][\\s\\S]*)`, 'iuy');
 // `$1` is an amount of money, which has no exponent.
 const NUMBER_RE = /(?<number>\$\d+(?:\.\d*)?|0x[\da-f]*|\d+(?:\.\d*)?(?:e[+-]?\d*)?)/iy;
-const MARK_RE = new RegExp(`(?<mark>\\$(?:${NAME})?|[\\s\\S])`, 'iuy');
+const MARK_RE = new RegExp(`(?<mark>\\$(?:${NAME})?|\\{${BLANK}*fn(?!${TAIL})|[\\s\\S])`, 'iuy');
 const BLANK_RE = new RegExp(`${BLANK}+`, 'uy');
 const IS_NAME = /[\p{ID_Start}\p{Pc}@#"\[]|\$(?=\([\w-]+\))/uy;
 // A bare word that cannot begin a phrase skips the phrase alternatives.
@@ -84,7 +87,7 @@ function tokenOf(groups: Record<string, string | undefined>): SqlToken {
     ({ kind, text, key, parts });
   if (string !== undefined) return token('string', string);
   if (number !== undefined) return token('number', number);
-  if (mark !== undefined) return token('mark', mark, BRACES[mark] ?? mark);
+  if (mark !== undefined) return token('mark', mark, BRACES[mark[0]] ?? mark);
   if (name === undefined) {
     const phrase = Object.keys(PHRASES).find(key => groups[key] !== undefined);
     return phrase ? token('mark', groups[phrase]!, phrase) : token('open', '');
@@ -133,7 +136,7 @@ export function tokenizeSql(sql: string): SqlToken[] {
     }
     // No name stands before this period: `.dbo.T` omits the database, `.T` the schema too.
     // The empty schema stays, as `.T` is no CTE and no alias.
-    if (token.key !== '.') tokens.push(omitted ? { ...token, period: true, parts: token.parts.length === 1 ? ['', ...token.parts] : token.parts } : token);
+    if (token.key !== '.') tokens.push(omitted ? { ...token, period: true, member: tokens.at(-1)?.key === ')', parts: token.parts.length === 1 ? ['', ...token.parts] : token.parts } : token);
     omitted = token.key === '.';
   }
   return tokens;

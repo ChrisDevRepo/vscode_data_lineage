@@ -120,6 +120,8 @@ export interface Output {
   uses?: ReadonlySet<string>;
   /** The number or `NULL` it consists of. */
   constant?: string;
+  /** The names its value is made of. */
+  taken?: readonly Taken[];
 }
 
 /** The common table expressions of a statement, with those of the statement around it. */
@@ -153,7 +155,7 @@ export interface Change {
 export interface Taken {
   ref: readonly string[];
   direct: boolean;
-  sources?: Sources;
+  sources: Sources;
 }
 
 /** The columns of built-in functions without a list; `ordinal` needs the third argument 1. */
@@ -216,7 +218,7 @@ export class SqlResolver {
       if (!target || !place?.parts) continue;
       const { parts } = place;
       if (!this.isNamedAgain(place, change)) written.add(place);
-      if (handsOn || taken.some(name => this.isFrom(target, name, change))) changed.push({ use: 'read', parts });
+      if (handsOn || taken.some(name => this.isFrom(target, name, change) && this.comesFrom(target, name.ref.at(-1)!, place))) changed.push({ use: 'read', parts });
       const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
       changed.push({ use, parts });
     }
@@ -233,7 +235,7 @@ export class SqlResolver {
    */
   private isFrom(target: Member, { ref, direct, sources }: Taken, { sources: own }: Change): boolean {
     const inner: Sources[] = [];
-    for (let next = sources; next && next !== own; next = next.outer) inner.push(next);
+    for (let next: Sources | undefined = sources; next && next !== own; next = next.outer) inner.push(next);
     const prefixes = ref.slice(1).map((_, i) => ref.slice(0, i + 1));
     const isPrefix = (next: Sources) => prefixes.some(prefix => this.named(next, prefix).length > 0);
     if (inner.some(isPrefix)) return false;
@@ -254,16 +256,48 @@ export class SqlResolver {
     const written = found.filter(({ implied }) => !implied);
     // Two entries of the same name: the SQL names no single one.
     if (found.length > 0) return written.length === 1 ? written[0] : found.length === 1 ? found[0] : undefined;
-    // `UPDATE dbo.T .. FROM dbo.T x`: the entry of the same object is the target, of several the
-    // one without an alias. It comes before a CTE of that name.
-    const same = members.filter(entry => entry.parts && this.isSame(entry.parts, parts));
-    return (same.length > 1 ? same.find(({ alias }) => alias === member.alias) : same[0]) ?? member;
+    // `UPDATE dbo.T .. FROM dbo.T x`: the entry of the same object is the target, before a CTE of
+    // that name.
+    return members.find(entry => entry.parts && this.isSame(entry.parts, parts)) ?? member;
   }
 
   /** Whether two names stand for one object. */
   private isSame(one: readonly string[], other: readonly string[]): boolean {
     const id = (parts: readonly string[]): string => this.catalog?.object(parts) ?? this.fold(parts.join('.'));
     return id(one) === id(other);
+  }
+
+  /** Whether the value of `column` of a member is made of the table `place` behind it. */
+  private comesFrom(member: Member, column: string, place: Member): boolean {
+    const open: [Member, string | number][] = [[member, column]];
+    const seen = new Map<Query, Set<string | number>>();
+    for (let next = open.pop(); next; next = open.pop()) {
+      const [each, wanted] = next, { query } = each;
+      if (each === place) return true;
+      if (!query || seen.get(query)?.has(wanted)) continue;
+      seen.set(query, (seen.get(query) ?? new Set()).add(wanted));
+      const output = this.outputOf(query, wanted);
+      if (output?.taken && !output.ref) {
+        for (const { ref, direct, sources } of output.taken) {
+          // Alone in the arguments of a function a name can be an option.
+          const sure = direct || ref.length > 1;
+          for (const owner of this.owners(sources, ref)) if (sure || this.hasColumn(owner, ref[0])) open.push([owner, ref.at(-1)!]);
+        }
+        continue;
+      }
+      const [members, name] = this.supplier(query, wanted) ?? [];
+      // A column that neither the SQL nor the catalog tells can be one of the table.
+      if (!members?.length) return true;
+      for (const source of members) open.push([source, name!]);
+    }
+    return false;
+  }
+
+  /** The entry of the SELECT list that gives the column, unless a `*` can. */
+  private outputOf({ names, outputs }: Query, column: string | number): Output | undefined {
+    if (typeof column === 'string' && !names) return outputs.find(({ label }) => label === column);
+    if (outputs.some(({ star }) => star)) return;
+    return outputs[typeof column === 'string' ? names!.indexOf(column) : column];
   }
 
   /** Whether another table list names a CTE on the way from the target to `place`. */

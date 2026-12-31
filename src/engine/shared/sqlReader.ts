@@ -57,11 +57,13 @@ interface Values {
   entries?: Output[];
   /** Where the names go while a variable takes the value. */
   taken?: Taken[];
+  /** Each entry keeps the names of its own value. */
+  each?: boolean;
   list?: 'SELECT' | 'SET';
 }
 
 /** What a parenthesis is to the values around it. */
-type Inside = Pick<Values, 'entries' | 'taken'>;
+type Inside = Pick<Values, 'entries' | 'taken' | 'each'>;
 
 /** An entry that is one operand in parentheses or in a conversion, which hands on its column. */
 interface Wrapped {
@@ -89,6 +91,8 @@ interface Range extends SqlStatement {
   names?: string[];
   /** The word in front of the parenthesis, such as the function it holds the arguments of. */
   before: string;
+  /** They are the arguments of an ODBC function: `{fn CONVERT(a, SQL_INTEGER)}`. */
+  odbc?: boolean;
   change?: Change;
   /** The change is to rows that are there, so `OUTPUT` hands them on. */
   changesOld?: boolean;
@@ -224,10 +228,15 @@ class SqlReader {
     if (end === undefined) return at + 1;
     const first = this.key(at + 1), { scope, plan } = this.range;
     this.ranges.push({
-      from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1),
+      from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1), odbc: this.isOdbc(at - 1),
       scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0, ...more,
     });
     return end + 1;
+  }
+
+  /** Whether the function named at `at` is that of `{fn name(..)}`. */
+  private isOdbc(at: number): boolean {
+    return at === this.range.from && /^\{.*fn$/is.test(this.tokens[at - 1]?.text ?? '');
   }
 
   private readRange(): void {
@@ -267,6 +276,11 @@ class SqlReader {
         if (!change) break;
         range.values = { operand: true, count: 0, entry: {}, list: 'SET' };
         return this.readField(range.values, at + 1);
+      case 'VALUES':
+        if (!range.query || range.listed || this.key(at + 1) !== '(') break;
+        // The first row of `VALUES (..), (..)` has a value for every column.
+        range.listed = true;
+        return this.enter(at + 1, range.own, undefined, { taken: range.inside?.taken, each: !range.inside?.taken, entries: range.query.outputs });
       case 'OUTPUT': this.startOutput(); break;
       case 'THEN':
         if (verb !== 'MERGE' || !change) break;
@@ -285,10 +299,10 @@ class SqlReader {
 
   /** Takes one token that no clause claims: a `schema.name(` is a call. */
   private pass(at: number): number {
-    const { range } = this, { query, own } = range, { parts, period } = this.tokens[at], word = this.key(at);
+    const { range } = this, { query, own } = range, { parts, member } = this.tokens[at], word = this.key(at);
     // `geometry::[Null].STAsText()` and `f().p.m()`: a member of a value names no object.
     if (word === ':' && this.key(at + 1) === ':') return at + 3;
-    if (!(period && this.key(at - 1) === ')') && parts.at(-2) && this.key(at + 1) === '(' && !SYSTEM_TYPE.test(parts.join('.'))) {
+    if (!member && parts.at(-2) && this.key(at + 1) === '(' && !SYSTEM_TYPE.test(parts.join('.'))) {
       this.add('call', parts, parts.length > 2 && !this.catalog?.localFunction(parts) ? { sources: own } : undefined);
     }
     if (word === 'CASE') range.cases++;
@@ -334,17 +348,14 @@ class SqlReader {
   }
 
   private readParenthesis(at: number): number {
-    const { range } = this, { from, outer, own, query, inside, values, closed, listed } = range;
+    const { range } = this, { from, outer, own, query, inside, values, closed } = range;
     // A query in a second pair of parentheses is still this query.
     if (at === from && query) {
       range.listed = true;
       return this.enter(at, outer, query, inside);
     }
     if (values) return this.enter(at, own, undefined, this.insideValue(values, at));
-    // The first row of `VALUES (..), (..)` has a value for every column.
-    const entries = query && !listed && this.key(at - 1) === 'VALUES' ? query.outputs : undefined, taken = closed ? undefined : inside?.taken;
-    range.listed ||= entries !== undefined;
-    return this.enter(at, own, undefined, entries || taken ? { taken, entries } : undefined);
+    return this.enter(at, own, undefined, closed ? undefined : inside && { taken: inside.taken });
   }
 
   /** Reads the head of the query at `at`: `SELECT DISTINCT TOP (1) PERCENT WITH TIES`. */
@@ -356,7 +367,7 @@ class SqlReader {
     if (!query && !inside?.taken) return at;
     const entries = own === query && !range.listed ? query.outputs : undefined;
     range.listed = true;
-    range.values = { operand: true, count: 0, entry: {}, entries, taken: inside?.taken, list: 'SELECT' };
+    range.values = this.startEntry({ operand: true, count: 0, entry: {}, entries, taken: inside?.taken, each: !inside?.taken, list: 'SELECT' });
     return this.readLabel(range.values, at);
   }
 
@@ -379,14 +390,13 @@ class SqlReader {
   /** Starts the values of the parenthesis in front of `at`; its first word can say how. */
   private startArguments(at: number, inside: Inside): number {
     const { range } = this, { before } = range;
-    const odbc = this.tokens[at - 1].text === '{', fn = odbc && this.key(at) === 'FN';
     // `DATEADD(day, ..)`, `CONVERT(int, ..)` and `{d '2026-01-01'}` start with no value.
-    const word = TAKES_WORD.has(before) && !(before === 'CONVERT' && this.key(at - 3) === 'FN');
-    range.values = { ...inside, operand: !word && (!odbc || fn), count: 0, entry: {} };
+    const word = TAKES_WORD.has(before) && !(before === 'CONVERT' && range.odbc);
+    range.values = this.startEntry({ ...inside, operand: !word && this.tokens[at - 1].text !== '{', count: 0, entry: {} });
     const side = before === 'TRIM' && /^(BOTH|LEADING|TRAILING)$/.test(this.key(at)) && this.key(at + 1) !== 'FROM';
     if (range.tells && TABLE_FIRST.has(before)) return this.readRows(at);
     if (range.tells && before === 'CHANGETABLE') return this.readRows(at + 1);
-    return this.startArgument(at + Number(fn || side));
+    return this.startArgument(at + Number(side));
   }
 
   /** Reads the argument at `at` if it is the table of a rowset function: `DATA = dbo.T AS d`. */
@@ -421,7 +431,7 @@ class SqlReader {
     const converts = args ? CONVERSIONS[this.key(at - 1)] : undefined;
     if (!entries || count !== Number(!operand) || (args && converts === undefined)) return taken && { taken };
     // `{fn CONVERT(a, SQL_INTEGER)}` has the value first.
-    const value = converts && this.key(at - 2) === 'FN' ? 0 : converts;
+    const value = converts && this.isOdbc(at - 1) ? 0 : converts;
     values.wrapped = { entry, inside: [], value };
     return { taken, entries: values.wrapped.inside };
   }
@@ -437,7 +447,7 @@ class SqlReader {
   private readValue(values: Values, at: number): number {
     if (this.key(at) === ',') {
       this.endEntry(values);
-      Object.assign(values, { operand: true, count: 0, entry: {}, args: false, wrapped: undefined });
+      this.startEntry(Object.assign(values, { operand: true, count: 0, entry: {}, args: false, wrapped: undefined }));
       return values.list === 'SET' ? this.readField(values, at + 1) : this.startArgument(this.readLabel(values, at + 1));
     }
     if (values.operand) return this.readOperand(values, at);
@@ -508,6 +518,11 @@ class SqlReader {
     if (ref.length) taken?.push({ ref, sources, direct: Boolean(values?.count || values?.list) });
   }
 
+  private startEntry(values: Values): Values {
+    if (values.each) values.taken = values.entry.taken = [];
+    return values;
+  }
+
   /** Keeps the entry that ends here. */
   private endEntry({ entry, entries, count, wrapped }: Values): void {
     if (count !== 1) entry.ref = entry.constant = undefined;
@@ -551,7 +566,7 @@ class SqlReader {
     // `column.WRITE(..)` and `column.STSrid =` name the column first.
     const name = this.nameAt(at), first = name?.at(-2);
     const member = this.key(at + 1) === '(' || (first && this.fold(first) !== change.member.alias);
-    change.column ??= this.fold((member ? first : name?.at(-1)) ?? '');
+    change.column = this.fold((member ? first : name?.at(-1)) ?? '');
     return value;
   }
 
@@ -578,16 +593,16 @@ class SqlReader {
   }
 
   private readFrom(at: number): number {
-    const { range } = this, { verb, before, from } = range;
-    if ((before === 'TRIM' || (before === 'EXTRACT' && this.key(from - 3) === 'FN')) && this.key(from) !== 'SELECT') {
+    const { range } = this, { verb, before, from, odbc } = range;
+    if ((before === 'TRIM' || (before === 'EXTRACT' && odbc)) && this.key(from) !== 'SELECT') {
       // The first one separates the operands of the function.
       range.before = '';
       if (range.values) range.values.operand = true;
       return at + 1;
     }
     if (verb === 'COPY' || verb === 'bulk_insert') return this.readFiles(at + 1, verb === 'COPY' ? 'copy_from' : 'bulk_from');
-    // RECEIVE and GET CONVERSATION GROUP name a queue, not a table.
-    if (this.nameAt(at + 1)?.length !== 2 && (this.key(range.at) === 'RECEIVE' || this.key(at - 2) === 'GROUP')) {
+    // RECEIVE names a queue, not a table.
+    if (this.key(range.at) === 'RECEIVE' && this.nameAt(at + 1)?.length !== 2) {
       this.define(at + 1);
       return at + 2;
     }
@@ -664,7 +679,7 @@ class SqlReader {
 
   /** The first name of an INSERT column list at `at`, if one is there. */
   private readFirstColumn(at: number, change: Change): void {
-    if (this.key(at) === '(') change.column ??= this.last(at + 1);
+    if (this.key(at) === '(') change.column = this.last(at + 1);
   }
 
   /** Reads the alias of a MERGE target and its source: `MERGE dbo.T AS t USING dbo.S`. */
@@ -910,15 +925,16 @@ class SqlReader {
    * `(v FOR k IN (a, b))` a and b.
    */
   private readPivot(at: number, input: Sources): Member {
-    const uses = new Set<string>(), outputs: Output[] = [{ star: true, uses }];
+    const uses = new Set<string>(), taken: Taken[] = this.range.inside?.taken ?? [];
+    const outputs: Output[] = [{ star: true, uses }];
     let given = this.key(at) === 'UNPIVOT';
     for (let next = at + 2; next < this.close.get(at + 1)!; next++) {
       if (this.key(next) === 'IN') given = !given;
       else if (this.key(next + 1) === '(') this.pass(next);
-      else if (this.nameAt(next) && given) outputs.push({ label: this.last(next) });
+      else if (this.nameAt(next) && given) outputs.push({ label: this.last(next), taken });
       else if (this.nameAt(next)) {
         uses.add(this.last(next));
-        this.take(next, this.range.inside?.taken, false, input);
+        this.take(next, taken, false, input);
       }
     }
     const pivot: Member = { alias: '', at, first: input.start, query: { ...input, givesHidden: this.range.changesRows, from: at, readOnly: true, outputs } };

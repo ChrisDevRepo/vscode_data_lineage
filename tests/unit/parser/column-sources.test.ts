@@ -188,7 +188,7 @@ describe('a set operator, DISTINCT and GROUP BY keep the names and pass on an ou
     ['WITH q AS (SELECT z.k, x.c FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT t.b AS k EXCEPT SELECT u.uid FROM dbo.U u) z) UPDATE q SET c = 1;', 's < t u'],
     ['WITH q AS (SELECT z.*, x.c FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT t.b AS k EXCEPT SELECT u.uid FROM dbo.U u) z) UPDATE q SET k = 1;', 't < s u'],
     ['WITH q (m) AS (SELECT * FROM (SELECT z.k FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT t.b AS k EXCEPT SELECT u.uid FROM dbo.U u) z) y) UPDATE q SET m = 1;', 't < s u'],
-    ['WITH q AS (SELECT z.k FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT t.b AS k EXCEPT SELECT u.uid FROM dbo.U u) z) UPDATE q SET @v = k;', 's < s t u'],
+    ['WITH q AS (SELECT z.k FROM dbo.S x JOIN dbo.T t ON 1=1 CROSS APPLY (SELECT t.b AS k EXCEPT SELECT u.uid FROM dbo.U u) z) UPDATE q SET @v = k;', 's < t u'],
     ['WITH q AS (SELECT z.k FROM dbo.S x, dbo.T t CROSS APPLY (SELECT t.b AS k/**/EXCEPT/**/SELECT 1) z) UPDATE q SET k = 1;', 't < s'],
     ['with[Q]as(select z.K from dbo.S x,dbo.T t cross apply(select k=T.[b]intersect select 102)z)update Q set[k]=1;', 't < s'],
     ['WITH q AS (SELECT z.k FROM dbo.S x, dbo.T t CROSS APPLY (SELECT t.b AS k EXCEPT SELECT 1 INTERSECT SELECT 2) z) UPDATE q SET k = 1;', 't < s'],

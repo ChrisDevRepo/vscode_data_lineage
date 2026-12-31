@@ -39,7 +39,7 @@ const cases: [string, string][] = [
   [`WITH c AS (SELECT a.v AS 'val', b.k ${joined}) UPDATE c SET val=9`, changesA],
   [`WITH c AS (SELECT 'val'=b.k, a.v ${joined}) UPDATE c SET val=9`, changesB],
   [`UPDATE c SET val=9 FROM (SELECT a.v N'val', b.k ${joined}) c`, changesA],
-  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=COALESCE(k,1), v=9`, both],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=COALESCE(k,1), v=9`, changesA],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=k=9`, changesB],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, both],
   ["UPDATE dbo.A SET v.WRITE(N'new',0,NULL) OUTPUT inserted.v INTO dbo.H", archive],
