@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { readSql } from '../../../src/engine/shared/sqlReader';
 import { LOADS, expected, lineageOf, load, tables } from '../helpers/loadPaths';
 
 /*
@@ -80,3 +81,6 @@ describe.each(LOADS)('a query keeps its links (%s)', path => {
     }
   });
 });
+
+it('starts the next statement at a parenthesis behind an alias, so the CTE before it ends', () =>
+  expect(readSql('WITH T AS (SELECT 1 AS a) SELECT (SELECT MAX(a) FROM T) AS x (SELECT a FROM T)', false).names).toEqual([{ use: 'read', parts: ['T'] }]));

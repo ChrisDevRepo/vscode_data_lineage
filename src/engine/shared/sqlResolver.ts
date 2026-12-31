@@ -60,6 +60,8 @@ export interface Member extends Asked {
   names?: readonly string[];
   /** The arguments of a function whose columns depend on them. */
   args?: readonly Output[];
+  /** The names in the arguments of a function. */
+  taken?: readonly Taken[];
   /** The built-in function, and whether the database has one of its own with that name. */
   builtIn?: string;
   local?: boolean;
@@ -89,6 +91,8 @@ export interface Sources {
 export interface Query extends Sources, Asked {
   readOnly: boolean;
   union?: boolean;
+  /** The queries behind `UNION` and the later rows of `VALUES`, which give values too. */
+  added?: Query[];
   /** A `*` in it also gives hidden columns: in UPDATE, DELETE and MERGE, no other statement. */
   givesHidden?: boolean;
   /** How many table lists name it, a common table expression. */
@@ -218,7 +222,7 @@ export class SqlResolver {
       if (!target || !place?.parts) continue;
       const { parts } = place;
       if (!this.isNamedAgain(place, change)) written.add(place);
-      if (handsOn || taken.some(name => this.isFrom(target, name, change) && this.comesFrom(target, name.ref.at(-1)!, place))) changed.push({ use: 'read', parts });
+      if (handsOn || this.comesFrom(taken, change, target, place)) changed.push({ use: 'read', parts });
       const use = verb === 'DELETE' ? 'delete' : verb === 'TRUNCATE' ? 'truncate' : 'write';
       changed.push({ use, parts });
     }
@@ -267,30 +271,44 @@ export class SqlResolver {
     return id(one) === id(other);
   }
 
-  /** Whether the value of `column` of a member is made of the table `place` behind it. */
-  private comesFrom(member: Member, column: string, place: Member): boolean {
-    const open: [Member, string | number][] = [[member, column]];
-    const seen = new Map<Query, Set<string | number>>();
+  /**
+   * Whether a value made of `names` comes from the table `place` behind the target. A column is
+   * followed through queries and functions; where the SQL and the catalog do not tell, it does.
+   */
+  private comesFrom(names: readonly Taken[], change: Change, target: Member, place: Member): boolean {
+    // Names inside a subquery of the value are in `names` themselves.
+    const open: [Member, string | number][] = [], beside = new Set(change.sources.members), seen = new Map<Query | Member, Set<string | number>>();
+    for (const name of names) {
+      const column = name.ref.at(-1)!;
+      if (this.isFrom(target, name, change)) open.push([target, column]);
+      else for (const owner of this.owners(name.sources, name.ref)) if (owner !== target && beside.has(owner)) open.push([owner, column]);
+    }
     for (let next = open.pop(); next; next = open.pop()) {
-      const [each, wanted] = next, { query } = each;
-      if (each === place) return true;
-      if (!query || seen.get(query)?.has(wanted)) continue;
-      seen.set(query, (seen.get(query) ?? new Set()).add(wanted));
-      const output = this.outputOf(query, wanted);
-      if (output?.taken && !output.ref) {
-        for (const { ref, direct, sources } of output.taken) {
-          // Alone in the arguments of a function a name can be an option.
-          const sure = direct || ref.length > 1;
-          for (const owner of this.owners(sources, ref)) if (sure || this.hasColumn(owner, ref[0])) open.push([owner, ref.at(-1)!]);
-        }
-        continue;
+      const [member, wanted] = next, { query } = member, asked = seen.get(query ?? member) ?? new Set();
+      if (member === place) return true;
+      if (asked.has(wanted)) continue;
+      seen.set(query ?? member, asked.add(wanted));
+      const output = query && this.outputOf(query, wanted), taken = output && !output.ref ? output.taken : member.taken;
+      for (const { ref, sources } of taken ?? []) for (const owner of this.owners(sources, ref)) open.push([owner, ref.at(-1)!]);
+      if (!query) continue;
+      if (query.added) {
+        const at = this.positionOf(query, wanted);
+        if (at < 0) return true;
+        for (const each of query.added) open.push([{ alias: '', at: 0, query: each }, at]);
       }
-      const [members, name] = this.supplier(query, wanted) ?? [];
-      // A column that neither the SQL nor the catalog tells can be one of the table.
+      if (taken) continue;
+      const [members, column] = this.supplier(query, wanted) ?? [];
       if (!members?.length) return true;
-      for (const source of members) open.push([source, name!]);
+      for (const each of members) open.push([each, column!]);
     }
     return false;
+  }
+
+  /** The position of a column of the query, `-1` when a `*` in front of it can move it. */
+  private positionOf({ names, outputs }: Query, column: string | number): number {
+    if (typeof column === 'number') return column;
+    const at = names ? names.indexOf(column) : outputs.findIndex(({ star, label }) => star || label === column);
+    return names || !outputs[at]?.star ? at : -1;
   }
 
   /** The entry of the SELECT list that gives the column, unless a `*` can. */
@@ -409,7 +427,7 @@ export class SqlResolver {
   /** Whether a change of `column` can pass through the member, to its own table or around it. */
   private passes(member: Member, column: string): boolean {
     const { parts, query } = member;
-    return Boolean(parts || (query && (!query.readOnly || this.hasColumn(member, column))));
+    return Boolean(parts || (query && !query.readOnly) || this.hasColumn(member, column));
   }
 
   /** The members behind each `*` of a query, or behind those that can give `column`. */

@@ -466,10 +466,30 @@ describe('the value SET gives to a variable', () => {
     ['a table that is not loaded', 'WITH q AS (SELECT * FROM dbo.T t CROSS JOIN dbo.Missing m) UPDATE q SET @v = z, b = 1', false],
     ['a function of a table that is not loaded', 'WITH q AS (SELECT t.b, ABS(z) AS k FROM dbo.T t CROSS JOIN dbo.Missing m) UPDATE q SET @v = k, b = 1', false],
     ['one of two tables that are not loaded', 'WITH q (w, x, y, k) AS (SELECT t.b, m.*, g.* FROM dbo.T t CROSS JOIN dbo.Missing m CROSS JOIN dbo.Gone g) UPDATE q SET @v = k, w = 1', true],
+    ['a column by its position behind a `*`', 'WITH q (x, y, u, k, j, w) AS (SELECT s.*, t.a, 1, t.b FROM dbo.T t CROSS JOIN dbo.S s) UPDATE q SET @v = k, w = 1', true],
     ['a row beside it', 'WITH q AS (SELECT t.b, z.k FROM dbo.T t CROSS JOIN dbo.S s CROSS APPLY (VALUES (s.c + 1)) z(k)) UPDATE q SET @v = k, b = 1', false],
     ['a row made of the changed table', 'WITH q AS (SELECT t.b, z.k FROM dbo.T t CROSS APPLY (VALUES (t.a + 1)) z(k)) UPDATE q SET @v = k, b = 1', true],
     ['a pivot beside it', 'WITH q AS (SELECT t.b, p.[1] FROM dbo.T t CROSS JOIN (SELECT * FROM dbo.S PIVOT (MAX(sid) FOR c IN ([1], [2])) x) p) UPDATE q SET @v = [1], b = 1', false],
   ])('of %s behind the changed query', (_form, sql, isRead) => expect(reads(sql)).toBe(isRead));
+
+  // `k` comes from an entry that is made of the changed table, however it hands the value on.
+  it.each([
+    ['(SELECT t.a + 1 AS k) z', true], ['(SELECT t.a AS k) z', true], ['(SELECT 5 AS k) z', false], ['(SELECT s.c AS k) z', false],
+    ['(VALUES (t.a)) z (k)', true], ['(VALUES (1), (t.a)) z (k)', true], ['(VALUES (1), (2), (t.a + 1)) z (k)', true], ['(VALUES (1), (s.c)) z (k)', false], ['(VALUES (1, t.a), (2, 3)) z (k, o)', false],
+    ['(VALUES (1, 2), (t.a, 3)) z (o, k)', false], ['(SELECT 1 AS k UNION ALL SELECT t.a) z', true], ['(SELECT c AS k FROM dbo.S UNION SELECT t.a) z', true], ['(SELECT 1 AS k UNION ALL (SELECT 2 UNION ALL SELECT t.a)) z', true],
+    ['(SELECT 1 AS k UNION (SELECT t.a)) z', true], ['((SELECT 1 AS k UNION ALL SELECT t.a) UNION ALL SELECT 2) z', true], ['(SELECT 1 AS k UNION ALL SELECT 2 UNION ALL SELECT s.c) z', false], ['(SELECT 1 AS k EXCEPT SELECT t.a) z', false],
+    ['(SELECT 1 AS k EXCEPT SELECT t.a UNION ALL SELECT t.a) z', true], ['(SELECT 1 AS o, 2 AS k UNION ALL SELECT t.a, 3) z', false], ['(SELECT s.*, 2 AS k UNION ALL SELECT t.a, 3, 4, 5) z', true],
+    ['(SELECT * FROM (VALUES (1), (t.a)) y (k)) z', true], ['(SELECT CASE WHEN 1 = 1 THEN y.k END AS k FROM (VALUES (1), (t.a)) y (k)) z', true],
+    ['(SELECT value AS k FROM STRING_SPLIT(t.a, \',\')) z', true], ['(SELECT value AS k FROM STRING_SPLIT(s.c, \',\')) z', false], ['(SELECT value AS k FROM OPENJSON(t.a)) z', true],
+    ['(SELECT f.x AS k FROM dbo.fn(t.a) f) z', true], ['(SELECT f.x AS k FROM dbo.fn(s.c) f) z', false], ['t.a.nodes(\'/x\') n (x) CROSS APPLY (SELECT n.x.value(\'.\', \'int\') AS k) z', true],
+    ['s.c.nodes(\'/x\') n (x) CROSS APPLY (SELECT n.x.value(\'.\', \'int\') AS k) z', false],
+  ])('of an entry beside the changed table: %s', (entry, isRead) => {
+    const from = `FROM dbo.T t CROSS JOIN dbo.S s CROSS APPLY ${entry}`;
+    expect(reads(`UPDATE t SET @v = z.k, b = 1 ${from}`), 'beside').toBe(isRead);
+    expect(reads(`UPDATE t SET @v = k + 1, b = 1 ${from}`), 'bare').toBe(isRead);
+    expect(reads(`WITH q AS (SELECT t.b, z.k ${from}) UPDATE q SET @v = k, b = 1`), 'CTE').toBe(isRead);
+    expect(reads(`UPDATE q SET @v = q.k, b = 1 FROM (SELECT t.b, z.k ${from}) q`), 'subquery').toBe(isRead);
+  });
 
   it('of a chain of queries is followed in linear time', () => {
     const steps = (n: number) => readSql(`WITH q0 AS (SELECT t.b, s.c + 1 AS k FROM dbo.T t CROSS JOIN dbo.S s)${

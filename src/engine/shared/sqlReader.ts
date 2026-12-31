@@ -84,6 +84,10 @@ interface Range extends SqlStatement {
   own: Sources;
   /** The query this range is, so that its table list and its restrictions are kept. */
   query?: Query;
+  /** The query or the row of `VALUES` at hand; `query` is the first of them. */
+  branch?: Query;
+  /** Where the query at hand starts. */
+  start: number;
   inside?: Inside;
   /** The table-list entry that the arguments of a rowset function tell about. */
   tells?: Member;
@@ -100,6 +104,8 @@ interface Range extends SqlStatement {
   values?: Values;
   /** The SELECT list of the query is read. */
   listed?: boolean;
+  /** Each parenthesis is a row of `VALUES`. */
+  rows?: boolean;
   /** Behind the values of a query: what stands there hands none on. */
   closed?: boolean;
   /** How many `CASE` are open. */
@@ -188,7 +194,7 @@ class SqlReader {
   /** A range for a statement; a query keeps its SELECT list, as a table can be made of it. */
   private statement(statement: SqlStatement, isQuery: boolean): Range {
     const query: Query | undefined = isQuery ? { members: [], readOnly: false, from: statement.from - 1, outputs: [] } : undefined;
-    return { ...statement, changesRows: ROW_VERBS.has(statement.verb), own: query ?? { members: [] }, query, before: '', cases: 0 };
+    return { ...statement, changesRows: ROW_VERBS.has(statement.verb), own: query ?? { members: [] }, query, branch: query, start: statement.from, before: '', cases: 0 };
   }
 
   private key(at: number): string {
@@ -229,7 +235,7 @@ class SqlReader {
     const first = this.key(at + 1), { scope, plan } = this.range;
     this.ranges.push({
       from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1), odbc: this.isOdbc(at - 1),
-      scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0, ...more,
+      scope, plan, changesRows: CHANGE_VERBS.has(first) ? ROW_VERBS.has(first) : this.range.changesRows, outer, query, branch: query, start: at + 1, own: query ?? { members: [], outer }, inside, cases: 0, ...more,
     });
     return end + 1;
   }
@@ -277,10 +283,8 @@ class SqlReader {
         range.values = { operand: true, count: 0, entry: {}, list: 'SET' };
         return this.readField(range.values, at + 1);
       case 'VALUES':
-        if (!range.query || range.listed || this.key(at + 1) !== '(') break;
-        // The first row of `VALUES (..), (..)` has a value for every column.
-        range.listed = true;
-        return this.enter(at + 1, range.own, undefined, { taken: range.inside?.taken, each: !range.inside?.taken, entries: range.query.outputs });
+        range.rows = range.query && !range.listed;
+        break;
       case 'OUTPUT': this.startOutput(); break;
       case 'THEN':
         if (verb !== 'MERGE' || !change) break;
@@ -291,8 +295,8 @@ class SqlReader {
         break;
       case 'UNION': case 'EXCEPT': case 'INTERSECT':
         this.endQuery();
-        range.own = { members: [], outer: range.outer };
-        range.closed = false;
+        this.startBranch(at + (this.key(at + 1) === 'ALL' ? 2 : 1), word === 'UNION');
+        range.closed = range.rows = false;
     }
     return range.values ? this.readValue(range.values, at) : this.pass(at);
   }
@@ -348,24 +352,42 @@ class SqlReader {
   }
 
   private readParenthesis(at: number): number {
-    const { range } = this, { from, outer, own, query, inside, values, closed } = range;
-    // A query in a second pair of parentheses is still this query.
-    if (at === from && query) {
+    const { range } = this, { start, outer, inside, values, closed } = range;
+    if (range.rows) {
+      if (range.listed) this.startBranch(at, true);
       range.listed = true;
-      return this.enter(at, outer, query, inside);
+      return this.enter(at, range.own, undefined, { taken: inside?.taken, each: !inside?.taken, entries: range.branch!.outputs });
     }
+    // A query in a second pair of parentheses is still this query.
+    if (at === start && range.branch) {
+      range.listed = true;
+      return this.enter(at, outer, range.branch, inside);
+    }
+    const { own } = range;
     if (values) return this.enter(at, own, undefined, this.insideValue(values, at));
     return this.enter(at, own, undefined, closed ? undefined : inside && { taken: inside.taken });
   }
 
+  /** Starts another query of a set operator or row of `VALUES`; if it `adds`, it gives values. */
+  private startBranch(at: number, adds: boolean): void {
+    const { range } = this, { query, outer } = range;
+    range.own = { members: [], outer };
+    range.start = at;
+    range.listed = false;
+    if (!query) return;
+    const branch: Query = { members: [], outer, readOnly: true, from: at, outputs: [] };
+    range.own = range.branch = branch;
+    if (adds) (query.added ??= []).push(branch);
+  }
+
   /** Reads the head of the query at `at`: `SELECT DISTINCT TOP (1) PERCENT WITH TIES`. */
   private readSelect(at: number): number {
-    const { range } = this, { query, own, inside } = range;
+    const { range } = this, { branch, own, inside } = range;
     at = this.pass(at);
     if (/^(ALL|DISTINCT)$/.test(this.key(at))) at = this.pass(at);
     at = this.readTop(at, own);
-    if (!query && !inside?.taken) return at;
-    const entries = own === query && !range.listed ? query.outputs : undefined;
+    if (!branch && !inside?.taken) return at;
+    const entries = own === branch && !range.listed ? branch.outputs : undefined;
     range.listed = true;
     range.values = this.startEntry({ operand: true, count: 0, entry: {}, entries, taken: inside?.taken, each: !inside?.taken, list: 'SELECT' });
     return this.readLabel(range.values, at);
@@ -539,10 +561,10 @@ class SqlReader {
   }
 
   private endQuery(): void {
-    const { query, own, listed } = this.range;
+    const { branch, own, listed } = this.range;
     this.endValues();
     // In Fabric the list can be left out, `FROM dbo.T`; `(UPDATE .. OUTPUT ..) d` has its own.
-    if (own === query && !listed) query.outputs.push({ star: true });
+    if (own === branch && !listed) branch.outputs.push({ star: true });
     this.range.listed = true;
   }
 
@@ -832,7 +854,7 @@ class SqlReader {
 
   /** Reads one object or subquery of a table list; returns the index behind it. */
   private readTable(at: number, outer?: Sources, source?: readonly string[]): number {
-    const { own: { members }, inside: around } = this.range, taken = around?.taken, inside = taken && { taken };
+    const { own: { members }, inside: around } = this.range, inside = around?.taken && { taken: around.taken };
     if (this.key(at) === '(') {
       const query: Query = { members: [], outer, readOnly: false, givesHidden: this.range.changesRows, from: at, outputs: [] };
       members.push({ alias: '', at, query });
@@ -852,15 +874,17 @@ class SqlReader {
     // Only the function of the database can take a change.
     const name = rowset && !local ? undefined : parts, query = !rowset && this.listedCte(parts, at) || undefined;
     const args: Output[] | undefined = rowset && callName === 'STRING_SPLIT' ? [] : undefined;
+    // What a function gives is made of its arguments.
+    const call = opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), taken = call ? inside?.taken ?? [] : undefined;
     const member: Member = { alias: this.fold(name?.at(-1) ?? ''), at, implied: !query && parts && parts.length > 1, parts: query ? undefined : name, query,
-      call: opens && !query && (Boolean(rowset) || !HINTS.has(this.key(open + 1))), args, ...(rowset && { builtIn: callName || this.key(at), local }) };
+      call, taken, args, ...(rowset && { builtIn: callName || this.key(at), local }) };
     members.push(member);
     const table = parts && !query && this.localTable(at);
     if (table) this.local.push({ name: table, member });
     if (!rowset && !query) this.add('read', parts, { member });
     if (!member.call) return open;
     if (!rowset && isTypeMethod(parts.at(-1)!)) this.take(at, taken, true);
-    if (!rowset) return this.enter(open, outer, undefined, inside);
+    if (!rowset) return this.enter(open, outer, undefined, { taken });
     const rows: Member | undefined = tabular && TABLE_ARGUMENT[word] ? { alias: '', at } : undefined;
     if (rows) members.push(rows);
     return this.enter(open, outer, undefined, { taken, entries: args }, { tells: rows ?? member });
