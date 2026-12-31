@@ -38,6 +38,10 @@ it.each([
   ['SELECT * FROM (((FROMX))) o', ['FROMX']],
   ['SELECT * FROM { dbo.A LEFT JOIN dbo.B b ON 1=1 }', ['dbo.A', 'dbo.B']],
   ['SELECT * FROM (((SELECT id FROM dbo.A) q, dbo.C c))', ['dbo.A', 'dbo.C']],
+  ['CREATE VIEW dbo.V AS SELECT v FROM dbo.A WITH CHECK OPTION', ['dbo.A']],
+  ['SELECT v FROM dbo.A; SELECT NEXT VALUE FOR', ['dbo.A']],
+  ["SELECT v 'label FROM dbo.A", []],
+  ['SELECT v AS FROM dbo.A', ['dbo.A']],
 ] satisfies [string, string[]][])('finds source objects: %s', (sql, expected) => {
   const names = readSql(sql, false, catalog).names.filter(name => name.use === 'read').map(name => name.parts.join('.'));
   expect([...new Set(names)].sort()).toEqual(expected);
@@ -46,6 +50,10 @@ it.each([
 it.each([
   ['INSERT dbo.A] SELECT v FROM dbo.A', []],
   ['INSERT TOP 3 dbo.A SELECT v FROM dbo.A', []],
+  ['UPDATE dbo.A SET = 7', ['dbo.A']],
+  ['UPDATE dbo.A SET WRITE(1)', ['dbo.A']],
+  ['WITH q (a, b) AS (SELECT * FROM (SELECT 1 AS v, 2 AS k, 3 + 4) x PIVOT (MAX(v) FOR k IN ([1])) p) UPDATE q SET a = 7', []],
+  ["UPDATE dbo.A SET @v = value('x'), v = 7", ['dbo.A']],
   ['CREATE TABLE dbo.A AS SELECT_A dbo.B', []],
   ['CREATE TABLE dbo.A AS NOSELECT dbo.B', []],
   ['UPDATE X SET v=7 FROM dbo.X JOIN sales.X ON 1=1', []],

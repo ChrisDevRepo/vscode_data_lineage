@@ -166,8 +166,9 @@ flowchart LR
 ```
 
 The reading is in [`src/engine/shared/`](../src/engine/shared/):
-`sqlTokens.ts` (tokens), `sqlStatements.ts` (where a statement starts and ends)
-and `sqlReader.ts` (what each statement reads, writes and calls).
+`sqlTokens.ts` (tokens), `sqlStatements.ts` (where a statement starts and ends),
+`sqlReader.ts` (what each statement reads, writes and calls) and `sqlResolver.ts` (the table behind an
+alias, a query or a column).
 [`src/engine/sqlBodyParser.ts`](../src/engine/sqlBodyParser.ts) applies the
 [custom parse rules](PARSE_RULES.md);
 [`src/engine/modelBuilder.ts`](../src/engine/modelBuilder.ts) looks each name up

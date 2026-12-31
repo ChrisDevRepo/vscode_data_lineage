@@ -385,7 +385,7 @@ export class SqlResolver {
   }
 
   /** The columns that a `*` of `by` gives of the member in their order, if all are known. */
-  private columnsIn(member: Member, by?: Query): Columns | undefined {
+  private columnsIn(member: Member, by: Query): Columns | undefined {
     const open = [member];
     for (let next = open.at(-1); next; next = open.at(-1)) {
       this.steps++;
@@ -417,10 +417,11 @@ export class SqlResolver {
   }
 
   /** The columns of the member as its column list, its query or the catalog tells them. */
-  private keptColumns(member: Member, by?: Query): Columns | undefined {
+  private keptColumns(member: Member, by: Query): Columns | undefined {
     const { parts, query } = member, names = query ? query.names : this.columnsOf(member);
     if (!names) return queryOf(member)?.columns ?? undefined;
-    return { names: by ? names.filter(name => !this.isHidden(by, member, name)) : [...names], xml: Boolean(parts && this.catalog?.columns(parts)?.some(({ type }) => /^xml\b/i.test(type))) };
+    const xml = Boolean(parts && this.catalog?.columns(parts)?.some(({ type }) => /^xml\b/i.test(type)));
+    return { names: names.filter(name => !this.isHidden(by, member, name)), xml };
   }
 
   /**
@@ -506,7 +507,7 @@ export class SqlResolver {
       // A CTE stands elsewhere, but its tables belong to the query that names it.
       if (closed ? !this.isOwn(query.from, closed) : query.readOnly) closed = query;
       // A pivot leaves out columns of the tables it reads, so a position in it is none in them.
-      if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnsIn(member)?.names[wanted];
+      if (typeof wanted === 'number' && query.start !== undefined) wanted = this.columnsIn(member, query)?.names[wanted];
       const [members, column] = (wanted !== undefined && this.supplier(query, wanted, closed))
         // A column that is not found can come from around the query, a changed row cannot.
         || [wanted !== undefined && query.outer ? [] : entries(query)];

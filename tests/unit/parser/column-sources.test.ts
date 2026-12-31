@@ -14,7 +14,7 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.Xa', columns: ['aid', 'xa:xml'] }, { name: 'dbo.Xb', columns: ['bid', 'xb:xml'] }, { name: 'dbo.Sp', columns: ['id', 's1', 's2', 'cs:xml'] },
  
   { name: 'dbo.D', columns: ['did', 'dbo:xml'] }, { name: 'dbo.H', columns: ['hid', 'dbo:hierarchyid'] },
-  { name: 'dbo.Ck', columns: ['ckid:int:key', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
+  { name: 'dbo.Ck', columns: ['ckid:int:key', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.K2', columns: ['x', 'k1:int:key', 'y', 'k2:int:key'] }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
   { name: 'dbo.nodes', type: 'function', columns: ['c'] },
   { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
 ];
@@ -431,6 +431,8 @@ describe('a table variable, a temp table and a rowset function have the columns 
     ['WITH q AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct (v, c, k), dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
     ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
     ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET b = 5', 't < ck t'],
+    ['WITH q (v, c, k, l, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.K2, (k2, k1), (1, 1)) ct, dbo.T) UPDATE q SET b = 5', 't < k2 t'],
+    ['WITH q (v, c, k, l, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.K2, (k2, k1), (1, 1)) ct, dbo.T) UPDATE q SET l = 5', 'k2 < k2 t'],
   ])('a change passes through CHANGETABLE(VERSION ..) to its table: %s', async (sql, links) => {
     expect(await flow(sql)).toBe(links);
   });

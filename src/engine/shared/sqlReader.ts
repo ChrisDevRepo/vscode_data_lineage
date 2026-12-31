@@ -402,7 +402,7 @@ class SqlReader {
     if (word === 'AS' || kind === 'string' || (name && !period && word !== 'USING' && !/^(COLLATE|WITHIN|AT)$/.test(word))) {
       const label = word === 'AS' ? at + 1 : at;
       values.entry.label = this.label(label);
-      return label + 1;
+      return label + Number(values.entry.label !== undefined);
     }
     if (period && word === '*') {
       const { entry, taken } = values, last = taken?.at(-1);
@@ -509,7 +509,7 @@ class SqlReader {
       // `column.WRITE(..)` and `column.STSrid =` name the column first.
       const name = this.nameAt(at), first = name?.at(-2);
       const member = this.key(at + 1) === '(' || (first && this.fold(first) !== change.member!.alias);
-      change.column = name?.[0] === VARIABLE ? VARIABLE : this.fold((member ? first : name?.at(-1)) ?? '');
+      change.column = this.fold((member ? first : name?.at(-1)) ?? '');
     }
     return value;
   }
@@ -661,7 +661,7 @@ class SqlReader {
 
   /** String literals name fields only in projection alias positions. */
   private label(at: number): string | undefined {
-    return this.tokens[at]?.kind === 'string' ? this.fold(this.literal(at) ?? '') : this.last(at) || undefined;
+    return this.tokens[at]?.kind === 'string' ? this.fold(this.literal(at)!) : this.last(at) || undefined;
   }
 
   /** BULK paths share the DATA_SOURCE of their own option list. */
