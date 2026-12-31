@@ -242,6 +242,16 @@ describe('a set operator, DISTINCT and GROUP BY keep the names and pass on an ou
 });
 
 describe('a column list proves how many columns a `*` over an xml column gives', () => {
+  // Without a column the INSERT takes the first one; a `*` gives one column at least and the last `*` all the others.
+  it.each([
+    ['WITH q AS (SELECT x.* FROM dbo.Xa x, dbo.T t) INSERT q VALUES (1, NULL)', 'xa < t xa'],
+    ['WITH q AS (SELECT x.*, t.a FROM dbo.Xa x, dbo.T t) INSERT q VALUES (1, NULL, 1)', 'xa < t xa'],
+    ['WITH q AS (SELECT t.a, x.* FROM dbo.Xa x, dbo.T t) INSERT q VALUES (1, 1, NULL)', 't < t xa'],
+    ['WITH q AS (SELECT y.* FROM (SELECT x.* FROM dbo.Xa x, dbo.T t) y) INSERT q VALUES (1, NULL)', 'xa < t xa'],
+  ])('%s', async (sql, links) => {
+    expect(await flow(sql)).toBe(links);
+  });
+
   it.each([
     ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p3 = NULL;', 'xb < xa xb'],
     ['WITH q (p1,p2,p3,p4) AS (SELECT a.*, x.* FROM dbo.Xa a, dbo.Xb x) UPDATE q SET p1 = NULL;', 'xa < xa xb'],

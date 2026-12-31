@@ -447,13 +447,14 @@ export class SqlResolver {
         if (stars.length) parts.splice(unknown[0], 0, { member: stars.length === 1 ? stars[0].member : undefined, width });
       }
       for (const { member, width, ref: source } of parts) {
-        if (width === undefined) return;
-        if (at < width) {
+        // A `*` of unknown width gives one column at least, and as the last entry all others.
+        if (width === undefined ? !at || member === parts.at(-1)!.member : at < width) {
           if (member?.query) member.query.exact = query.exact;
           if (member) return [[member], at];
           ref = source;
           break;
         }
+        if (width === undefined) return;
         at -= width;
       }
     } else if (typeof wanted === 'string' && !names) {
