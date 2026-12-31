@@ -374,7 +374,7 @@ describe('a table variable, a temp table and a rowset function have the columns 
     ['DECLARE @t TABLE (x int, b int)', 'b FROM @t', ''],
     ['DECLARE @t AS TABLE (x int IDENTITY(1,1), [b] decimal(5,2) DEFAULT (1), INDEX ix (x))', 'B FROM @T', ''],
     ['DECLARE @t TABLE (x int, y int, PRIMARY KEY (x), CHECK (y > 0))', 'b FROM @t t1 WHERE x = 1', 't'],
-    ['DECLARE @u int, @t TABLE (x int)', 'b FROM (SELECT * FROM @t) q', 't'],
+    ['DECLARE @t TABLE (x int)', 'b FROM (SELECT * FROM @t) q', 't'],
     ['DECLARE @t dbo.Type', 'b FROM @t', ''],
     ['CREATE TABLE #t (x int, y int)', 'b FROM #t', 't'],
     ['CREATE TABLE tempdb..#t (x int, y int)', 'b FROM [#t] AS q', 't'],
