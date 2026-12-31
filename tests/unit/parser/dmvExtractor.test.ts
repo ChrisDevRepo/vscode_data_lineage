@@ -6,7 +6,7 @@ import { readFileSync } from 'fs';
 import * as yaml from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 import { buildModelFromDmv, buildSchemaPreview, validateQueryResult } from '../../../src/engine/dmvExtractor';
-import { formatColumnType } from '../../../src/engine/types';
+import { DMV_TYPE_MAP, ELEMENT_TYPE_MAP, OBJECT_TYPES, formatColumnType } from '../../../src/engine/types';
 import type { DmvResults } from '../../../src/engine/dmvExtractor';
 import type { SimpleExecuteResult, IDbColumn } from '../../../src/types/database';
 import { expandSchemaPlaceholder, validateSchemaPlaceholder } from '../../../src/utils/sql';
@@ -945,4 +945,14 @@ describe('empty metadata catalog', () => {
     };
     expect(buildSchemaPreview(empty).warnings).toEqual([expect.stringMatching(/No user objects found.*VIEW DEFINITION/)]);
   });
+});
+
+it('every catalog query and the package import load the same kinds of objects', () => {
+  const { queries } = yaml.load(readFileSync(rootPath('assets/dmvQueries.yaml'), 'utf-8')) as { queries: DmvQuery[] };
+  for (const name of ['schema-preview', 'all-objects', 'nodes']) {
+    const listed = /o\.type IN \(([^)]*)\)/.exec(queries.find(query => query.name === name)!.sql)![1];
+    expect(listed.split(',').map(code => code.trim().slice(1, -1)).sort(), name).toEqual(Object.keys(DMV_TYPE_MAP).sort());
+  }
+  expect(new Set(Object.values(DMV_TYPE_MAP))).toEqual(new Set(OBJECT_TYPES));
+  expect(new Set(Object.values(ELEMENT_TYPE_MAP))).toEqual(new Set(OBJECT_TYPES));
 });
