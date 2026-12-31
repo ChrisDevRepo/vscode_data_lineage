@@ -71,8 +71,6 @@ interface Wrapped {
 
 /** A statement or the inside of a parenthesis, with how far it is read. */
 interface Range extends SqlStatement {
-  /** The statement is an UPDATE, DELETE or MERGE. */
-  changesRows: boolean;
   scope?: Scope;
   /** What stands around it. */
   outer?: Sources;
@@ -98,8 +96,6 @@ interface Range extends SqlStatement {
 
 const TEXT_VERBS = words('READTEXT WRITETEXT UPDATETEXT');
 const CHANGE_VERBS = words('INSERT UPDATE DELETE MERGE TRUNCATE bulk_insert');
-/** Verbs of a change to rows that are there. */
-const ROW_VERBS = words('UPDATE DELETE MERGE');
 /** Arithmetic and bitwise operators, also as part of a compound assignment. */
 const OPERATOR = /^[+*/%&|^-]$/;
 /** Words that start another clause: a list of values or tables ends there. */
@@ -175,7 +171,7 @@ class SqlReader {
   /** A range for a statement; a query keeps its SELECT list, as a table can be made of it. */
   private statement(statement: SqlStatement, isQuery: boolean): Range {
     const query: Query | undefined = isQuery ? { members: [], readOnly: false, from: statement.from - 1, outputs: [] } : undefined;
-    return { ...statement, changesRows: ROW_VERBS.has(statement.verb), own: query ?? { members: [] }, query, before: '', cases: 0 };
+    return { ...statement, own: query ?? { members: [] }, query, before: '', cases: 0 };
   }
 
   private key(at: number): string {
@@ -213,10 +209,10 @@ class SqlReader {
   private enter(at: number, outer?: Sources, query?: Query, inside?: Inside): number {
     const end = this.close.get(at);
     if (end === undefined) return at + 1;
-    const first = this.key(at + 1), { scope, plan, changesRows } = this.range;
+    const first = this.key(at + 1), { scope, plan } = this.range;
     this.ranges.push({
       from: at + 1, to: end, at: at + 1, verb: NESTED_VERBS.has(first) ? first : '', before: this.key(at - 1),
-      scope, plan, changesRows, outer, query, own: query ?? { members: [], outer }, inside, cases: 0,
+      scope, plan, outer, query, own: query ?? { members: [], outer }, inside, cases: 0,
     });
     return end + 1;
   }
@@ -576,7 +572,7 @@ class SqlReader {
       if (!name) return at;
       const names = this.columnNames(at + 1), as = names ? this.behind(at + 1) : at + 1;
       if (this.key(as) !== 'AS' || !this.close.has(as + 1)) return at;
-      const query: Query = { members: [], readOnly: false, givesHidden: this.range.changesRows, from: as + 1, outputs: [], names };
+      const query: Query = { members: [], readOnly: false, from: as + 1, outputs: [], names };
       scope.ctes.set(this.fold(name[0]), query);
       at = this.enter(as + 1, undefined, query);
       if (this.key(at) !== ',') return at;
@@ -618,7 +614,7 @@ class SqlReader {
       range.change = range.own.change = change;
       // An INSERT, also of a MERGE, hands on no row the table held.
       range.changesOld = verb === 'UPDATE' || verb === 'DELETE';
-      change.changesRows = ROW_VERBS.has(verb);
+      change.changesRows = range.changesOld || verb === 'MERGE';
       // `DELETE FROM schema.table` also counts as a read of the table.
       if (verb === 'DELETE' && from && change.parts.at(-2)) this.add('read', change.parts);
       if (verb === 'INSERT') this.readFirstColumn(this.key(behind) === 'WITH' ? this.behind(behind + 1) : behind, change);
@@ -783,7 +779,7 @@ class SqlReader {
   private readTable(at: number, outer?: Sources, source?: readonly string[]): number {
     const { own: { members }, inside: around } = this.range, taken = around?.taken, inside = taken && { taken };
     if (this.key(at) === '(') {
-      const query: Query = { members: [], outer, readOnly: false, givesHidden: this.range.changesRows, from: at, outputs: [] };
+      const query: Query = { members: [], outer, readOnly: false, from: at, outputs: [] };
       members.push({ alias: '', at, query });
       return this.enter(at, outer, query, inside);
     }
@@ -808,7 +804,6 @@ class SqlReader {
     if (table) this.local.push({ name: table, member });
     if (argument) {
       if (!this.cteOf(argument.parts, at)) this.add('read', argument.parts);
-      if (this.key(at) === 'CHANGETABLE') member.query = this.changesOf(argument.parts, argument.at);
       if (argument.alias) members.push({ alias: argument.alias, at, like: this.shapeOf(argument.parts, argument.at) });
     } else if (!rowset && !query) this.add('read', parts, { member });
     if (!member.call) return open;
@@ -820,22 +815,6 @@ class SqlReader {
   private shapeOf(parts: readonly string[], at: number): Query {
     const query = this.cteOf(parts, at), member: Member = { alias: this.fold(parts.at(-1)!), at, ...(query ? { query } : { parts }) };
     return { members: [member], readOnly: true, from: at - 1, outputs: [{ star: true }] };
-  }
-
-  /**
-   * What `CHANGETABLE(CHANGES T, 0)` or `CHANGETABLE(VERSION T, (key), (1))` gives: its own columns
-   * and the key of T, the table named at `at`. A change passes through VERSION.
-   */
-  private changesOf(parts: readonly string[], at: number): Query {
-    const isVersion = this.key(at - 1) === 'VERSION';
-    const own = isVersion ? 'version context' : 'version creation_version operation columns context';
-    let keys = this.catalog?.columns(parts)?.filter(({ pkOrdinal }) => pkOrdinal)
-      .sort((a, b) => a.pkOrdinal! - b.pkOrdinal!).map(({ name }) => this.fold(name));
-    if (!keys?.length && isVersion) keys = this.columnNames(at + 2);
-    return { ...this.shapeOf(parts, at), readOnly: !isVersion, outputs: [
-      ...own.split(' ').map(name => ({ label: this.fold(`SYS_CHANGE_${name.toUpperCase()}`) })),
-      ...(keys?.length ? keys.map(key => ({ label: key, ref: [key] })) : [{ star: true }]),
-    ] };
   }
 
   /** The table a rowset function names in its arguments, with its alias. */
@@ -919,7 +898,7 @@ class SqlReader {
         this.take(next, this.range.inside?.taken, false, input);
       }
     }
-    const pivot: Member = { alias: '', at, first: input.start, query: { ...input, givesHidden: this.range.changesRows, from: at, readOnly: true, outputs } };
+    const pivot: Member = { alias: '', at, first: input.start, query: { ...input, from: at, readOnly: true, outputs } };
     for (const member of input.members.slice(input.start)) member.pivotedAt ??= input.end;
     input.members.push(pivot);
     return pivot;

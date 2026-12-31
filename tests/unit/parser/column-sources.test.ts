@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readSql } from '../../../src/engine/shared/sqlReader';
-import { LOADS, catalogOf, lineageOf, load, type SourceObject } from '../helpers/loadPaths';
+import { catalogOf, lineageOf, load, type SourceObject } from '../helpers/loadPaths';
 
 const OBJECTS: SourceObject[] = [
   { name: 'dbo.T', columns: ['id', 'a', 'b', 'd'] }, { name: 'dbo.S', columns: ['sid', 'c', 'g'] },
@@ -14,7 +14,7 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.Xa', columns: ['aid', 'xa:xml'] }, { name: 'dbo.Xb', columns: ['bid', 'xb:xml'] }, { name: 'dbo.Sp', columns: ['id', 's1', 's2', 'cs:xml'] },
  
   { name: 'dbo.D', columns: ['did', 'dbo:xml'] }, { name: 'dbo.H', columns: ['hid', 'dbo:hierarchyid'] },
-  { name: 'dbo.Ck', columns: ['ckid:int:key', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.K2', columns: ['x', 'k1:int:key', 'y', 'k2:int:key'] }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
+  { name: 'dbo.Ck', columns: ['ckid', 'a', 'z'] }, { name: 'dbo.Ch' }, { name: 'dbo.J', columns: ['jid', 'j:nvarchar', 'vec:varbinary'] },
   { name: 'dbo.nodes', type: 'function', columns: ['c'] },
   { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'] },
 ];
@@ -403,12 +403,8 @@ describe('a table variable, a temp table and a rowset function have the columns 
     ['', "b FROM OPENROWSET(BULK 'f', FORMATFILE = 'g') x", 'f'],
     ['', 'b FROM dbo.J CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = j, CHUNK_TYPE = FIXED, CHUNK_SIZE = 10) c', 'j t'],
     ['', 'chunk_order FROM dbo.J CROSS APPLY AI_GENERATE_CHUNKS(SOURCE = j, CHUNK_TYPE = FIXED, CHUNK_SIZE = 10) c', 'j'],
-    ['', 'b FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck t'],
-    ['', 'a FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck t'],
     ['', 'ckid FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck'],
     ['', 'SYS_CHANGE_OPERATION FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct', 'ck'],
-    ['', 'SYS_CHANGE_VERSION + b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct', 'ck t'],
-    ['', 'a FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) AS ct', 'ck t'],
     ['', 'b FROM CHANGETABLE(CHANGES dbo.Ck, 0) ct (v, w, o, c, x, b)', 'ck'],
     ['', 'b FROM CHANGETABLE(CHANGES dbo.Ch, 0) ct', 'ch'],
     ['', 'b FROM CHANGETABLE(VERSION dbo.Ch, (id), (1)) ct', 'ch t'],
@@ -423,19 +419,6 @@ describe('a table variable, a temp table and a rowset function have the columns 
     expect(await flow(`DECLARE @v int; DECLARE @a TABLE (x int); ${second}; UPDATE dbo.T SET @v = (SELECT b FROM @b), a = 1`)).toBe('t < ');
     expect(await flow(`DECLARE @v int; DECLARE @a TABLE (x int); ${second}; UPDATE dbo.T SET @v = (SELECT b FROM @a), a = 1`)).toBe('t < t');
   });
-
-  it.each([
-    ['UPDATE ct SET ckid = 5 FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct', 'ck < ck'],
-    ['WITH q AS (SELECT * FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct) UPDATE q SET ckid = 5', 'ck < ck'],
-    ['WITH q AS (SELECT ct.ckid AS k, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
-    ['WITH q AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct (v, c, k), dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
-    ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET k = 5', 'ck < ck t'],
-    ['WITH q (v, c, k, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) ct, dbo.T) UPDATE q SET b = 5', 't < ck t'],
-    ['WITH q (v, c, k, l, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.K2, (k2, k1), (1, 1)) ct, dbo.T) UPDATE q SET b = 5', 't < k2 t'],
-    ['WITH q (v, c, k, l, b) AS (SELECT ct.*, b FROM CHANGETABLE(VERSION dbo.K2, (k2, k1), (1, 1)) ct, dbo.T) UPDATE q SET l = 5', 'k2 < k2 t'],
-  ])('a change passes through CHANGETABLE(VERSION ..) to its table: %s', async (sql, links) => {
-    expect(await flow(sql)).toBe(links);
-  });
 });
 
 describe('a MERGE that only deletes takes the rows of the first table, a named column names its own', () => {
@@ -445,6 +428,9 @@ describe('a MERGE that only deletes takes the rows of the first table, a named c
     ['SELECT s.* FROM dbo.U u CROSS JOIN dbo.S s', 'THEN DELETE', 'u'], ['SELECT s.* FROM dbo.S s CROSS JOIN dbo.U u', 'THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'THEN DELETE', 'u'], ['SELECT s.sid FROM (SELECT * FROM dbo.U) u JOIN dbo.S s ON u.uid = s.sid', 'THEN DELETE', 'u'],
     ['SELECT s.sid FROM (VALUES (1)) v (x) CROSS JOIN dbo.S s', 'THEN DELETE', 's'],
+    ['SELECT s.sid FROM GENERATE_SERIES(1, 1) g, dbo.S s', 'THEN DELETE', 's'],
+    ['SELECT s.sid FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) f, dbo.S s', 'THEN DELETE', 's'],
+    ['SELECT s.sid FROM CHANGETABLE(CHANGES dbo.Ck, 0) f, dbo.S s', 'THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN UPDATE SET sid = 9 WHEN MATCHED THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN DELETE WHEN MATCHED THEN UPDATE SET sid = 9', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'THEN DELETE WHEN NOT MATCHED THEN INSERT (sid) VALUES (5)', 's'],
@@ -465,32 +451,4 @@ describe('an entry that only converts or signs one column passes it on, a string
     ["b 'c' FROM dbo.S", 's t'], ["sid 'b' FROM dbo.S", 's'], ["z.b FROM (SELECT sid 'b' FROM dbo.S) z", 's'], ["b FROM (SELECT sid 'x', 1 'b' FROM dbo.S) z", 's'],
     ["b FROM (SELECT sid N'x' FROM dbo.S) z", 's t'],
   ])('SELECT TOP 1 %s', async (value, reads) => expect(await valueOf(value)).toBe(`t < ${reads}`));
-});
-
-describe('`*` leaves out hidden columns in SELECT and INSERT and counts them in UPDATE, DELETE and MERGE', () => {
-  const objects: SourceObject[] = [
-    { name: 'dbo.Hid', columns: ['a', 'b', 'vf:datetime2:hidden', 'vt:datetime2:hidden'] },
-    { name: 'dbo.X4', columns: ['c', 'd', 'e', 'f'] }, { name: 'dbo.XV', columns: ['c', 'vf:datetime2'] },
-  ];
-  const BOTH = 'SELECT h.*, x.* FROM dbo.Hid h, dbo.X4 x', VALUE = 'UPDATE dbo.XV SET @v = (SELECT TOP 1 vf FROM';
-  describe.each(LOADS)('%s', by => {
-    it.each([
-      [`WITH q (a,b,c,d,e,f) AS (${BOTH}) INSERT q (c) VALUES (1)`, 'hid>p p>x4 x4>p'],
-      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) UPDATE q SET c = 1`, 'hid>p p>x4 x4>p'],
-      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) UPDATE q SET b = 1`, 'hid>p p>hid x4>p'],
-      [`WITH q (a,b,s,t,c,d,e,f) AS (${BOTH}) MERGE q USING (SELECT 1 z) s ON 1 = 0 WHEN MATCHED THEN UPDATE SET c = 1;`, 'hid>p p>x4 x4>p'],
-      [`WITH p AS (${BOTH}), q (a,b,c,d,e,f) AS (SELECT * FROM p) INSERT q (c) VALUES (1)`, 'hid>p p>x4 x4>p'],
-      [`WITH p AS (${BOTH}), q (a,b,s,t,c,d,e,f) AS (SELECT * FROM p) UPDATE q SET c = 1`, 'hid>p p>x4 x4>p'],
-      [`UPDATE q SET c = 1 FROM (${BOTH}) q (a,b,s,t,c,d,e,f)`, 'hid>p p>x4 x4>p'],
-      ['WITH q AS (SELECT h.*, x.* FROM dbo.Hid h, dbo.XV x) INSERT q (vf) VALUES (NULL)', 'hid>p p>xv xv>p'],
-      ['WITH q AS (SELECT vf, d FROM dbo.Hid h, dbo.X4 x) INSERT q (vf) VALUES (DEFAULT)', 'hid>p p>hid x4>p'],
-      [`${VALUE} dbo.Hid), c = 1`, 'hid>p p>xv'],
-      [`${VALUE} (SELECT * FROM dbo.Hid) q), c = 1`, 'hid>p p>xv'],
-      [`${VALUE} (SELECT a, b FROM dbo.Hid) q), c = 1`, 'hid>p p>xv xv>p'],
-      [`WITH p AS (SELECT * FROM dbo.Hid) ${VALUE} p), c = 1`, 'hid>p p>xv'],
-      [`SELECT * INTO #t FROM dbo.Hid; ${VALUE} #t), c = 1`, 'hid>p p>xv xv>p'],
-    ])('%s', async (sql, links) => {
-      expect(lineageOf(await load(by, { objects: [...objects, { name: 'dbo.P', type: 'procedure', sql }] })).join(' ')).toBe(links);
-    });
-  });
 });

@@ -223,7 +223,6 @@ Column metadata for tables, views, table-valued functions and external tables.
 | `default_expression` *(optional)* | string/null | SQL expression from the column's default constraint; `(definition not available)` for a bound default object or an unreadable definition; null when the column has no default. |
 | `computed_expression` *(optional)* | string/null | Formula of a computed column; `(definition not available)` for an unreadable definition; null when the column is not computed. Synapse Dedicated Pool, Fabric Data Warehouse and an unidentified platform receive the query without the lines marked `-- not sent to warehouses`. |
 | `pk_ordinal` *(optional)* | int/null | Primary key ordinal (1-based). NULL for non-PK columns. Not validated. |
-| `is_hidden` *(optional)* | bit/bool | `SELECT *` leaves the column out, as it does the period columns of a temporal table made `HIDDEN`. Not read from Synapse Dedicated Pool, Fabric Data Warehouse and an unidentified platform. |
 
 ### `constraints` — table constraints (Phase 2, optional)
 
