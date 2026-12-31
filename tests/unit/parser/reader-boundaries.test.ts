@@ -3,8 +3,8 @@ import { readSql } from '../../../src/engine/shared/sqlReader';
 import { compileParseRules, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { splitStatements } from '../../../src/engine/shared/sqlStatements';
 import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
-import { within } from '../helpers/bodyNames';
 import { catalogOf } from '../helpers/loadPaths';
+import { within } from '../helpers/timeLimit';
 
 // Recovery cases assert only the reader output affected by the damaged syntax.
 const catalog = catalogOf(() => undefined);

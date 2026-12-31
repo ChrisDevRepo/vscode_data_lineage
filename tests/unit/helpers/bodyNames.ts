@@ -1,5 +1,4 @@
 /** The names of a body grouped by direction and distance, as the parser tests state them. */
-import { runInNewContext } from 'vm';
 import * as parser from '../../../src/engine/sqlBodyParser';
 import { nodeId } from '../../../src/engine/shared/sqlIdentifier';
 import type { NameUse } from '../../../src/engine/shared/sqlReader';
@@ -29,8 +28,3 @@ export function parseSqlBody(rules: Rules, sql: string, object?: string, cs = fa
 }
 
 export const extractExternalRefs = (rules: Rules, sql: string) => parser.parseSqlBody(rules, sql).files;
-
-/** The result of `read`; a reader that never ends throws instead of stopping the test run. */
-export function within<T>(milliseconds: number, read: () => T): T {
-  return runInNewContext('read()', { read }, { timeout: milliseconds }) as T;
-}
