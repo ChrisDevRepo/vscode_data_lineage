@@ -16,7 +16,7 @@ import { ROW_VERBS, SqlResolver, type Change, type Member, type NameUse, type Ou
 import { NO_DATA, SET_OPERATOR, START, splitStatements, words, type SqlStatement } from './sqlStatements';
 import { VARIABLE, matchParens, tokenizeSql, type SqlToken } from './sqlTokens';
 
-export type { NameUse, SqlCatalog, SqlName } from './sqlResolver';
+export type { NameUse, Query, SqlCatalog, SqlName } from './sqlResolver';
 
 /** Variables and temp tables are never lineage nodes. */
 export function isLineageName({ parts }: Pick<SqlName, 'parts'>): boolean {
@@ -31,6 +31,8 @@ export interface SqlReading {
   created: string[];
   files: ExternalRef[];
   unsupported: ReadonlySet<'Cursor' | 'Dynamic SQL'>;
+  /** The query of a view or an inline function. */
+  query?: Query;
   /** Tokens looked at and table-list entries visited: the work done, for the linear-time test. */
   steps: number;
 }
@@ -143,6 +145,8 @@ class SqlReader {
   private readonly local: { name: string; member: Member }[] = [];
   /** From the outermost to the innermost. */
   private readonly wrapped: Wrapped[] = [];
+  /** What an inline function returns in parentheses. */
+  private returned?: Query;
   private readonly files: ExternalRef[] = [];
   private readonly defined: (readonly string[])[] = [];
   private readonly created: string[] = [];
@@ -167,7 +171,8 @@ class SqlReader {
     const resolver = new SqlResolver(this.caseSensitive, this.catalog);
     const names = resolver.resolve(this.names, this.changes);
     const { files, defined, created, unsupported } = this;
-    return { names, files, defined, created, unsupported, steps: this.steps + resolver.steps };
+    const query = this.returned ?? this.ranges.find(({ verb }) => verb === 'SELECT')?.query;
+    return { names, query, files, defined, created, unsupported, steps: this.steps + resolver.steps };
   }
 
   /** A range for a statement; a query keeps its SELECT list, as a table can be made of it. */
@@ -247,6 +252,10 @@ class SqlReader {
       case 'OPTION': if (this.key(at + 1) === '(') return this.behind(at + 1); break;
       // Synapse and Fabric also take a list: `BULK ('a', 'b')`.
       case 'BULK': if (at === range.from && range.before === 'OPENROWSET') return this.readFiles(at + 1, 'openrowset'); break;
+      case 'RETURN':
+        if (this.key(at + 1) !== '(') break;
+        this.returned = { members: [], readOnly: false, from: at + 1, outputs: [] };
+        return this.enter(at + 1, undefined, this.returned);
       case 'SET':
         if (!change) break;
         range.values = { operand: true, count: 0, entry: {}, list: 'SET' };

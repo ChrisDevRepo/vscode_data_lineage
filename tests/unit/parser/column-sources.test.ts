@@ -18,6 +18,12 @@ const OBJECTS: SourceObject[] = [
   { name: 'dbo.nodes', type: 'function', columns: ['c'] },
   { name: 'dbo.Ft', type: 'function', columns: ['f', 'fc'], sql: 'RETURNS TABLE AS RETURN SELECT uid AS f, k AS fc FROM dbo.U' },
   { name: 'dbo.Fr', type: 'function', columns: ['n'], sql: 'RETURNS TABLE AS RETURN SELECT value AS n FROM GENERATE_SERIES(1, 9)' },
+  { name: 'dbo.Fw', type: 'function', columns: ['m'], sql: 'RETURNS TABLE AS RETURN SELECT (SELECT MAX(k) FROM dbo.U) AS m' },
+  { name: 'dbo.Fp', type: 'function', columns: ['f'], sql: 'RETURNS TABLE AS RETURN (SELECT uid AS f FROM dbo.U)' },
+  { name: 'dbo.Fc', type: 'function', columns: ['f'], sql: 'RETURNS TABLE AS RETURN WITH c AS (SELECT uid AS f FROM dbo.U) SELECT f FROM c' },
+  { name: 'dbo.Fn', type: 'function', columns: ['m'], sql: 'RETURNS TABLE AS RETURN SELECT w.m FROM dbo.Fw() w, dbo.U u' },
+  { name: 'dbo.Vv', type: 'view', columns: ['x'], sql: 'SELECT x FROM (VALUES (1)) q (x)' }, { name: 'dbo.Vt', type: 'view', columns: ['f'], sql: 'SELECT uid AS f FROM dbo.U' },
+  { name: 'dbo.Vn', type: 'view', columns: ['x'], sql: 'SELECT x FROM dbo.Vv' },
 ];
 
 /** `t < s u`: the procedure changes T and reads S and U. */
@@ -277,7 +283,8 @@ describe('a column list proves how many columns a `*` over an xml column gives',
     ['WITH q (p1,p2,p3,p4,p5) AS (SELECT z.*, T.d FROM (SELECT h.*, S.c, S.g FROM dbo.Sp h, dbo.S) z, dbo.T) UPDATE q SET p5 = NULL;', 't < s sp t'],
     // The column set `cs` of Sp stands for `s1` and `s2` in a `*`, so no table is proved.
     ['WITH q (p1,p2,p3,p4,p5,p6) AS (SELECT a.*, h.*, x.* FROM dbo.Xa a, dbo.Sp h, dbo.Xb x) UPDATE q SET p5 = NULL;', ' < sp xa xb'],
-    ['WITH q (n0,n1,n2,n3) AS (SELECT z.* FROM dbo.R r CROSS JOIN dbo.Sp p CROSS APPLY (SELECT p.*, r.x AS k0, r.y AS k1 FROM dbo.S) z) UPDATE q SET n1 = NULL;', ' < r s sp'],
+    ['WITH q (n0,n1,n2,n3) AS (SELECT z.* FROM dbo.R r CROSS JOIN dbo.Sp p CROSS APPLY (SELECT p.*, r.x AS k0, r.y AS k1 FROM dbo.S) z) UPDATE q SET n1 = NULL;', 'sp < r s sp'],
+    ['WITH q (n0,n1,n2,n3) AS (SELECT z.* FROM dbo.R r CROSS JOIN dbo.Sp p CROSS APPLY (SELECT p.*, r.x AS k0, r.y AS k1 FROM dbo.S) z) UPDATE q SET n2 = NULL;', 'r < r s sp'],
   ])('change: %s', async (sql, expected) => expect(await flow(sql)).toBe(expected));
 });
 
@@ -443,6 +450,13 @@ describe('a MERGE that only deletes takes the rows of the first table, a named c
     // A function that reads a table is changed like a view, one that only makes rows is not.
     ['SELECT s.sid FROM dbo.Ft(1) f, dbo.S s', 'THEN DELETE', 'ft'], ['SELECT s.sid FROM (SELECT * FROM dbo.Ft(1)) f, dbo.S s', 'THEN DELETE', 'ft'],
     ['SELECT s.sid FROM dbo.Fr(1) f, dbo.S s', 'THEN DELETE', 's'],
+    // A value of its SELECT list names no table of it; a view or function in it is followed.
+    ['SELECT s.sid FROM dbo.Fw() f, dbo.S s', 'THEN DELETE', 's'], ['SELECT s.sid FROM dbo.Fn() f, dbo.S s', 'THEN DELETE', 'fn'],
+    ['SELECT s.sid FROM dbo.Fp() f, dbo.S s', 'THEN DELETE', 'fp'], ['SELECT s.sid FROM dbo.Fc() f, dbo.S s', 'THEN DELETE', 'fc'],
+    ['SELECT s.sid FROM dbo.Vt f, dbo.S s', 'THEN DELETE', 'vt'], ['SELECT s.sid FROM dbo.Vv f, dbo.S s', 'THEN DELETE', 's'],
+    ['SELECT s.sid FROM dbo.Vn f, dbo.S s', 'THEN DELETE', 's'],
+    // Nothing tells what a function that is not loaded reads, so no other table is named for it.
+    ['SELECT s.sid FROM dbo.Gone() f, dbo.S s', 'THEN DELETE', ''], ["SELECT s.sid FROM @x.nodes('/r') n (c), dbo.S s", 'THEN DELETE', 's'],
     ['SELECT s.sid FROM CHANGETABLE(VERSION dbo.Ck, (ckid), (1)) f, dbo.S s', 'THEN DELETE', 's'],
     ['SELECT s.sid FROM CHANGETABLE(CHANGES dbo.Ck, 0) f, dbo.S s', 'THEN DELETE', 's'],
     [`SELECT s.sid, u.k FROM ${JOIN}`, 'AND q.k = 7 THEN UPDATE SET sid = 9 WHEN MATCHED THEN DELETE', 's'],
@@ -451,6 +465,15 @@ describe('a MERGE that only deletes takes the rows of the first table, a named c
   ])('%s: %s', async (query, action, changed) => {
     expect((await merge(query, action)).split(' <')[0]).toBe(changed);
   });
+});
+
+describe('the words around a name decide what it is', () => {
+  it('a compound assignment behind a variable names the written column', async () =>
+    expect(await flow('DECLARE @v int; WITH q AS (SELECT s.c, u.k, s.sid FROM dbo.U u, dbo.S s) UPDATE q SET @v = c += 1')).toBe('s < s u'));
+  it('a reserved word that is a value takes a name behind it', async () => expect(await valueOf('CURRENT_TIMESTAMP b FROM dbo.S')).toBe('t < s'));
+  // The value of a constant condition is not worked out: the server writes S here.
+  it.each([['CASE WHEN 1=0 THEN u.k ELSE s.c END'], ['IIF(1=0, u.k, s.c)']])('%s names no wrong table', async entry =>
+    expect((await flow(`WITH q AS (SELECT ${entry} AS k FROM dbo.U u, dbo.S s) UPDATE q SET k = 1`)).split(' <')[0]).toBe(''));
 });
 
 describe('an entry that only converts or signs one column passes it on, a string names an entry without AS', () => {

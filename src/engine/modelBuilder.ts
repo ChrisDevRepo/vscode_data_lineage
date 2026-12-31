@@ -18,12 +18,12 @@ import {
   CatalogEntry,
   NeighborIndex,
 } from './types';
-import { parseSqlBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
+import { parseSqlBody, queryOfBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
 import { sanitizeForLog, type Logger } from '../utils/log';
 import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
 import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
-import type { NameUse } from './shared/sqlReader';
+import type { NameUse, Query } from './shared/sqlReader';
 import { computeSchemas } from './shared/modelSchemas';
 
 export { normalizeName };
@@ -157,8 +157,8 @@ interface LinkContext {
   nodes: Map<string, LineageNode>;
   edges: Map<string, LineageEdge>;
   neighborPairs: Array<{ source: string; target: string }>;
-  /** Whether the body of an object reads a table, for each one asked for. */
-  readers: Map<string, boolean>;
+  /** The query of each view or function asked for. */
+  queries: Map<string, Query | undefined>;
   stats: ParseStats;
   logger?: Logger;
 }
@@ -435,16 +435,11 @@ function logRules(module: LineageNode, { rules, names }: ParsedBody, missing: Re
   }
 }
 
-/** Whether the body of an object reads a table; read once, however many statements ask. */
-function readsTable(id: string | undefined, ctx: LinkContext): boolean {
-  const node = id === undefined ? undefined : ctx.nodes.get(id);
-  if (!node?.bodyScript) return false;
-  let reads = ctx.readers.get(node.id);
-  if (reads === undefined) {
-    const { names } = parseSqlBody(ctx.parseRules, node.bodyScript, `${node.schema}.${node.name}`, ctx.identifierCaseSensitive);
-    ctx.readers.set(node.id, reads = names.some(({ use }) => use === 'read'));
-  }
-  return reads;
+/** The query an object stands for; read once, however many statements ask. */
+function queryOf(id: string | undefined, { nodes, queries, identifierCaseSensitive }: LinkContext): Query | undefined {
+  const body = id && nodes.get(id)?.bodyScript;
+  if (body && !queries.has(id)) queries.set(id, queryOfBody(body, identifierCaseSensitive));
+  return queries.get(id!);
 }
 
 /** Links a module to all it uses, lists what is not loaded and logs what its SQL names. */
@@ -456,7 +451,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         ? ctx.types.get(ownObject(parts, node, ctx)!) === 'function'
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
-      readsTable: parts => readsTable(ownObject(parts, node, ctx), ctx),
+      query: parts => queryOf(ownObject(parts, node, ctx), ctx),
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
       columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
@@ -571,7 +566,7 @@ function buildNodesAndEdges(
     } else if (types.has(source) && nodes.has(target)) neighborPairs.push({ source: target, target: source });
   }
   const ctx: LinkContext = {
-    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs, readers: new Map(),
+    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs, queries: new Map(),
     database: currentDatabase && schemaKey(currentDatabase),
     fromPackage,
     resolveFile(source, path) {

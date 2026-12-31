@@ -6,7 +6,7 @@
  */
 
 import * as z from 'zod';
-import { isLineageName, readSql, type SqlCatalog, type SqlName } from './shared/sqlReader';
+import { isLineageName, readSql, type Query, type SqlCatalog, type SqlName } from './shared/sqlReader';
 import { namesIn } from './shared/sqlTokens';
 import { isTypeMethod } from './shared/sqlMetadata';
 import { SQL_BLOCK_COMMENT, SQL_LINE_COMMENT, sqlCommentMask } from './shared/sqlSpans';
@@ -116,6 +116,9 @@ function blankComments(sql: string, mask: Uint8Array): string {
 }
 
 const uncommented = (sql: string): string => blankComments(sql, sqlCommentMask(sql, { markLiterals: true }));
+
+/** The query a view or an inline function stands for. */
+export const queryOfBody = (sql: string, caseSensitive: boolean): Query | undefined => readSql(uncommented(sql), caseSensitive).query;
 
 /** The names a rule finds; an own rule reads the raw SQL, comments and strings included. */
 function* ruleNames(rule: ParseRule, sql: string): Generator<BodyName> {

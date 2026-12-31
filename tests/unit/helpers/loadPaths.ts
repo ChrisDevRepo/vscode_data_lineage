@@ -22,7 +22,7 @@ const columnOf = (column: string) => {
 
 /** A catalog for `readSql` that knows only the columns of tables. */
 export const catalogOf = (columns: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
-  resolveFile: (_, path) => path, localFunction: () => false, readsTable: () => false, targetSchema: () => 'dbo', columns: parts => columns(parts)?.map(columnOf),
+  resolveFile: (_, path) => path, localFunction: () => false, query: () => undefined, targetSchema: () => 'dbo', columns: parts => columns(parts)?.map(columnOf),
 });
 
 export interface Source {

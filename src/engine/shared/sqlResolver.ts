@@ -15,8 +15,8 @@ type CatalogColumn = Pick<ColumnDef, 'name' | 'type' | 'hidden'>;
 export interface SqlCatalog {
   resolveFile(source: string, path: string): string;
   localFunction(parts: readonly string[]): boolean;
-  /** Whether the body of a loaded function reads a table, which a change through it can reach. */
-  readsTable(parts: readonly string[]): boolean;
+  /** The query a loaded view or inline function stands for. */
+  query(parts: readonly string[]): Query | undefined;
   targetSchema(name: string): string;
   /** The columns of a loaded table or view in their order. */
   columns(parts: readonly string[]): readonly CatalogColumn[] | undefined;
@@ -92,8 +92,8 @@ export interface Query extends Sources, Asked {
   union?: boolean;
   /** A `*` in it also gives hidden columns: in UPDATE, DELETE and MERGE, no other statement. */
   givesHidden?: boolean;
-  /** Whether a column list shows that each `*` in it gives all columns the catalog has. */
-  exact?: boolean;
+  /** How many columns it gives, where a column list around it tells. */
+  width?: number;
   from: number;
   /** The entries of its SELECT list. */
   outputs: Output[];
@@ -436,7 +436,7 @@ export class SqlResolver {
    * a position, and that column in the member.
    */
   private supplier(query: Query, wanted: string | number, closed?: Query): [readonly Member[], string | number] | undefined {
-    const names = query.names;
+    const names = query.names, all = names?.length ?? query.width;
     let at = typeof wanted === 'number' ? wanted : names ? names.indexOf(wanted) : -1;
     let ref: readonly string[] | undefined;
     let sources: Sources = query;
@@ -448,29 +448,28 @@ export class SqlResolver {
           return { member, width: columns?.names.length, xml: columns?.xml };
         });
       });
-      const sum = () => parts.reduce((all, { width }) => all + (width ?? NaN), 0);
+      const sum = () => parts.reduce((total, { width }) => total + (width ?? NaN), 0);
       // As a `*` never gives more than the catalog has, widths that add up to the list are right.
-      if (names) query.exact = sum() === names.length;
-      if (!query.exact) for (const part of parts) if (part.xml) part.width = undefined;
-      if (names) {
-        // The list names every column: it gives the width from the first unknown star to the last.
+      if (sum() !== all) for (const part of parts) if (part.xml) part.width = undefined;
+      if (all !== undefined) {
+        // The number of all columns gives the width from the first unknown star to the last.
         const unknown = parts.flatMap(({ width }, i) => (width === undefined ? [i] : []));
         const stars = unknown.length ? parts.splice(unknown[0], unknown.at(-1)! - unknown[0] + 1) : [];
-        const width = names.length - sum();
+        const width = all - sum();
         // Another length than the list has means that a `*` gives other columns than the catalog.
         if (stars.length ? width < stars.length : width) return;
         if (stars.length) parts.splice(unknown[0], 0, { member: stars.length === 1 ? stars[0].member : undefined, width });
       }
       for (const { member, width, ref: source } of parts) {
-        // A `*` of unknown width gives one column at least, and as the last entry all others.
-        if (width === undefined ? !at || member === parts.at(-1)!.member : at < width) {
-          if (member?.query) member.query.exact = query.exact;
-          if (member) return [[member], at];
-          ref = source;
-          break;
+        // Behind the first column every width is known; a `*` of unknown width gives that one.
+        if (at >= (width ?? 1)) {
+          at -= width!;
+          continue;
         }
-        if (width === undefined) return;
-        at -= width;
+        if (member?.query) member.query.width = width;
+        if (member) return [[member], at];
+        ref = source;
+        break;
       }
     } else if (typeof wanted === 'string' && !names) {
       const direct = query.outputs.find(({ label }) => label === wanted);
@@ -498,11 +497,8 @@ export class SqlResolver {
   private baseTable(target: Member, { verb, column: written, firstTable }: Change): readonly string[] | undefined {
     // `UPDATE v .. CROSS APPLY (VALUES (t.a)) v(a)`: a query without a table cannot be the target.
     if (target.query?.members.length === 0) return;
-    // The first table is what the server takes, or a function that reads one.
-    if (target.query && firstTable && written === undefined) {
-      const tables = this.tablesBehind([target]);
-      return (tables.find(({ call, parts }) => !call || this.catalog?.readsTable(parts!)) ?? tables[0])?.parts;
-    }
+    // The server takes the first table, or a view or function that stands on one.
+    if (target.query && firstTable && written === undefined) return this.tablesBehind([target]).find(table => this.standsOnTable(table))?.parts;
     // Without a column list, an INSERT or MERGE writes the first column.
     let wanted: string | number | undefined = written || (verb === 'INSERT' || verb === 'MERGE' ? 0 : undefined);
     let member: Member | undefined = target;
@@ -532,6 +528,19 @@ export class SqlResolver {
     const tables = this.tablesBehind(members);
     const sure = named || tables.length === 1 ? tables : tables.filter(({ call }) => !call);
     return sure.length === 1 ? sure[0].parts : undefined;
+  }
+
+  /** Whether a table is behind the member; what the catalog has no query for counts as one. */
+  private standsOnTable(member: Member): boolean {
+    const open = [member], seen = new Set<Query>();
+    for (let next = open.pop(); next; next = open.pop()) {
+      const query = this.catalog?.query(next.parts!);
+      // `x.nodes(..) AS n (c)` makes its rows from a value.
+      if (!query && !(next.call && next.names)) return true;
+      if (query && !seen.has(query)) open.push(...this.tablesBehind([{ alias: '', at: 0, query }]));
+      if (query) seen.add(query);
+    }
+    return false;
   }
 
   /** The tables and functions behind `members`, in the order of the text. */

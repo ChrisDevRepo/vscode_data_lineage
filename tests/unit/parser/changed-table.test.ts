@@ -516,12 +516,13 @@ it.each(LOADS)('a star that gives fewer columns than the catalog lists names no 
     change('Listed', `WITH c (p, q, r, s) AS (SELECT h.*, T.a, S.c ${from}) UPDATE c SET r = 1`),
     change('Deeper', `WITH b (p, q, r, s) AS (SELECT h.*, T.a, S.c ${from}), c (p, q, r, s) AS (SELECT * FROM b) UPDATE c SET r = 1`),
     change('Nested', `WITH c (p, q, r, s) AS (SELECT * FROM (SELECT h.*, T.a, S.c ${from}) z) UPDATE c SET r = 1`),
+    change('Twice', `WITH c (p, q, r, s) AS (SELECT * FROM (SELECT * FROM (SELECT h.*, T.a, S.c ${from}) y) z) UPDATE c SET s = 1`),
     change('Beside', `WITH c (p, q, r, s, t, u) AS (SELECT h.*, y.*, T.a, S.c ${from} CROSS JOIN STRING_SPLIT(@w, ',') y) UPDATE c SET r = 1`),
     change('Absorbed', `WITH c (p, q, r, s, t, u, v, w) AS (SELECT h.*, T.a, S.c, x.* ${from} CROSS JOIN OPENXML(@h, '/r') x) UPDATE c SET r = 1`),
     change('Named', `WITH c AS (SELECT h.*, T.a, S.c ${from}) UPDATE c SET a = 1`),
     change('Within', "WITH b (p, q, r) AS (SELECT y.*, T.a FROM dbo.T CROSS JOIN STRING_SPLIT(@w, ',') y), c (x, y, z) AS (SELECT * FROM b) UPDATE c SET z = 1"),
   ] });
-  expect(lineageOf(model).filter(link => />(sparse|t|s)$/.test(link))).toEqual(['deeper>t', 'listed>t', 'named>t', 'within>t']);
+  expect(lineageOf(model).filter(link => />(sparse|t|s)$/.test(link))).toEqual(['deeper>t', 'listed>t', 'named>t', 'nested>t', 'twice>s', 'within>t']);
 });
 
 it.each(LOADS)('a star without a column that was dropped behind the load names no wrong table (%s)', async path =>
@@ -591,6 +592,7 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
     { name: 'dbo.T', columns: ['a', 'b'] }, { name: 'dbo.U', columns: ['a', 'b'] }, { name: 'dbo.X', columns: ['a', 'b'] },
     { name: 'dbo.S', columns: ['i', 'c', 'g'] }, { name: 'dbo.L2', columns: ['f'] },
     { name: 'dbo.Ft', type: 'function', columns: ['r'] }, { name: 'dbo.P', type: 'procedure', sql: `DECLARE @v int; ${sql}` },
+    { name: 'dbo.Fn', type: 'function', columns: ['r'], sql: 'RETURNS TABLE AS RETURN SELECT 1 AS r' },
   ] }));
 
   it.each([
@@ -655,7 +657,7 @@ describe.each(LOADS)('the scope a name is looked up in (%s)', path => {
     ['WITH q AS (SELECT v.m FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (COALESCE(s.c, 1), t.b)) v(k, m)) UPDATE q SET m = 1;', 'p>t'],
     ['WITH q AS (SELECT t.a, v.k FROM dbo.T t CROSS APPLY (VALUES (t.a), (t.b)) v(k)) UPDATE q SET a = k;', 'p>t'],
     ['WITH q AS (SELECT t.a, v.k FROM dbo.S s CROSS JOIN dbo.T t CROSS APPLY (VALUES (t.a), (s.c)) v(k)) UPDATE q SET a = k;', 'p>t'],
-    // Only variables change: the server takes the first table, or a function that reads one.
+    // Only variables change: the server takes the first table, or a function that stands on one.
     ['WITH q AS (SELECT z.r FROM dbo.Ft(1) z) UPDATE q SET @v = r;', 'p>ft'],
     ['UPDATE q SET @v = r FROM (SELECT * FROM dbo.Ft(1)) q;', 'p>ft'],
     ['WITH q AS (SELECT r FROM dbo.Ft(1)) MERGE q USING dbo.L2 l ON 1=1 WHEN MATCHED THEN UPDATE SET @v = r;', 'p>ft'],
