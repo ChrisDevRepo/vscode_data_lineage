@@ -396,9 +396,9 @@ class SqlReader {
     if (values.operand) return this.readOperand(values, at);
     const word = this.key(at), { kind, period } = this.tokens[at], name = this.nameAt(at);
     if (word === 'AS' || kind === 'string' || (name && !period && word !== 'USING' && !/^(COLLATE|WITHIN|AT)$/.test(word))) {
-      const label = word === 'AS' ? at + 1 : at;
+      const label = word === 'AS' && this.label(at + 1) !== undefined ? at + 1 : at;
       values.entry.label = this.label(label);
-      return label + Number(values.entry.label !== undefined);
+      return label + 1;
     }
     if (period && word === '*') {
       const { entry, taken } = values, last = taken?.at(-1);

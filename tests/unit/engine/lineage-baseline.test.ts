@@ -28,7 +28,7 @@ import { bfsReachable } from '../../../src/engine/graphGuards';
 import { buildModel } from '../../../src/engine/modelBuilder';
 import { computeShortestPath, resolveBfsGraph, traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 import { compileParseRules } from '../../../src/engine/sqlBodyParser';
-import { extractExternalRefs, parseSqlBody } from '../helpers/bodyNames';
+import { extractExternalRefs, parseSqlBody, within } from '../helpers/bodyNames';
 import type { RawParseRulesConfig } from '../../../src/engine/sqlBodyParser';
 import { canPruneTraceNode, traceSidePruneChoices, unionConnectingPaths } from '../../../src/engine/traceScope';
 import type { DatabaseModel } from '../../../src/engine/types';
@@ -480,7 +480,12 @@ if (SQL) describe('SQL samples', () => {
         };
         if (count(40_000) > 6 * count(10_000)) entries = ['grows faster than its length'];
       } else {
-        const result = objects ? modelLinks(objects, deps!) : textLinks(sql, Boolean(links || broken));
+        let result: string[];
+        try {
+          result = within(10_000, () => (objects ? modelLinks(objects, deps!) : textLinks(sql, Boolean(links || broken))));
+        } catch (error) {
+          throw new Error(`${id}: ${String(error)}`, { cause: error });
+        }
         // Writing keeps only the SQL without known links: nothing else is compared with a version.
         if (!WRITING || !(links || broken)) results[id] = result;
         if (broken) {

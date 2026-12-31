@@ -3,6 +3,7 @@ import { readSql } from '../../../src/engine/shared/sqlReader';
 import { compileParseRules, parseSqlBody } from '../../../src/engine/sqlBodyParser';
 import { splitStatements } from '../../../src/engine/shared/sqlStatements';
 import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
+import { within } from '../helpers/bodyNames';
 import { catalogOf } from '../helpers/loadPaths';
 
 // Recovery cases assert only the reader output affected by the damaged syntax.
@@ -138,4 +139,23 @@ it('charges a replaced body for the empty SQL reader input', () => {
 it.each(['oldAS', 'ASday', 'at', 'time'])('keeps the explicit old field if an operator after %s is missing', before => {
   const sql = `UPDATE dbo.A SET v=${before} v OUTPUT inserted.v INTO dbo.H`;
   expect(readSql(sql, false).names).toContainEqual({ use: 'read', parts: ['dbo', 'A'] });
+});
+
+// Damaged text can put any word anywhere: each start is read with every two words behind it.
+const starts = [
+  'SELECT', 'SELECT a', 'SELECT (a', 'SELECT * FROM', 'SELECT * FROM t', 'SELECT * FROM (SELECT', 'SELECT * FROM f(', 'SELECT * FROM OPENXML(',
+  'UPDATE', 'UPDATE t SET', 'UPDATE t SET a =', 'DELETE', 'INSERT t', 'INSERT t (', 'MERGE t', 'MERGE t USING s ON', 'WITH', 'WITH q AS (SELECT',
+  'EXEC', 'COPY', 'BULK', 'CREATE TABLE', 'CREATE VIEW v AS', 'DECLARE @t', 'RECEIVE', 'UPDATETEXT',
+];
+const words = [
+  '""', '[]', 'a', '.a', 'a.', '@v', "'x'", '1', '(', ')', ',', '=', '*', '::', ';', '{', ']', '"', '[', 'AS', 'FROM', 'JOIN', 'APPLY', 'SELECT', 'SET',
+  'VALUES', 'OUTPUT', 'INTO', 'WITH', 'PIVOT', 'FOR', 'TOP', 'CASE', 'OVER', 'WITHIN', 'COLLATE', 'AT', 'NEXT', 'UNION', 'USING', 'THEN', 'INSERT', 'EXEC',
+];
+
+it.each(starts)('comes to an end behind %s', start => {
+  let sql = '';
+  expect(() => within(2_000, () => {
+    for (const first of words) for (const second of words) readSql(sql = `${start} ${first} ${second}`, false, catalog);
+  }), sql).not.toThrow();
+  expect(sql).toBe(`${start} EXEC EXEC`);
 });
