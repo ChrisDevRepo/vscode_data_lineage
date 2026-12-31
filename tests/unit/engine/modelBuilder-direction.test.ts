@@ -1,5 +1,5 @@
 /** Catalog fallback must compare complete mutation targets, never an identifier prefix. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildModel, normalizeName } from '../../../src/engine/modelBuilder';
 import { PARSE_RULES } from '../helpers/testUtils';
 import { quoteIdentifier } from '../../../src/utils/sql';
@@ -266,4 +266,26 @@ describe.each([false, true])('a name without schema and what the database report
     const model = run('SELECT sales.x.value(1) FROM dbo.S sales', 'dbo.S');
     expect(model.nodes.map(node => node.type)).toEqual(['procedure', 'table']);
   });
+});
+
+it('reads the body of a function once, however many changes ask whether it reads a table', () => {
+  const change = 'UPDATE q SET @v = v FROM (SELECT f.v FROM dbo.Reads(1) f CROSS JOIN dbo.Bar) q;';
+  const scansOfFunction = (changes: number) => {
+    let scans = 0;
+    const objects: BuildObject[] = [
+      { fullName: procedure, type: 'procedure', bodyScript: change.repeat(changes) },
+      { fullName: '[dbo].[Reads]', type: 'function', bodyScript: '() RETURNS TABLE AS RETURN SELECT v FROM dbo.Foo' },
+      { fullName: '[dbo].[Foo]', type: 'table' }, { fullName: '[dbo].[Bar]', type: 'table' },
+    ];
+    const { exec } = RegExp.prototype;
+    const spy = vi.spyOn(RegExp.prototype, 'exec').mockImplementation(function (this: RegExp, text: string) {
+      if (text.includes('RETURNS TABLE') && this.lastIndex === 0) scans++;
+      return exec.call(this, text);
+    });
+    const { edges } = buildModel(PARSE_RULES, objects, [], objects);
+    spy.mockRestore();
+    expect(edges.filter(({ source }) => source === key(procedure, false)).map(({ target }) => target)).toEqual(['[dbo].[reads]']);
+    return scans;
+  };
+  expect(scansOfFunction(50)).toBe(scansOfFunction(1));
 });

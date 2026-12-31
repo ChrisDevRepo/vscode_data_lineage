@@ -427,11 +427,13 @@ function textLinks(sql: string, marks: boolean): string[] {
   return sorted(found).filter(link => !/^\S+ (sys|information_schema)\./.test(link));
 }
 
-/** The links of the procedure `[dbo].[P]` in the model of a catalog. */
-function modelLinks(objects: unknown[], deps: unknown[]): string[] {
+/** The links of the procedure `[dbo].[P]` in the model of a catalog, `marks` as above. */
+function modelLinks(objects: unknown[], deps: unknown[], marks: boolean): string[] {
   const { edges } = buildModel(rules, objects as never, deps as never, objects as never);
-  return sorted(new Set(edges.flatMap(({ source, target, type }) => {
-    if (source.toLowerCase() === '[dbo].[p]') return [`${type === 'exec' ? 'x' : 'w'} ${canonical(target)}`];
+  return sorted(new Set(edges.flatMap(({ source, target, type, deleteOnly }) => {
+    if (source.toLowerCase() === '[dbo].[p]') {
+      return [`${type === 'exec' ? 'x' : 'w'} ${canonical(target)}`, ...(marks && deleteOnly ? [`d ${canonical(target)}`] : [])];
+    }
     return target.toLowerCase() === '[dbo].[p]' ? [`r ${canonical(source)}`] : [];
   })));
 }
@@ -482,7 +484,7 @@ if (SQL) describe('SQL samples', () => {
       } else {
         let result: string[];
         try {
-          result = within(10_000, () => (objects ? modelLinks(objects, deps!) : textLinks(sql, Boolean(links || broken))));
+          result = within(10_000, () => (objects ? modelLinks(objects, deps!, Boolean(links)) : textLinks(sql, Boolean(links || broken))));
         } catch (error) {
           throw new Error(`${id}: ${String(error)}`, { cause: error });
         }

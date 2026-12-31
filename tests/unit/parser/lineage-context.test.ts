@@ -166,6 +166,8 @@ const cases: [string, string][] = [
   ['UPDATE dbo.A SET x=99 OUTPUT -deleted.v INTO dbo.H', archive],
   // The query behind a CTE list may stand in two pairs of parentheses.
   ['WITH A AS (SELECT v FROM dbo.B) ((SELECT v FROM A)) UPDATE A SET v=5', 'b>p, p>a'],
+  // A CTE is known only behind its own place: the first query reads the table C.
+  ['WITH x AS (SELECT v FROM C), C AS (SELECT v FROM dbo.B) SELECT * FROM x, C', 'b>p, c>p'],
   // The source of MERGE written without its schema keeps its alias.
   ['MERGE dbo.A t USING .B s ON t.id=s.id WHEN MATCHED THEN UPDATE SET v=s.v.MyMethod();',
     'b>p, p>a'],

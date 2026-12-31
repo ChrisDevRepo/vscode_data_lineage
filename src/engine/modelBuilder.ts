@@ -157,6 +157,8 @@ interface LinkContext {
   nodes: Map<string, LineageNode>;
   edges: Map<string, LineageEdge>;
   neighborPairs: Array<{ source: string; target: string }>;
+  /** Whether the body of an object reads a table, for each one asked for. */
+  readers: Map<string, boolean>;
   stats: ParseStats;
   logger?: Logger;
 }
@@ -433,6 +435,18 @@ function logRules(module: LineageNode, { rules, names }: ParsedBody, missing: Re
   }
 }
 
+/** Whether the body of an object reads a table; read once, however many statements ask. */
+function readsTable(id: string | undefined, ctx: LinkContext): boolean {
+  const node = id === undefined ? undefined : ctx.nodes.get(id);
+  if (!node?.bodyScript) return false;
+  let reads = ctx.readers.get(node.id);
+  if (reads === undefined) {
+    const { names } = parseSqlBody(ctx.parseRules, node.bodyScript, `${node.schema}.${node.name}`, ctx.identifierCaseSensitive);
+    ctx.readers.set(node.id, reads = names.some(({ use }) => use === 'read'));
+  }
+  return reads;
+}
+
 /** Links a module to all it uses, lists what is not loaded and logs what its SQL names. */
 function linkModule(node: LineageNode, ctx: LinkContext): void {
   const body = node.bodyScript
@@ -442,10 +456,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         ? ctx.types.get(ownObject(parts, node, ctx)!) === 'function'
         : parts.length === 3 && schemaKey(parts[0]) === ctx.database
           && ctx.types.get(nodeId(parts.slice(1), ctx.identifierCaseSensitive)) === 'function',
-      readsTable: parts => {
-        const text = ctx.nodes.get(ownObject(parts, node, ctx)!)?.bodyScript;
-        return text !== undefined && parseSqlBody(ctx.parseRules, text, '', ctx.identifierCaseSensitive).names.some(({ use }) => use === 'read');
-      },
+      readsTable: parts => readsTable(ownObject(parts, node, ctx), ctx),
       targetSchema: name => ctx.types.has(nodeId([node.schema, name], ctx.identifierCaseSensitive)) ? node.schema : 'dbo',
       columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
@@ -560,7 +571,7 @@ function buildNodesAndEdges(
     } else if (types.has(source) && nodes.has(target)) neighborPairs.push({ source: target, target: source });
   }
   const ctx: LinkContext = {
-    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs,
+    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs, readers: new Map(),
     database: currentDatabase && schemaKey(currentDatabase),
     fromPackage,
     resolveFile(source, path) {
