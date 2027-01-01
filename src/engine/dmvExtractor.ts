@@ -477,7 +477,6 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
       sourceName: `${quoteIdentifier(refSchema)}.${quoteIdentifier(refName)}`,
       targetName,
       neighborRole: call ? 'call' : isTruthy(cellValue(row, depColIdx, 'referencing_is_computed')) ? 'computed' : undefined,
-      ...(depColIdx.has('is_bare_tvf') && { bareTvf: isTruthy(cellValue(row, depColIdx, 'is_bare_tvf')) }),
     });
   }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildModelFromDmv } from '../../../src/engine/dmvExtractor';
+import { buildModel } from '../../../src/engine/modelBuilder';
 import { dmvColumnNames, makeDmvResult, PARSE_RULES } from '../helpers/testUtils';
 import { lineageOf, load } from '../helpers/loadPaths';
 import type { SourceObject } from '../helpers/loadPaths';
@@ -74,16 +75,15 @@ it.each(['IF', 'U'])('does not borrow a live %s namesake for the width of a syst
     ]),
     columns: makeDmvResult(dmvColumnNames.columns, sources.map(([schema, name]) =>
       [schema, name, '1', 'id', 'int', '4', '10', '0', '1', '0', '0'])),
-    dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'is_bare_tvf'], [
-      ...readers.map(row => [...row.slice(0, 2), 'dbo', 'T', '0']),
-      ['shadow', 'Mixed', 'shadow', 'fn_my_permissions', '0'],
-      ['shadow', 'User', 'shadow', 'dm_db_log_stats', '0'],
-      ['shadow', 'User', 'shadow', 'dm_db_log_stats', '1'],
+    dependencies: makeDmvResult(dmvColumnNames.dependencies, [
+      ...readers.map(row => [...row.slice(0, 2), 'dbo', 'T']),
+      ['shadow', 'Mixed', 'shadow', 'fn_my_permissions'], ['shadow', 'User', 'shadow', 'dm_db_log_stats'],
     ]),
   });
   expect(lineageOf(model)).toEqual([
     'shadow.bare>t', 'shadow.dm_db_log_stats>shadow.user', 'shadow.fn_my_permissions>shadow.mixed',
-    'shadow.mixed>t', 'shadow.user>t', 't>shadow.bare', 't>shadow.mixed', 't>shadow.user',
+    // `Mixed` calls both functions, the report lists one. The width stays open.
+    ...(type === 'U' ? ['shadow.mixed>t'] : []), 'shadow.user>t', 't>shadow.bare', 't>shadow.mixed', 't>shadow.user',
   ]);
 });
 
@@ -98,8 +98,8 @@ it.each(['STRING_SPLIT', 'string_split'])('repeated live bindings retain the sam
     columns: makeDmvResult(dmvColumnNames.columns, [
       ['T', '1', 'id'], ['string_split', '1', 'user_value'], ['string_split', '2', 'second_value'],
     ].map(column => ['dbo', ...column, 'int', '4', '10', '0', '1', '0', '0'])),
-    dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'is_bare_tvf'], [
-      ['dbo', 'U', 'dbo', 'T', '0'], ['dbo', 'U', 'dbo', 'STRING_SPLIT', '1'], ['dbo', 'U', 'dbo', spelling, '1'],
+    dependencies: makeDmvResult(dmvColumnNames.dependencies, [
+      ['dbo', 'U', 'dbo', 'T'], ['dbo', 'U', 'dbo', 'STRING_SPLIT'], ['dbo', 'U', 'dbo', spelling],
     ]),
   });
   expect(lineageOf(model)).toEqual(['string_split>u', 't>u', 'u>t']);
@@ -131,7 +131,10 @@ it.each([false, true])('separates colliding TVFs using the live bound user depen
     ]),
   });
   expect(model.nodes).toHaveLength(filtered ? 3 : 8);
-  expect(model.neighborIndex['[dbo].[dm_db_log_stats]']).toEqual({ in: [], out: ['[etl].[bareuser]', '[etl].[mixedcalls]'] });
+  expect(model.neighborIndex['[dbo].[dm_db_log_stats]']).toEqual({
+    // Two reported functions of one name leave a call without schema open.
+    in: [], out: filtered ? ['[etl].[bareuser]'] : ['[etl].[bareuser]', '[etl].[mixedcalls]'],
+  });
   expect(model.neighborIndex['[other].[dm_db_log_stats]']).toEqual({ in: [], out: ['[etl].[mixedcalls]'] });
   expect(model.neighborIndex['[dbo].[fn_my_permissions]']).toEqual({ in: [], out: ['[etl].[qualifieduser]'] });
   expect(model.edges).toHaveLength(filtered ? 0 : 4);
@@ -181,4 +184,17 @@ it.each(['table', 'function'] as const)('a second %s cannot promote an unresolve
     { name: 'dbo.p', type: 'procedure', sql: 'SELECT * FROM ' + name + args },
   ], listed: [['dbo.p', 'dbo.' + name]] });
   expect(lineageOf(model)).toEqual([]);
+});
+
+it('reads a table that shares its name with a system function', () => {
+  const objects: Parameters<typeof buildModel>[1] = [
+    { fullName: '[sales].[P]', type: 'procedure', bodyScript: 'SELECT * FROM string_split; SELECT * FROM dm_x' },
+    { fullName: '[hr].[string_split]', type: 'table' }, { fullName: '[dbo].[dm_x]', type: 'table', hasSystemTvfNamesake: true },
+    { fullName: '[dbo].[string_split]', type: 'function', tableValued: true, hasSystemTvfNamesake: true },
+  ];
+  const listed = [{ sourceName: '[sales].[P]', targetName: '[hr].[string_split]' }];
+  for (const synonyms of [undefined, new Set<string>()]) {
+    const model = buildModel(PARSE_RULES, objects, listed, objects, undefined, true, undefined, false, synonyms);
+    expect(lineageOf(model)).toEqual(['dm_x>sales.p', 'hr.string_split>sales.p']);
+  }
 });

@@ -67,7 +67,7 @@ SOFTWARE.
 
 ## SQLLens — MIT
 
-[Upstream source](https://github.com/NiclasOlofsson/sqllens/blob/ae24f646c0abf2b8ff1bcfac92432bd761c5afc0/src/scope/scope.ts). sqlResolver.ts adapts CTE lookup and source qualification from scope.ts to T-SQL visibility and catalog case sensitivity.
+[Upstream source](https://github.com/NiclasOlofsson/sqllens/blob/ae24f646c0abf2b8ff1bcfac92432bd761c5afc0/src/scope/scope.ts). sqlResolver.ts adapts CTE lookup and source qualification from scope.ts to T-SQL visibility and catalog case sensitivity. modelBuilder.ts adapts the unique match of a name without schema from [schema.ts](https://github.com/NiclasOlofsson/sqllens/blob/ae24f646c0abf2b8ff1bcfac92432bd761c5afc0/src/qualify/schema.ts).
 
 ```
 MIT License

@@ -487,7 +487,6 @@ export interface ExtractedDependency {
   targetName: string;
   /** Provider evidence for a neighbor whose SQL is unavailable. */
   neighborRole?: 'computed' | 'call';
-  bareTvf?: boolean;
 }
 
 /** A file or URL that a SQL body reads. */

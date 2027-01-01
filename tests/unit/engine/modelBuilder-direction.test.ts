@@ -71,13 +71,15 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
     expect(edges.filter(edge=>edge.source===proc).map(edge=>edge.target)).toEqual(written.map(id));
   });
 
-  it.each(['UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', 'INSERT INTO Orders(a) SELECT a FROM dbo.Orders'])('a target in the own schema the catalog does not list leaves the dbo table a read: %s', body => {
+  it.each(['UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', 'INSERT INTO Orders(a) SELECT a FROM dbo.Orders'])('the one reported table of that name is the target, also when the SQL names it with a schema: %s', body => {
     const objects: BuildObject[] = [
       { fullName: '[stg].[Load]', type: 'procedure', bodyScript: body },
       ...['dbo', 'stg'].map(schema => ({ fullName: `[${schema}].[Orders]`, type: 'table' as const })),
     ];
     const { edges } = buildModel(PARSE_RULES, objects, [{ sourceName: '[stg].[Load]', targetName: '[dbo].[Orders]' }], objects, undefined, false, undefined, cs);
-    expect(edges.map(edge => [edge.source, edge.target])).toEqual([[key('[dbo].[Orders]', cs), key('[stg].[Load]', cs)]]);
+    const table = key('[dbo].[Orders]', cs), load = key('[stg].[Load]', cs);
+    expect(edges.map(edge => [edge.source, edge.target])).toEqual(expect.arrayContaining([[table, load], [load, table]]));
+    expect(edges).toHaveLength(2);
   });
 
   it.each([
@@ -251,7 +253,7 @@ describe.each([false, true])('a name without schema and what the database report
     ['dbo and a third schema reported', 'UPDATE T SET a = 1', 'dbo.T hr.T', 'dbo.T hr.T', []],
     ['two third schemas reported', 'UPDATE T SET a = 1', 'hr.T fin.T', 'hr.T fin.T', []],
     ['the own schema holds it, dbo is reported', 'UPDATE T SET a = 1', 'sales.T dbo.T', 'dbo.T', ['dbo.T']],
-    ['the SQL names the dbo table itself too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'sales.T dbo.T', 'dbo.T', []],
+    ['the SQL names the dbo table itself too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'sales.T dbo.T', 'dbo.T', ['dbo.T']],
     ['only dbo holds it, and the SQL names it too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'dbo.T', 'dbo.T', ['dbo.T']],
     ['the own database with an omitted schema', 'UPDATE Own..T SET a = 1', 'dbo.T', 'dbo.T', ['dbo.T']],
   ])('gives the direction: %s', (_name, body, tables, listed, expected) => {

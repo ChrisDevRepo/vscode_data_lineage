@@ -131,13 +131,12 @@ interface LinkContext {
   loaded: ReadonlySet<string>;
   /** Type of every object the catalog lists, loaded or not. */
   types: ReadonlyMap<string, ExtractedObject>;
-  /** IDs of all objects per name without schema; empty without the full catalog. */
-  sameNamed: ReadonlyMap<string, readonly string[]>;
+  /** IDs per name without schema: in the full catalog and, behind a module ID, as reported. */
+  sameNamed: ReadonlyMap<string, ReadonlySet<string>>;
   /** Canonical schemas of the loaded objects. */
   schemas: ReadonlySet<string>;
   /** Names the database reports per loaded object, as written there. */
   reported: ReadonlyMap<string, string[]>;
-  bindings: ReadonlyMap<string, ReadonlyMap<string, string | null>>;
   systemNames: ReadonlySet<string>;
   /** Loaded objects, then the files and remote objects found. */
   nodes: Map<string, LineageNode>;
@@ -160,28 +159,23 @@ interface FoundObject {
   type?: ObjectType;
 }
 
-/** A dependency already accounted for by a qualified source cannot bind another occurrence. */
-function reportedObject(
-  name: string, use: NameUse, reported: ReadonlyMap<string, FoundObject>, named: ReadonlySet<string>, ctx: LinkContext,
-): FoundObject | undefined {
-  const key = schemaKey(name, ctx.identifierCaseSensitive);
-  const kinds = use==='exec' ? ['procedure','function'] : ['table','view','external'];
-  const candidates = [...reported.values()].filter(obj => kinds.includes(obj.type ?? '')
-    && schemaKey(obj.parts[1], ctx.identifierCaseSensitive) === key);
-  return candidates.length === 1 && !named.has(candidates[0].id) ? candidates[0] : undefined;
-}
-
-/** The IDs in the whole database, unloaded schemas included, a name without schema can mean. */
-const sameNamed = (name: string, ctx: LinkContext): readonly string[] =>
-  ctx.sameNamed.get(schemaKey(name, ctx.identifierCaseSensitive)) ?? [];
-
-/** The object a name without schema stands for when the database holds that name once. */
-function onlyObject(name: string, use: NameUse, ctx: LinkContext): FoundObject | undefined {
-  const [id, ...others] = sameNamed(name, ctx);
-  const type = id === undefined || others.length > 0 ? undefined : ctx.types.get(id)?.type;
-  // `EXEC` also runs a function; nothing else names a procedure.
-  if (!type || (use === 'exec' ? type !== 'procedure' && type !== 'function' : type === 'procedure')) return undefined;
-  return { id, parts: nameParts(id), type, place: ctx.nodes.has(id) ? 'loaded' : 'known' };
+/**
+ * SQLLens schema.js (tableCandidates): the objects a name without schema can mean. One resolves
+ * it, several are ambiguous, none is unknown. What is reported for the module goes first.
+ */
+function candidates(bare: string, module: LineageNode, ctx: LinkContext, use: NameUse): readonly string[] {
+  const fits = (id: string): boolean => {
+    const type = ctx.types.get(id)?.type;
+    if (use === 'call') return type === 'function';
+    // `EXEC` also runs a function; nothing else names a procedure and nothing changes a function.
+    return use === 'exec' ? type === 'procedure' || type === 'function' : type !== 'procedure' && !(type === 'function' && isChange(use));
+  };
+  const name = schemaKey(bare, ctx.identifierCaseSensitive);
+  const reported = [...ctx.sameNamed.get(`${module.id}→${name}`) ?? []].filter(fits);
+  if (reported.length > 0) return reported;
+  // Objects of every kind share the names of a schema, so each one counts here.
+  const all = [...ctx.sameNamed.get(name) ?? []];
+  return all.length === 1 ? all.filter(fits) : all;
 }
 
 /**
@@ -205,30 +199,34 @@ function withoutSchema(parts: readonly string[], ctx: LinkContext): string | und
 }
 
 /**
+ * The ID a name stands for in the own database: as written, or without schema the one candidate.
+ * SQLLens schema.js (columnsFor).
+ */
+function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext, use: NameUse = 'read'): string | undefined {
+  const bare = withoutSchema(parts, ctx);
+  if (!bare) return nodeId(parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts, ctx.identifierCaseSensitive);
+  const ids = candidates(bare, module, ctx, use);
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
+/**
  * The one place that normalizes a name and looks it up. An equal local name makes no other database
  * the own one, as long as the own one has a name.
  *
  * @param reported - What the database reports for the module. It gives a name without schema its
  *   table; else only a name the database holds once has one. Absent for such a report itself.
- * @param named - See {@link reportedObject}.
  * @returns Nothing for such a name otherwise or from a rule, for `db..T` of another database, for a
  *   system object, for a method of a type, which reads like a call, and for a name of the own
  *   database that no catalog lists, unless a rule gives it.
  */
 function lookUp(
-  { parts: name, use, rule, rowset }: BodyName, reported: ReadonlyMap<string, FoundObject> | undefined, ctx: LinkContext,
-  named: ReadonlySet<string> = new Set(),
+  { parts: name, use, rule, rowset }: BodyName, module: LineageNode, reported: ReadonlyMap<string, FoundObject> | undefined, ctx: LinkContext,
 ): FoundObject | undefined {
   // `server..schema.object` and `server...object` leave the rest to the linked server.
   const noDatabase = name.length === 4 && !name[1];
   if (!name.at(-2) && !noDatabase) {
-    const bare = withoutSchema(name, ctx);
-    if (bare && rowset && reported && !ctx.packageSynonyms) {
-      const users = sameNamed(bare, ctx).filter(id => !named.has(id) && reported.has(id) && ctx.types.get(id)?.tableValued);
-      if (users.length === 1) return reported.get(users[0]);
-    }
-    return rule || !reported || !bare ? undefined
-      : reportedObject(bare, use, reported, named, ctx) ?? onlyObject(bare, use, ctx);
+    const id = rule || !reported || !withoutSchema(name, ctx) ? undefined : ownObject(name, module, ctx, rowset ? 'call' : use);
+    return id ? { id, parts: nameParts(id), type: ctx.types.get(id)!.type, place: ctx.nodes.has(id) ? 'loaded' : 'known' } : undefined;
   }
   const own = name.length === 3 && isOwnDatabase(name, ctx);
   const parts = own ? name.slice(1) : name;
@@ -256,13 +254,6 @@ function lookUp(
   if (own && !rule && !type) return undefined;
   const place = type ? (ctx.nodes.has(id) ? 'loaded' : 'known') : rule?.verify === false ? 'unverified' : 'unknown';
   return { id, parts, type, place };
-}
-
-/** A bare name needs a unique match. Never choose between schemas by search order. */
-function ownObject(parts: readonly string[], ctx: LinkContext): string | undefined {
-  const bare = withoutSchema(parts, ctx);
-  if (bare) return onlyObject(bare, 'read', ctx)?.id;
-  return nodeId(parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts, ctx.identifierCaseSensitive);
 }
 
 /** Only a function of the right return kind can supply a value or a rowset. */
@@ -313,7 +304,7 @@ function usesOf(
     }
   };
   for (const name of body?.replaced ? [] : ctx.reported.get(node.id) ?? []) {
-    const object = lookUp({ use: 'call', parts: nameParts(name) }, undefined, ctx);
+    const object = lookUp({ use: 'call', parts: nameParts(name) }, node, undefined, ctx);
     if (object) useOf(object);
   }
   const reported = new Map([...uses].map(([id, { object }]) => [id, object]));
@@ -326,9 +317,7 @@ function usesOf(
   const missing = new Set<BodyName>();
   const logged = new Set<string>();
   let ambiguous = false;
-  const qualified = new Map(names.filter(name => name.parts.at(-2)).map(name => [name, lookUp(name, reported, ctx)]));
-  const named = new Set([...qualified.values()].flatMap(object => object?.id ?? []));
-  for (const parts of body?.defined ?? []) excluded.add(lookUp({ use: 'read', parts }, reported, ctx, named)?.id);
+  for (const parts of body?.defined ?? []) excluded.add(lookUp({ use: 'read', parts }, node, reported, ctx)?.id);
   for (const name of names) {
     const bare = withoutSchema(name.parts, ctx);
     if (ctx.logger && ctx.externalRefsEnabled && ctx.database && !bare && name.parts.length === 3 && !name.parts[1]) {
@@ -336,7 +325,7 @@ function usesOf(
       if (!logged.has(key)) ctx.logger.debug(`Cannot resolve schema for ${nodeId(name.parts, true)} in ${node.fullName}`);
       logged.add(key);
     }
-    let object = qualified.has(name) ? qualified.get(name) : lookUp(name, reported, ctx, named);
+    let object = lookUp(name, node, reported, ctx);
     // The body creates this table in its default schema, so one in another schema is not meant.
     if (object && bare && body!.created.includes(schemaKey(bare, ctx.identifierCaseSensitive)) && !reported.has(object.id)
       && ![node.schema, 'dbo'].some(schema => nodeId([schema, bare], ctx.identifierCaseSensitive) === object!.id)) object = undefined;
@@ -350,9 +339,10 @@ function usesOf(
     if (!inFunction || object?.type !== 'procedure') {
       record(object, inFunction ? 'call' : name.use, Boolean(name.parts.at(-2)), reported.has(object?.id ?? ''));
     }
-    if (!object && !name.rule && bare && sameNamed(bare, ctx).length > 1) {
+    const several = object || name.rule || !bare ? [] : candidates(bare, node, ctx, name.rowset ? 'call' : name.use);
+    if (several.length > 1) {
       ambiguous = true;
-      if (isChange(name.use)) for (const id of sameNamed(bare, ctx)) excluded.add(id);
+      if (isChange(name.use)) for (const id of several) excluded.add(id);
     }
     if (object?.place === 'unknown' || object?.place === 'unverified') missing.add(name);
   }
@@ -442,26 +432,25 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
       unresolvedTarget: () => ctx.logger?.debug(`Cannot resolve write target in ${node.fullName} to a single object`),
       resolveFile: ctx.resolveFile,
       bareTvf(name) {
-        const key = schemaKey(name, ctx.identifierCaseSensitive), target = ctx.bindings.get(node.id)?.get(key);
-        if (target) return nameParts(target);
-        if (target === null) return [name];
-        if (target === undefined && ctx.systemNames.has(key)) {
-          for (const id of sameNamed(name, ctx)) excluded.add(id);
-          ctx.logger?.debug(`Cannot resolve bare function ${name} in ${node.id} because a system function shares its name`);
-          return null;
-        }
-        return undefined;
+        const key = schemaKey(name, ctx.identifierCaseSensitive);
+        const reported = [...ctx.sameNamed.get(`${node.id}→${key}`) ?? []].some(id => ctx.types.get(id)?.tableValued);
+        if (!ctx.systemNames.has(key) || (reported && !ctx.packageSynonyms)) return reported || undefined;
+        // A package lists its own function even where the server runs the system one.
+        for (const id of ctx.sameNamed.get(key) ?? []) if (ctx.types.get(id)?.type === 'function') excluded.add(id);
+        ctx.logger?.debug(`Cannot resolve bare function ${name} in ${node.id} because a system function shares its name`);
+        return false;
       },
       // Scalar user functions require a schema. A bare function candidate here supplies rows.
-      localType: parts => invocationType(ctx.types.get(ownObject(parts, ctx)!), parts.length === 1),
-      query: parts => queryOf(ownObject(parts, ctx), ctx),
+      localType: parts => parts.length > 1 ? invocationType(ctx.types.get(ownObject(parts, node, ctx)!), false)
+        : candidates(parts[0], node, ctx, 'call').some(id => invocationType(ctx.types.get(id), true) === 'function') ? 'function' : undefined,
+      query: parts => queryOf(ownObject(parts, node, ctx), ctx),
       object: (parts, physicalTarget) => {
-        const id = ownObject(parts, ctx);
+        const id = ownObject(parts, node, ctx);
         if (id && (!physicalTarget || parts.length > 1 || [node.schema,'dbo'].some(schema =>
           nodeId([schema,parts[0]],ctx.identifierCaseSensitive)===id))) return id;
         return nodeId(parts,ctx.identifierCaseSensitive);
       },
-      columns: parts => ctx.nodes.get(ownObject(parts, ctx)!)?.columns,
+      columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
     : undefined;
   const scripted = body && SCRIPT_TYPES.has(node.type);
@@ -564,31 +553,22 @@ export function buildModel(
   const loaded = [...nodes.values()];
   const types = new Map([...allObjects ?? [], ...objects].map(obj =>
     [normalizeName(obj.fullName, identifierCaseSensitive), obj]));
-  const sameNamed = new Map<string, string[]>();
-  for (const id of allObjects ? types.keys() : []) {
-    const name = nameParts(id).at(-1)!;
-    if (COMPATIBILITY_VIEWS.has(name)) continue; // SQL Server reads its own view.
-    const ids = sameNamed.get(name);
-    if (ids) ids.push(id);
-    else sameNamed.set(name, [id]);
-  }
+  const sameNamed = new Map<string, Set<string>>();
+  const hold = (id: string, prefix = ''): void => {
+    const name = nameParts(id).at(-1)!, key = prefix + name;
+    // SQL Server reads its own view.
+    if (!COMPATIBILITY_VIEWS.has(name)) sameNamed.set(key, (sameNamed.get(key) ?? new Set()).add(id));
+  };
   const reported = new Map<string, string[]>();
   const systemNames = new Set(allObjects?.filter(o => o.hasSystemTvfNamesake).map(o =>
     schemaKey(nameParts(o.fullName).at(-1)!, identifierCaseSensitive)));
-  const bindings = new Map<string, Map<string, string | null>>();
+  for (const id of allObjects ? types.keys() : []) hold(id);
   const neighborPairs: LinkContext['neighborPairs'] = [];
-  for (const { sourceName, targetName, neighborRole, bareTvf } of deps) {
+  for (const { sourceName, targetName, neighborRole } of deps) {
     const source = normalizeName(sourceName, identifierCaseSensitive);
     const obj = types.get(source);
     if (!obj) continue;
     const target = normalizeName(targetName, identifierCaseSensitive);
-    if (!packageSynonyms && bareTvf !== false && types.get(target)?.tableValued) {
-      const key = nameParts(target).at(-1)!;
-      const bound = bindings.get(source) ?? new Map<string, string | null>();
-      // Older reports lack the bare marker. Only the binder can exclude explicit names there.
-      bound.set(key, bareTvf && (!bound.has(key) || bound.get(key) === target) ? target : null);
-      bindings.set(source, bound);
-    }
     if (!nodes.has(source) && !obj.bodyScript) {
       if (neighborRole === 'computed' && obj.type === 'table' && nodes.get(target)?.type === 'function')
         neighborPairs.push({ source: target, target: source });
@@ -603,7 +583,7 @@ export function buildModel(
   const ctx: LinkContext = {
     parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs, queries: new Map(),
     database: currentDatabase && schemaKey(currentDatabase),
-    packageSynonyms, bindings, systemNames,
+    packageSynonyms, systemNames,
     resolveFile(source, path) {
       // `T10:00.csv` is a relative path, not a URL.
       if (/^[a-z][\w+.-]*:[\\/]/i.test(path)) return path;
@@ -619,6 +599,10 @@ export function buildModel(
     logger,
   };
 
+  for (const [module, names] of reported) for (const parts of names.map(nameParts)) {
+    const id = nodeId(parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts, identifierCaseSensitive);
+    if (types.has(id)) hold(id, `${module}→`);
+  }
   for (const [id, obj] of types) {
     if (nodes.has(id) || !obj.bodyScript || !SCRIPT_TYPES.has(obj.type)) continue;
     const { schema, objectName: name } = parseName(obj.fullName);
@@ -631,7 +615,7 @@ export function buildModel(
       (ctx.stats.unreadableDefinitions ??= []).push(node.fullName);
       // The database still reports what it names with a database, its own one included.
       for (const parts of (ctx.reported.get(node.id) ?? []).map(nameParts).filter(({ length }) => length > 2)) {
-        const object = lookUp({ use: 'read', parts }, undefined, ctx);
+        const object = lookUp({ use: 'read', parts }, node, undefined, ctx);
         if (object) link(node, object, ctx, object.type === 'procedure' ? 'exec' : undefined);
       }
     }

@@ -41,7 +41,8 @@ export interface SqlCatalog {
   unresolvedTarget?(): void;
   resolveFile(source: string, path: string): string;
   localType(parts: readonly string[]): ObjectType | undefined;
-  bareTvf?(name: string): readonly string[] | null | undefined;
+  /** True for a table function the import reports, false where a system function can be meant. */
+  bareTvf?(name: string): boolean | undefined;
   query(parts: readonly string[]): Query | undefined;
   object(parts: readonly string[], physicalTarget?: boolean): string;
   columns(parts: readonly string[]): readonly Pick<ColumnDef, 'name' | 'type' | 'hidden'>[] | undefined;
@@ -432,13 +433,12 @@ class Reader {
               this.catalog?.columns(m.parts)?.some((c) => c.type === 'xml' && schemaKey(c.name, this.cs) === schemaKey(parts[0], this.cs)),
           )));
     const bound = bare ? this.catalog?.bareTvf?.(parts[0]) : undefined;
-    if (bound) member = { parts: bound, rowset: true };
-    else if (
+    if (
       parts &&
-      bound !== null &&
+      bound !== false &&
       !nodes &&
       (!bare ||
-        ((!intrinsic || word === 'REGEXP_MATCHES') &&
+        ((!intrinsic || bound || word === 'REGEXP_MATCHES') &&
           (this.catalog ? this.catalog.localType(parts) === 'function' : !builtins.has(name)))) &&
       !this.tokens[i].member
     ) {

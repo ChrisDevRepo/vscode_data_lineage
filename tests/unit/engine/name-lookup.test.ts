@@ -342,6 +342,60 @@ describe.each(LOADS)('reported bare write target through %s', path => {
     ], listed: [['sales.P', 'ops.T']] });
     expect(lineageOf(model)).toEqual(expected('sales.p>ops.t'));
   });
+
+  it('is the alias target of an UPDATE that names the table with its schema', async () => {
+    const model = await load(path, { objects: [
+      ...tables('sales.T dbo.T'), procedure('sales.P', 'UPDATE T SET quantity=7 FROM sales.T x'),
+    ], listed: [['sales.P', 'sales.T']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>sales.t'));
+  });
+
+  // A package writes a three-part name for a column only.
+  it.skipIf(path === 'dacpac')('is the target when the report names it with the own database', async () => {
+    const model = await load(path, { database: 'Own', objects: [
+      ...tables('sales.T dbo.T'), procedure('sales.P', 'UPDATE T SET quantity=7'),
+    ], listed: [['sales.P', 'dbo.T', 'Own']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>t'));
+  });
+
+  it('is the table, not the function of the same name that the SQL calls', async () => {
+    const model = await load(path, { objects: [
+      ...tables('sales.T'), { name: 'dbo.T', type: 'function', sql: 'BEGIN RETURN 1 END' }, procedure('sales.P', 'UPDATE T SET quantity=dbo.T()'),
+    ], listed: [['sales.P', 'sales.T'], ['sales.P', 'dbo.T']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>sales.t, t>sales.p'));
+  });
+
+  it.each(['SELECT * FROM K', 'EXEC K'])('stays open when a table and a procedure share the name: %s', async sql => {
+    const model = await load(path, { objects: [
+      ...tables('dbo.K'), procedure('sales.K', 'SELECT 1'), procedure('sales.P', sql),
+    ] });
+    expect(lineageOf(model)).toEqual([]);
+    expect(model.nodes.find(node => node.name === 'P')?.unsupported).toEqual(['Name without schema']);
+  });
+
+  it.each([[true], [false]])('stays open and marked for a function two schemas hold (reported: %s)', async reported => {
+    const model = await load(path, { objects: [
+      ...['dbo.f', 'hr.f'].map(name => ({ name, type: 'function' as const, columns: ['a'], sql: 'RETURN SELECT 1 a' })),
+      procedure('sales.P', 'SELECT * FROM f(1)'),
+    ], listed: reported ? [['sales.P', 'dbo.f'], ['sales.P', 'hr.f']] : [] });
+    expect(model.nodes.find(node => node.name === 'P')?.unsupported).toEqual(['Name without schema']);
+  });
+
+  it('is not a user table named like a system view', async () => {
+    const model = await load(path, { objects: [
+      ...tables('sales.sysobjects'), procedure('sales.P', 'UPDATE sales.sysobjects SET quantity=1; SELECT * FROM sysobjects'),
+    ], listed: [['sales.P', 'sales.sysobjects']] });
+    expect(lineageOf(model)).toEqual(expected('sales.p>sales.sysobjects'));
+  });
+
+  it.each([
+    ['INSERT INTO T SELECT quantity FROM sales.T'], ['TRUNCATE TABLE T; INSERT INTO T SELECT quantity FROM sales.T'],
+  ])('stays open and marked when two tables are reported: %s', async sql => {
+    const model = await load(path, { objects: [...tables('sales.T dbo.T'), procedure('dbo.P', sql)],
+      listed: [['dbo.P', 'sales.T'], ['dbo.P', 'dbo.T']] });
+    expect(lineageOf(model)).toEqual(expected('sales.t>p'));
+    expect(model.nodes.find(node => node.type === 'procedure')?.unsupported).toEqual(['Name without schema']);
+  });
 });
 
 it.each(LOADS)('resolves a reported table and procedure of the same name through %s', async path => {

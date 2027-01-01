@@ -321,7 +321,7 @@ changes over ([in VS Code](#in-vs-code)).
 |------------|--------|
 | Dynamic SQL dependencies are not listed | `sys.sql_expression_dependencies` records static references. |
 | Other databases are not read | Three- or four-part references can appear as external nodes, but the import reads only the connected database. |
-| Unqualified references can be missing | The built-in dependency query returns only references written with a schema; `referenced_schema_name` is NULL for unqualified references. |
+| Unqualified references can be missing | The built-in dependency query returns them with the schema of the object SQL Server binds them to. A reference that SQL Server leaves unbound gives no row. Synapse records references of views, not of procedures. |
 
 ## Reference
 
