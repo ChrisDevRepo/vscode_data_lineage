@@ -32,6 +32,21 @@ it.each(['GRANT EXECUTE ON OBJECT::dbo.Callee TO PUBLIC', 'DENY EXECUTE ON dbo.C
   expect(lineageOf(await full(sql + '; EXEC dbo.Callee'))).toEqual(['etl.caller>callee:exec']);
 });
 
+it.each([
+  ['DROP SIGNATURE FROM dbo.Callee BY CERTIFICATE c', 'dbo.Callee', 'procedure', 'EXEC dbo.Callee', 'etl.caller>callee:exec'],
+  ['CREATE SECURITY POLICY dbo.pol ADD FILTER PREDICATE dbo.pred(a) ON dbo.T', 'dbo.pred', 'function', 'SELECT dbo.pred(1)', 'pred>etl.caller'],
+  ['ALTER SECURITY POLICY dbo.pol ADD BLOCK PREDICATE dbo.pred(a) ON dbo.T AFTER INSERT', 'dbo.pred', 'function', 'SELECT dbo.pred(1)', 'pred>etl.caller'],
+] as const)('does not execute a name listed by a package for %s', async (sql, name, type, invocation, edge) => {
+  const references: Listed[] = [[caller.name, name]];
+  if (type === 'function') references.push([caller.name, 'dbo.T']);
+  const full = (body: string) => load('dacpac', {
+    objects: [{ ...caller, sql: body }, { name, type, sql: 'SELECT 1' }, { name: 'dbo.T' }],
+    listed: references,
+  });
+  expect(lineageOf(await full(sql))).toEqual([]);
+  expect(lineageOf(await full(sql + '; ' + invocation))).toEqual([edge]);
+});
+
 it('keeps a catalog-proven call when the body is hidden and does not infer a table role or trigger caller', () => {
   const model = buildModelFromDmv(PARSE_RULES, {
     nodes: makeDmvResult(dmvColumnNames.nodes, [['payload', 'value', 'P', 'SELECT 1'], ['dbo', 'Target', 'U', null], ['dbo', 'DoubleId', 'FN', null]]),

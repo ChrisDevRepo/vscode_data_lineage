@@ -605,7 +605,8 @@ class Reader {
     if (this.key(op) === 'UNION') f.scope.union = true;
     const pos = op + (this.key(op + 1) === 'ALL' ? 2 : 1);
     const scope = { members: [], outer: f.scope.outer, ctes: f.scope.ctes };
-    this.stack.push({ pos, end: f.end, scope, verb: 'SELECT', plan: f.plan });
+    // Schedule the sibling below the current arm so sources finish in SQL order.
+    this.stack.splice(-1, 0, { pos, end: f.end, scope, verb: 'SELECT', plan: f.plan });
     f.end = op;
   }
 
@@ -724,7 +725,7 @@ class Reader {
     if (word === 'REMOTE' && next === 'TABLE') f.pos++;
     if (word === 'TABLE' && verb === 'CREATE') return this.createTable(f, i);
     if (/^(DDL|DROP|ALTER|GRANT|DENY|REVOKE|FETCH|DBCC|BACKUP|RESTORE)$/.test(verb)) {
-      if (/^(TABLE|VIEW|FUNCTION|ON|TO|REFERENCES|STATISTICS)$/.test(word)) {
+      if (/^(TABLE|VIEW|FUNCTION|ON|TO|REFERENCES|STATISTICS|PREDICATE)$/.test(word) || (word === 'FROM' && verb === 'DROP')) {
         const prefix = next === 'OBJECT' && this.key(i + 2) === ':' && this.key(i + 3) === ':';
         const name = this.name(prefix ? i + 4 : next === 'IF' ? i + 3 : i + 1);
         if (name) this.result.defined.push(name);
