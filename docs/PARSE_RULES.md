@@ -75,7 +75,8 @@ Set the output channel **Data Lineage Viz** to the log level **Debug** and load 
 
 The extension looks up the names it finds in the SQL and adds the dependencies that the database or the `.dacpac` lists. The SQL decides the direction; a listed object it does not name is taken as read, a procedure as called.
 
-- **Queries and data changes**, such as `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `CREATE TABLE AS SELECT`: read, write and delete links. The object a command changes is its target and gets a write or delete link; every other object it names in `FROM`, `JOIN`, `USING` or a subquery is read. The changed table is read too only when the command names it a second time, as in a self join, or hands its rows or values on with `OUTPUT ... INTO` or `SET @v = column`. Its own `WHERE` is no read.
+- **Queries and data changes** produce read, write and delete links. Keep each real source in a SELECT, including joins, subqueries, CTEs, derived tables, set operations and PIVOT. A direct UPDATE or DELETE target and its alias count once as a change. A filter or `SET @v = column` adds no read. An independent source such as a self join, a SELECT behind an indirect write or a row transfer through `OUTPUT ... INTO` can add the reverse direction.
+- **Temporary names and built-ins** have no nodes. In `INSERT dbo.T SELECT value FROM STRING_SPLIT(@list, ',')`, the procedure only writes T. A real user table or function with that name is a separate object.
 - **Procedure calls** with `EXEC`: a call link.
 - **Files** in `BULK INSERT`, `COPY INTO` and `OPENROWSET(BULK ...)`: a file node.
 - **Names of other databases and servers**, such as `OtherDb.dbo.T`, also behind `OPENDATASOURCE(...)` or in `OPENROWSET('provider', 'connection', name)`: an external node.
@@ -86,9 +87,9 @@ A column trace follows single columns through the read and write links; it ends 
 ### What is not read
 
 - **Dynamic SQL**, such as `EXEC(@sql)`: nothing inside a string gives a link; the object shows a warning. Add the tables with a [rule](#write-a-rule).
-- **`OPENQUERY`, `OPENROWSET` with a query text, and `OtherDb..T`**: no link to the remote table and no warning.
+- **`OPENQUERY`, `OPENROWSET` with a query text, and `OtherDb..T`**: no link to the remote table. A missing remote schema can appear in the debug log.
 - **Cursors**: links may be incomplete; the object shows a warning.
-- **Temp tables, triggers, synonyms and other object kinds**, such as sequences, user-defined types and CLR modules: no node. Inside one procedure, links and calculations are followed through a temp table.
+- **Temp tables, triggers, synonyms and other object kinds**, such as sequences, user-defined types and CLR modules: no node. Keep the real sources and targets named in the procedure. A shared temporary name cannot join two procedures.
 - **System databases and schemas**: no node.
 - **Definitions and maintenance**, such as `ALTER TABLE` (also `SWITCH`, which moves rows), `DROP`, `RENAME OBJECT` and `CREATE INDEX`: no link.
 - **Encrypted procedures**, or ones you may not view: a node with a warning.

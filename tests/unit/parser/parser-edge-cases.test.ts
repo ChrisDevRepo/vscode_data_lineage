@@ -326,7 +326,7 @@ describe('CTE exclusion', () => {
     {
       name: 'an UPDATE through a CTE resolves to the base table, not the CTE name',
       sql: 'WITH Alias AS (SELECT * FROM [dbo].[Orders]) UPDATE Alias SET Amount = 0',
-      targets: ['Orders'], noSources: ['Orders'], noTargets: ['alias'],
+      targets: ['Orders'], sources: ['Orders'], sourceCount: 1, noTargets: ['alias'],
     },
     {
       name: 'an UPDATE through a CTE with a WHERE clause resolves to the base table',
@@ -339,7 +339,7 @@ describe('CTE exclusion', () => {
         WITH cte_Result AS (SELECT * FROM [staging].[OrderWorker])
         UPDATE w SET w.Col = 1 FROM cte_Result w
       `,
-      targets: ['OrderWorker'], noSources: ['OrderWorker'], noTargets: ['cte_result'],
+      targets: ['OrderWorker'], sources: ['OrderWorker'], sourceCount: 1, noTargets: ['cte_result'],
     },
     {
       name: 'an UPDATE through a chain of CTEs resolves to the original table',
@@ -348,7 +348,7 @@ describe('CTE exclusion', () => {
         OrdersWithLimit AS (SELECT * FROM BaseOrders WHERE TotalAmount > 100)
         UPDATE OrdersWithLimit SET Status = 'APPROVED'
       `,
-      targets: ['SalesOrder'], noSources: ['SalesOrder'],
+      targets: ['SalesOrder'], sources: ['SalesOrder'], sourceCount: 1,
     },
     {
       name: 'an UPDATE aliasing a chained CTE resolves to the original table',
@@ -357,7 +357,7 @@ describe('CTE exclusion', () => {
         cte_Filtered AS (SELECT * FROM cte_Base WHERE Qty > 0)
         UPDATE inv SET inv.Qty = 0 FROM cte_Filtered inv
       `,
-      targets: ['Inventory'], noSources: ['Inventory'],
+      targets: ['Inventory'], sources: ['Inventory'], sourceCount: 1,
     },
   ]);
 

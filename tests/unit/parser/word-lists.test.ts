@@ -1,7 +1,8 @@
 /** Every word of the reader's lists proves that it is needed: without it, its row fails. */
 import { describe, expect, it } from 'vitest';
 
-import { START } from '../../../src/engine/shared/sqlStatements';
+import { splitStatements, START } from '../../../src/engine/shared/sqlStatements';
+import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
 import { readSql } from '../../../src/engine/shared/sqlReader';
 
 const read = (sql: string) =>
@@ -35,9 +36,10 @@ const STATEMENTS: Record<string, [sql: string, links?: string[]]> = {
   ROLLBACK: ['ROLLBACK TRANSACTION t1'],
   SAVE: ['SAVE TRANSACTION s1'],
   SHUTDOWN: ['SHUTDOWN WITH NOWAIT'],
-  update_statistics: ['UPDATE STATISTICS dbo.X (ix)'],
+  'UPDATE STATISTICS': ['UPDATE STATISTICS dbo.X (ix)'],
   USE: ['USE db2'],
-  bulk_insert: ["BULK INSERT dbo.X FROM 'c:/x'", ['write dbo.X']],
+  BULK: ["BULK INSERT dbo.X FROM 'c:/x'", ['write dbo.X']],
+  COPY: ["COPY INTO dbo.X FROM 'https://store/x.csv' WITH (FILE_TYPE='CSV')", ['write dbo.X']],
   DECLARE: ['DECLARE @i int = dbo.f(1)', ['call dbo.f']],
   DELETE: ['DELETE dbo.X', ['delete dbo.X']],
   EXEC: ['EXEC dbo.q', ['exec dbo.q']],
@@ -51,7 +53,7 @@ const STATEMENTS: Record<string, [sql: string, links?: string[]]> = {
   RETURN: ['RETURN dbo.f(1)', ['call dbo.f']],
   SELECT: ['SELECT dbo.f(1)', ['call dbo.f']],
   SET: ['SET @a = dbo.f(1)', ['call dbo.f']],
-  set_identity_insert: ['SET IDENTITY_INSERT dbo.X ON'],
+  'SET IDENTITY_INSERT': ['SET IDENTITY_INSERT dbo.X ON'],
   TRUNCATE: ['TRUNCATE TABLE dbo.X', ['truncate dbo.X']],
   UPDATE: ['UPDATE dbo.X SET a = 1', ['write dbo.X']],
   WAITFOR: ["WAITFOR DELAY '00:00:01'"],
@@ -66,9 +68,20 @@ const STATEMENTS: Record<string, [sql: string, links?: string[]]> = {
  * The statements stand beside each other without `;` too. SQL Server demands one before `WITH`; the
  * reader finds the border without it.
  */
-it('names a statement for every start word', () => expect(Object.keys(STATEMENTS).sort()).toEqual([...START].sort()));
+it('names a statement for every start word', () => {
+  const starts = Object.values(STATEMENTS).map(([sql]) => sql.split(' ')[0]);
+  expect(new Set(starts)).toEqual(START);
+});
 
-describe.each(Object.entries(STATEMENTS))('%s starts a statement', (_word, [sql, links = []]) => {
+describe.each(Object.entries(STATEMENTS))('%s starts a statement', (word, [sql, links = []]) => {
+  it('starts at the first word after DROP TABLE', () => {
+    const tokens = tokenizeSql(BEHIND_A_DEFINITION(sql));
+    const [drop, next] = splitStatements(tokens, matchParens(tokens));
+    expect(drop.to).toBe(3);
+    expect(next.from).toBe(drop.to);
+    expect(tokens[next.from].key).toBe(word.split(' ')[0]);
+  });
+
   it('behind a table', () => expect(read(BEHIND_A_TABLE(sql))).toEqual([...links, ...TABLE].sort()));
 
   it('behind a definition', () => expect(read(BEHIND_A_DEFINITION(sql))).toEqual(links));

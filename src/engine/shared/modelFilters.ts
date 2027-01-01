@@ -70,9 +70,7 @@ export function filterBySchemas(
     if (schemaNodeIds.has(e.target)) connectedVirtualIds.add(e.source);
     if (schemaNodeIds.has(e.source)) connectedVirtualIds.add(e.target);
   }
-  const virtualNodes = model.nodes.filter((n) =>
-    n.type === 'external' && connectedVirtualIds.has(n.id) && !schemaNodeIds.has(n.id)
-  );
+  const virtualNodes = model.nodes.filter(n => !hasLocalSchema(n) && connectedVirtualIds.has(n.id));
   const filtered = [...schemaNodes, ...virtualNodes];
   const nodeIds = new Set(filtered.map((n) => n.id));
 

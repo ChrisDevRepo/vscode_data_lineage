@@ -110,7 +110,7 @@ export interface TraceRouteTarget {
  * diamond kept, cycles through an endpoint excluded). Returns null if the origin is unknown or any
  * target is unreachable; all-or-nothing.
  *
- * @param targets - A tree target fixes the route direction. An unqualified ID tries both directions.
+ * @param targets - Tree targets specify the direction. An unqualified ID tries both directions.
  */
 export function unionConnectingPaths(
   graph: Graph,

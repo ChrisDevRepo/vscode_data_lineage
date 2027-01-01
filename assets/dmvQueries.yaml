@@ -61,7 +61,12 @@ queries:
       SELECT
         s.name AS schema_name,
         o.name AS object_name,
-        CASE WHEN COALESCE(st.is_external, 0) = 1 THEN 'ET' ELSE RTRIM(o.type) END AS type_code
+        CASE WHEN COALESCE(st.is_external, 0) = 1 THEN 'ET' ELSE RTRIM(o.type) END AS type_code,
+        CASE WHEN EXISTS (
+          SELECT 1 FROM sys.all_objects sf
+          INNER JOIN sys.schemas ss ON ss.schema_id = sf.schema_id
+          WHERE ss.name = N'sys' AND sf.name = o.name AND sf.type IN ('IF','TF','FT')
+        ) THEN 1 ELSE 0 END AS has_system_tvf_namesake
       FROM sys.objects o
       INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
       LEFT JOIN sys.tables st ON o.object_id = st.object_id
@@ -78,21 +83,28 @@ queries:
   # ── Phase 2: Full Extraction (filtered by selected schemas) ─────────────────
   - name: nodes
     phase: 2
-    description: "Phase 2: DDL definitions for selected schemas (combined via LEFT JOIN)"
+    description: "Phase 2: selected objects and bodies of hidden modules that reference a selected object. Hidden modules supply neighbor roles only."
     sql: |
       SET TEXTSIZE 2147483647;
       SELECT
         s.name AS schema_name,
         o.name AS object_name,
         CASE WHEN COALESCE(st.is_external, 0) = 1 THEN 'ET' ELSE RTRIM(o.type) END AS type_code,
-        m.definition AS body_script
+        m.definition AS body_script,
+        CASE WHEN s.name IN ({{SCHEMAS}}) THEN 0 ELSE 1 END AS neighbor_only
       FROM sys.objects o
       INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
       LEFT JOIN sys.tables st ON o.object_id = st.object_id
       LEFT JOIN sys.sql_modules m ON o.object_id = m.object_id
       WHERE o.type IN ('U','V','P','RF','FN','IF','TF','ET')
         AND o.is_ms_shipped = 0
-        AND s.name IN ({{SCHEMAS}})
+        AND (s.name IN ({{SCHEMAS}}) OR (m.definition IS NOT NULL AND EXISTS (
+          SELECT 1 FROM sys.sql_expression_dependencies d
+          INNER JOIN sys.objects target ON target.object_id = d.referenced_id
+          INNER JOIN sys.schemas ts ON ts.schema_id = target.schema_id
+          WHERE d.referencing_id = o.object_id AND d.referenced_class = 1
+            AND d.referenced_server_name IS NULL AND ts.name IN ({{SCHEMAS}})
+        )))
         AND NOT EXISTS (
           SELECT 1 FROM sys.extended_properties ep
           WHERE ep.major_id = o.object_id AND ep.class = 1
@@ -301,13 +313,9 @@ queries:
     description: >
       Phase 2: object-level SQL expression dependencies (referencing → referenced),
       with optional catalog-bound column identities and referenced object types.
-      Filters to referenced_schema_name IS NOT NULL — only rows where SQL Server
-      resolved the reference to a concrete schema at SP/view creation time are returned.
-      Unqualified references (EXEC SomeProc without schema prefix) have
-      referenced_schema_name = NULL and are excluded: SQL Server cannot guarantee
-      which schema would be used at runtime (the default schema is caller-configurable).
-      Names without a schema are read from the SQL body and linked only when the whole
-      database holds the name once.
+      A reference with a written schema keeps it. For a bare table-valued function,
+      SQL Server can bind a local user function ID even when the written schema is NULL.
+      Unbound names are resolved from the body and visible catalog.
       Filters to referenced_class = 1 (object or column): a type, XML schema collection or
       partition function row is no lineage object and would resolve by name to a same-named table.
       Uses {{SCHEMAS}} with OR to capture both outbound deps (referencing schema selected)
@@ -316,13 +324,16 @@ queries:
       SELECT
         s1.name AS referencing_schema,
         o1.name AS referencing_name,
-        d.referenced_schema_name AS referenced_schema,
+        COALESCE(d.referenced_schema_name, tvf_schema.name) AS referenced_schema,
         d.referenced_entity_name AS referenced_name,
         d.referenced_database_name AS referenced_database,
         d.referenced_server_name AS referenced_server,
         c1.name AS referencing_column,
+        c1.is_computed AS referencing_is_computed,
         c2.name AS referenced_column,
-        o2.type AS referenced_type
+        o2.type AS referenced_type,
+        CASE WHEN d.referenced_schema_name IS NULL THEN 1 ELSE 0 END AS is_bare_tvf,
+        d.is_ambiguous AS is_ambiguous
       FROM sys.sql_expression_dependencies d
       INNER JOIN sys.objects o1 ON d.referencing_id = o1.object_id
       INNER JOIN sys.schemas s1 ON o1.schema_id = s1.schema_id
@@ -332,13 +343,15 @@ queries:
                               AND d.referenced_class = 1
                               AND d.referenced_database_name IS NULL
                               AND d.referenced_server_name IS NULL
+      LEFT JOIN sys.schemas tvf_schema ON tvf_schema.schema_id = o2.schema_id
+                                     AND o2.type IN ('IF','TF') AND d.is_ambiguous = 0
       LEFT JOIN sys.columns c2 ON c2.object_id = o2.object_id
                               AND c2.column_id = d.referenced_minor_id
-      WHERE d.referenced_schema_name IS NOT NULL
+      WHERE (d.referenced_schema_name IS NOT NULL OR tvf_schema.name IS NOT NULL)
         AND d.referenced_entity_name IS NOT NULL
         AND d.referenced_class = 1
         AND o1.is_ms_shipped = 0
-        AND (s1.name IN ({{SCHEMAS}}) OR d.referenced_schema_name IN ({{SCHEMAS}}))
+        AND (s1.name IN ({{SCHEMAS}}) OR COALESCE(d.referenced_schema_name, tvf_schema.name) IN ({{SCHEMAS}}))
       ORDER BY referencing_schema, referencing_name
 
   # ── Platform detection (optional; missing metadata yields an unknown platform) ──────────────

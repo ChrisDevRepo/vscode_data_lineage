@@ -9,7 +9,7 @@ import * as z from 'zod';
 import { isLineageName, readSql, type Query, type SqlCatalog, type SqlName } from './shared/sqlReader';
 import { namesIn } from './shared/sqlTokens';
 import { isTypeMethod } from './shared/sqlMetadata';
-import { SQL_BLOCK_COMMENT, SQL_LINE_COMMENT, sqlCommentMask } from './shared/sqlSpans';
+import { uncommented } from './shared/sqlSpans';
 import type { ExternalRef } from './types';
 
 /** A name of a body, from the parser or from a rule of the user. */
@@ -98,25 +98,6 @@ export function compileParseRules(config: RawParseRulesConfig): { rules: Compile
   return { rules: Object.freeze(rules), errors };
 }
 
-/** Blanks every comment, keeping line breaks so a comment still separates the tokens around it. */
-function blankComments(sql: string, mask: Uint8Array): string {
-  const parts: string[] = [];
-  let start = 0;
-  const isBlanked = (i: number) =>
-    (mask[i] === SQL_BLOCK_COMMENT || mask[i] === SQL_LINE_COMMENT) && sql[i] !== '\n' && sql[i] !== '\r';
-  for (let i = 0; i < mask.length; i++) {
-    if (!isBlanked(i)) continue;
-    let end = i + 1;
-    while (end < mask.length && isBlanked(end)) end++;
-    parts.push(sql.slice(start, i), ' '.repeat(end - i));
-    start = end;
-    i = end - 1;
-  }
-  return start === 0 ? sql : parts.join('') + sql.slice(start);
-}
-
-const uncommented = (sql: string): string => blankComments(sql, sqlCommentMask(sql, { markLiterals: true }));
-
 /** The query a view or an inline function stands for. */
 export const queryOfBody = (sql: string, caseSensitive: boolean): Query | undefined => readSql(uncommented(sql), caseSensitive).query;
 
@@ -147,7 +128,7 @@ export function parseSqlBody(
 ): ParsedBody {
   const own = rules.filter(rule => appliesTo(rule, object, identifierCaseSensitive));
   const replaced = own.some(({ replace }) => replace);
-  const { names, files, defined, created, unsupported, steps } = readSql(uncommented(replaced ? '' : sql), identifierCaseSensitive, catalog);
+  const { names, files, defined, created, unsupported, steps } = readSql(replaced ? '' : uncommented(sql), identifierCaseSensitive, catalog, false);
   const byPath = new Map<string, ExternalRef>();
   for (const { url: path, kind, dataSource } of files) {
     const url = dataSource && catalog ? catalog.resolveFile(dataSource, path) : path;

@@ -10,8 +10,10 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { computeNeighborSchemas, filterBySchemas } from '../../../src/engine/shared/modelFilters';
+import { computeNeighborSchemas, filterBySchemas, userFilterAdmits, visibleModel } from '../../../src/engine/shared/modelFilters';
 import { buildModel } from '../../../src/engine/modelBuilder';
+import { compileParseRules } from '../../../src/engine/sqlBodyParser';
+import { OBJECT_TYPES } from '../../../src/engine/types';
 import { PARSE_RULES } from '../helpers/testUtils';
 
 type BuildObject = Parameters<typeof buildModel>[1][number];
@@ -145,6 +147,34 @@ describe('cross-database references', () => {
       .toEqual(['db', 'dbo', 'file']);
     expect(filterBySchemas(built, new Set(['sales'])).nodes.map(node => node.name)).toEqual(['Unrelated']);
   });
+});
+
+it.each([
+  [['dbo'], false, ['unverified']],
+  [['dbo'], true, ['db', 'file', 'unverified']],
+  [['dbo', 'ext'], false, ['et', 'unverified']],
+  [['dbo', 'ext'], true, ['db', 'et', 'file', 'unverified']],
+] as const)('scopes connected external tables to schemas %j with external refs %s', (schemas, showExternalRefs, expected) => {
+  const { rules } = compileParseRules({ rules: [
+    { name: 'input', objects: ['dbo\\.P'], source: '-- in:(.*)', verify: false },
+  ] });
+  const model = buildModel(rules, [
+    { fullName: '[ext].[E]', type: 'external', externalType: 'et' },
+    procedure('[dbo].[P]', `SELECT * FROM ext.E;
+      SELECT * FROM Other.dbo.T;
+      SELECT * FROM OPENROWSET(BULK 'https://host/path.csv', FORMAT='CSV') AS f;
+      -- in: hr.Away`),
+  ], []);
+  const filter = {
+    schemas: [...schemas], types: [...OBJECT_TYPES], focusSchemas: [], hideIsolated: false,
+    showExternalRefs, externalRefTypes: ['file', 'db'],
+  };
+  const visible = visibleModel(model, filter);
+  for (const nodes of [visible.nodes, model.nodes.filter(userFilterAdmits(model, filter))]) {
+    expect.soft(nodes.map(n => n.externalType ?? n.type).sort()).toEqual([...expected, 'procedure'].sort());
+  }
+  expect(visible.edges.map(e => [model.catalog[e.source].externalType, e.target]).sort())
+    .toEqual(expected.map(kind => [kind, '[dbo].[p]']));
 });
 
 describe('names of the own database', () => {

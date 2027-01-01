@@ -115,11 +115,83 @@ it.each([
   ['WITH C AS (SELECT * FROM dbo.A) (SELECT * FROM C) SELECT * FROM dbo.B',
     [['WITH', 'SELECT', false], ['SELECT', 'SELECT', false]]],
   ['SELECT 1 copy FROM dbo.A', [['SELECT', 'SELECT', false]]],
-  ['CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 AS x)', [['CREATE', 'CREATE', false], ['RETURN', 'RETURN', false]]],
+  ['CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 AS x)', [['RETURN', 'RETURN', false]]],
 ] satisfies [string, [string, string, boolean][]][])('recognizes the extent, verb and plan status of %s', (sql, expected) => {
   const tokens = tokenizeSql(sql);
   const statements = splitStatements(tokens, matchParens(tokens)).filter(s => s.to > s.from);
   expect(statements.map(s => [tokens[s.from].text, s.verb, Boolean(s.plan)])).toEqual(expected);
+});
+
+it('keeps the query inside RETURN and the function header outside the body', () => {
+  const sql = 'CREATE FUNCTION dbo.f() RETURNS TABLE AS RETURN (SELECT x FROM dbo.S)';
+  const tokens = tokenizeSql(sql);
+  const body = tokens.findIndex(token => token.key === 'RETURN');
+  expect(splitStatements(tokens, matchParens(tokens))).toEqual([
+    { from: body, at: body, to: tokens.length, verb: 'RETURN', plan: false, into: false },
+  ]);
+  expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'S'] }]);
+});
+
+it('retains the preceding query when a trailing EXPLAIN has no statement', () => {
+  const sql = 'SELECT * FROM dbo.S; EXPLAIN WITH_RECOMMENDATIONS';
+  const tokens = tokenizeSql(sql);
+  expect(splitStatements(tokens, matchParens(tokens)).map(s => s.verb)).toEqual(['SELECT']);
+  expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'S'] }]);
+});
+
+it.each(['DISABLE', 'REBUILD'])('retains the materialized view name for maintenance only in %s', operation => {
+  const sql = `CREATE PROCEDURE Proc1 AS BEGIN ALTER MATERIALIZED VIEW View1 ${operation}; END`;
+  const tokens = tokenizeSql(sql);
+  const spans = splitStatements(tokens, matchParens(tokens));
+  expect(spans.find(s => s.verb === 'ALTER')?.to).toBe(tokens.findIndex(t => t.key === ';'));
+  const result = readSql(sql, false);
+  expect(result.defined).toEqual([['View1']]);
+  expect(result.names).toEqual([]);
+});
+
+it.each([
+  'CREATE VIEW dbo.V', 'ALTER VIEW dbo.V', 'CREATE OR ALTER VIEW dbo.V',
+  'CREATE MATERIALIZED VIEW dbo.V WITH (DISTRIBUTION = ROUND_ROBIN)',
+])('keeps the query body of %s', header => {
+  const sql = header + ' AS SELECT a FROM dbo.S GROUP BY a';
+  const tokens = tokenizeSql(sql);
+  expect(splitStatements(tokens, matchParens(tokens)).map(s => s.verb)).toEqual(['SELECT']);
+  expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'S'] }]);
+});
+
+it.each([
+  'ALTER MATERIALIZED VIEW dbo.V REBUILD',
+  'ALTER TABLE dbo.T ADD FOREIGN KEY (a) REFERENCES dbo.P (id) ON DELETE SET NULL ON UPDATE SET DEFAULT',
+  'ALTER SECURITY POLICY dbo.p DROP BLOCK PREDICATE ON dbo.T AFTER UPDATE, ALTER FILTER PREDICATE dbo.f(a) ON dbo.S',
+  'ALTER SECURITY POLICY dbo.p DROP NOT FOR REPLICATION',
+])('keeps the definition separate from the next data source in %s', definition => {
+  const sql = definition + '\nSELECT * FROM dbo.Guard';
+  const tokens = tokenizeSql(sql);
+  const spans = splitStatements(tokens, matchParens(tokens));
+  expect(spans.map(s => s.verb)).toEqual(['ALTER', 'SELECT']);
+  expect(spans[0].to).toBe(tokenizeSql(definition).length);
+  expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'Guard'] }]);
+});
+
+it('keeps each multiword command and the CTE with its own statement', () => {
+  const commands = [
+    ['UPDATE STATISTICS dbo.T (ix)', 'DDL', 'UPDATE'],
+    ['SET IDENTITY_INSERT dbo.T ON', 'SET', 'SET'],
+    ["BULK INSERT dbo.T FROM 'a.csv'", 'BULK', 'BULK'],
+    ["COPY INTO dbo.T FROM 'https://store/x.csv'", 'COPY', 'COPY'],
+    ['WITH q AS (SELECT x FROM dbo.S) INSERT dbo.T SELECT x FROM q UNION ALL SELECT x FROM dbo.R', 'INSERT', 'INSERT'],
+  ];
+  const tokens = tokenizeSql(commands.map(([sql]) => sql).join('\n'));
+  const statements = splitStatements(tokens, matchParens(tokens));
+  expect(statements.map(({ from, to, verb, at }) => [tokens.slice(from, to), verb, tokens[at].key]))
+    .toEqual(commands.map(([sql, verb, head]) => [tokenizeSql(sql), verb, head]));
+});
+
+it('a hint is the entire parenthesized option, not the first argument of a function', () => {
+  const sql = 'DECLARE @v int; UPDATE s SET @v=x.v, NoLock=1 FROM dbo.S s CROSS APPLY dbo.F(NoLock, 5) x;';
+  const roles = (input: string) => readSql(input, false).names.map(n => [n.use, n.parts.join('.')].join(' ')).sort();
+  expect(roles(sql)).toEqual(['read dbo.F', 'write dbo.S']);
+  expect(roles('SELECT NoLock FROM dbo.S (NOLOCK)')).toEqual(['read dbo.S']);
 });
 
 it('counts the extra catalog member visits when resolving the writable side of a join', () => {
@@ -162,4 +234,28 @@ it.each(starts)('comes to an end behind %s', start => {
     for (const first of words) for (const second of words) readSql(sql = `${start} ${first} ${second}`, false, catalog);
   }), sql).not.toThrow();
   expect(sql).toBe(`${start} EXEC EXEC`);
+});
+
+it.each([
+  ['SET IDENTITY_INSERT', []],
+  ['WRITETEXT BULK dbo.Documents.Body @ptr 0x41', ['write dbo.Documents']],
+  ['WITH q AS (SELECT CONVERT(varchar(20), id) AS label, a FROM dbo.T) UPDATE q SET a=1', ['read dbo.T', 'write dbo.T']],
+  ['EXPLAIN EXEC dbo.P', []],
+  ['EXPLAIN SELECT id INTO dbo.CopyOfT FROM dbo.T', ['read dbo.T']],
+  ['EXECUTE OPENDATASOURCE', []],
+  ['SELECT * FROM dbo.T PIVOT (dbo.Total(v) FOR k IN ([x])) p', ['call dbo.Total','read dbo.T']],
+  ['SELECT * FROM (SELECT a, id FROM dbo.T) t PIVOT (MAX(a) FOR id)', ['read dbo.T']],
+  ['SELECT * FROM (SELECT a FROM dbo.T) d(x', ['read dbo.T']],
+  ["SELECT * FROM OPENJSON(@x) WITH (id int", []],
+  ["SELECT * FROM STRING_SPLIT(@s)", []],
+  ['UPDATE dbo.T SET id=2 FROM dbo.T a JOIN dbo.T b ON a.id=b.id', ['read dbo.T','read dbo.T']],
+  ['WITH q AS (SELECT 2, a FROM dbo.T) UPDATE q SET a=1', ['read dbo.T', 'write dbo.T']],
+  ['WITH q AS (SELECT unknown_alias.* FROM dbo.S) UPDATE q SET id=1', ['read dbo.S']],
+] satisfies [string,string[]][])('keeps only established roles in %s', (sql, expected) => {
+  const reading = readSql(sql,false,catalog);
+  expect(reading.names.map(n=>n.use+' '+n.parts.join('.')).sort()).toEqual(expected);
+});
+
+it('retains the file in a partial rowset copied from a larger SQL statement', () => {
+  expect(readSql("OPENROWSET(BULK 'lake/data.csv', FORMAT='CSV') AS r",false).files.map(f=>f.url)).toEqual(['lake/data.csv']);
 });

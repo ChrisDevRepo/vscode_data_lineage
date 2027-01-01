@@ -1,0 +1,85 @@
+import { expect, it } from 'vitest';
+import { buildModelFromDmv } from '../../../src/engine/dmvExtractor';
+import { dmvColumnNames, makeDmvResult, PARSE_RULES } from '../helpers/testUtils';
+import { lineageOf, load } from '../helpers/loadPaths';
+import type { Listed, SourceObject } from '../helpers/loadPaths';
+
+const caller: SourceObject = { name: 'etl.Caller', type: 'procedure', sql: 'EXEC dbo.Callee' };
+const callee: SourceObject = { name: 'dbo.Callee', type: 'procedure', sql: 'SELECT 1' };
+const listed: Listed[] = [['etl.Caller', 'dbo.Callee']];
+
+it.each(['dacpac', 'live'] as const)('%s keeps a hidden caller on the incoming side of the loaded callee', async (provider) => {
+  const full = await load(provider, { objects: [caller, callee], listed });
+  expect(lineageOf(full)).toEqual(['etl.caller>callee:exec']);
+  const selected = await load(provider, { objects: [callee], unloaded: [caller], listed });
+  expect(selected.edges).toEqual([]);
+  expect(selected.neighborIndex['[dbo].[callee]']).toEqual({ in: ['[etl].[caller]'], out: [] });
+  const qualified = await load(provider, { objects: [callee], database: 'Own', unloaded: [
+    { ...caller, sql: 'EXEC Own.dbo.Callee' }, { ...caller, name: 'etl.Other', sql: 'EXEC OtherDb.dbo.Callee' },
+  ], listed: provider === 'dacpac' ? [] : [['etl.Caller', 'dbo.Callee', 'Own'], ['etl.Other', 'dbo.Callee', 'OtherDb']] });
+  expect(qualified.neighborIndex['[dbo].[callee]']).toEqual({ in: ['[etl].[caller]'], out: [] });
+  const unrelated = await load(provider, { objects: [callee], unloaded: [
+    { ...caller, sql: 'GRANT EXECUTE ON OBJECT::dbo.Callee TO PUBLIC' },
+  ], listed: provider === 'dacpac' ? listed : [] });
+  expect(unrelated.edges).toEqual([]);
+  expect(unrelated.neighborIndex['[dbo].[callee]']?.in ?? []).toEqual([]);
+});
+
+it.each(['GRANT EXECUTE ON OBJECT::dbo.Callee TO PUBLIC', 'DENY EXECUTE ON dbo.Callee TO PUBLIC',
+  'REVOKE EXECUTE ON OBJECT::dbo.Callee FROM PUBLIC'])('distinguishes permission metadata from an invocation in %s', async sql => {
+  const full = (body: string) => load('dacpac', { objects: [{ ...caller, sql: body }, callee], listed });
+  expect(lineageOf(await full(sql))).toEqual([]);
+  expect(lineageOf(await full(sql + '; EXEC dbo.Callee'))).toEqual(['etl.caller>callee:exec']);
+});
+
+it('keeps a catalog-proven call when the body is hidden and does not infer a table role or trigger caller', () => {
+  const model = buildModelFromDmv(PARSE_RULES, {
+    nodes: makeDmvResult(dmvColumnNames.nodes, [['payload', 'value', 'P', 'SELECT 1'], ['dbo', 'Target', 'U', null], ['dbo', 'DoubleId', 'FN', null]]),
+    allObjects: makeDmvResult(['schema_name', 'object_name', 'type_code'], [
+      ['payload', 'value', 'P'], ['dbo', 'Target', 'U'], ['etl', 'XmlReader', 'P'], ['etl', 'SealedCaller', 'P'],
+      ['etl', 'SealedWriter', 'P'], ['etl', 'Source', 'U'], ['dbo', 'DoubleId', 'FN'],
+    ]),
+    columns: makeDmvResult(dmvColumnNames.columns, []),
+    dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'referenced_type', 'is_ambiguous', 'referencing_is_computed'], [
+      ['etl', 'XmlReader', 'payload', 'value', 'P', '1', null], ['etl', 'SealedCaller', 'payload', 'value', 'P', '0', null],
+      ['etl', 'SealedWriter', 'dbo', 'Target', 'U', '0', null], ['etl', 'UnsupportedTrigger', 'payload', 'value', 'P', '0', null],
+      ['etl', 'Source', 'dbo', 'DoubleId', 'FN', '0', '1'],
+    ]),
+  });
+  expect(model.edges).toEqual([]);
+  expect(model.neighborIndex['[payload].[value]']).toEqual({ in: ['[etl].[sealedcaller]'], out: [] });
+  expect(model.neighborIndex['[dbo].[target]']).toBeUndefined();
+  expect(model.neighborIndex['[dbo].[doubleid]']).toEqual({ in: [], out: ['[etl].[source]'] });
+});
+
+it.each([
+  ['dbo', 'SP_EXECUTESQL', 'EXEC dbo.SP_EXECUTESQL'],
+  ['Sys', 'sp_executesql', 'EXEC [Sys].sp_executesql'],
+  ['dbo', 'Callee', 'EXEC Own..Callee'],
+])('preserves a full package caller on a schema selection: %s.%s (%s)', async (schema, proc, sql) => {
+  const callee: SourceObject = { name: schema + '.' + proc, type: 'procedure', sql: 'SELECT 315' };
+  const caller: SourceObject = { name: 'etl.Caller', type: 'procedure', sql };
+  const listed: Listed[] = [[caller.name, callee.name]];
+  const common = { database: 'Own', caseSensitive: true, listed };
+  const full = await load('dacpac', { ...common, objects: [callee, caller] });
+  const filtered = await load('dacpac', { ...common, objects: [callee], unloaded: [caller] });
+  const id = `[${schema}].[${proc}]`;
+  expect(full.neighborIndex[id]?.in, 'full import').toEqual(['[etl].[Caller]']);
+  expect(filtered.neighborIndex[id]?.in, 'filtered import').toEqual(['[etl].[Caller]']);
+});
+
+it.each(['dacpac', 'live'] as const)('%s keeps a hidden reader and writer on their respective sides', async provider => {
+  const sources: SourceObject[] = [
+    { name: 'etl.ReadLocal', type: 'procedure', sql: 'SELECT id FROM dbo.Target' },
+    { name: 'etl.ReadQualified', type: 'procedure', sql: 'SELECT id FROM Own.dbo.Target' },
+    { name: 'etl.WriteLocal', type: 'procedure', sql: 'INSERT dbo.Target(id) VALUES(20)' },
+    { name: 'etl.WriteQualified', type: 'procedure', sql: 'INSERT Own.dbo.Target(id) VALUES(21)' },
+  ];
+  const listed: Listed[] = sources.map(s => [s.name, 'dbo.Target', s.name.endsWith('Qualified') ? 'Own' : undefined]);
+  const model = await load(provider, { objects: [{ name: 'dbo.Target' }], unloaded: sources, database: 'Own', listed });
+  const neighbor = model.neighborIndex['[dbo].[target]'];
+  expect([...neighbor.in].sort()).toEqual(['[etl].[writelocal]', '[etl].[writequalified]']);
+  expect([...neighbor.out].sort()).toEqual(['[etl].[readlocal]', '[etl].[readqualified]']);
+  expect(model.nodes.map(n => n.id)).toEqual(['[dbo].[target]']);
+  expect(model.edges).toEqual([]);
+});

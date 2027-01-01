@@ -124,8 +124,8 @@ const ALIASES: Row[] = [
   // Twice the same alias is no statement of a case-insensitive database.
   ['two aliases that differ in case', 'UPDATE X SET a=1 FROM sales.T x JOIN dbo.S X ON 1=1 WHERE X.a=1',
     undefined, 'sales.P>S, sales.T>sales.P'],
-  ['a CTE', 'WITH c AS (SELECT a FROM sales.T) UPDATE c SET a=1', 'sales.p>sales.t', 'sales.P>sales.T'],
-  ['a CTE updated in another case', 'WITH c AS (SELECT a FROM sales.T) UPDATE C SET a=1', 'sales.p>sales.t', 'sales.T>sales.P'],
+  ['a CTE', 'WITH c AS (SELECT a FROM sales.T) UPDATE c SET a=1', 'sales.p>sales.t, sales.t>sales.p', 'sales.P>sales.T, sales.T>sales.P'],
+  ['a CTE updated in another case', 'WITH c AS (SELECT a FROM sales.T) UPDATE C SET a=1', 'sales.p>sales.t, sales.t>sales.p', 'sales.T>sales.P'],
 ];
 
 const OWN_DATABASE: Row[] = [
@@ -190,6 +190,14 @@ const MODES = [['case-insensitive', false], ['case-sensitive', true]] as const;
 
 describe.each(LOADS)('name lookup, loaded through %s', path => {
   describe.each(MODES)('%s', (_mode, caseSensitive) => {
+    it('omits a local synonym and keeps the remote namesake and independent table', async () => {
+      const sql = 'SELECT * FROM dbo.Proxy; SELECT * FROM Own.dbo.Proxy; SELECT * FROM [$(DatabaseName)].dbo.Proxy; '
+        + 'SELECT * FROM OtherDb.dbo.Proxy; SELECT * FROM Own.sales.T';
+      const model = await load(path, { ...source(sql, caseSensitive, [['sales.P', 'dbo.Proxy', 'Own']]),
+        synonyms: [caseSensitive ? 'dbo.Proxy' : 'dbo.PROXY'] });
+      expect(lineageOf(model)).toEqual(expected(caseSensitive
+        ? '?Proxy, OtherDb.dbo.Proxy>sales.P, sales.T>sales.P' : '?proxy, otherdb.dbo.proxy>sales.p, sales.t>sales.p'));
+    });
     for (const { rule, loads = LOADS, listed, rows } of GROUPS) {
       if (!loads.includes(path)) continue;
       const cases = rows.flatMap(([what, sql, insensitive, sensitive]) => {
@@ -356,7 +364,7 @@ describe.each(LOADS)('UPDATE target matching a CTE and a physical table through 
   it.each([
     ['sales.C', 'sales.C', 'a>sales.p, sales.p>sales.c'],
     ['dbo.C', 'dbo.C', 'a>sales.p, sales.p>c'],
-    ['other.C', 'other.C', 'other.c>sales.p, sales.p>a'],
+    ['other.C', 'other.C', 'a>sales.p, other.c>sales.p, sales.p>a'],
   ])('binds the correct schema when the FROM clause contains %s', async (table, from, links) => {
     const sql = `WITH C AS (SELECT v FROM dbo.A) UPDATE C SET v=7 FROM dbo.B b CROSS JOIN ${from} real`;
     const model = await load(path, { objects: [

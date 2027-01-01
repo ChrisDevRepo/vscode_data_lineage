@@ -65,11 +65,11 @@ describe.each(LOADS)('a name without schema that nothing lists (%s)', path => {
     ['two, beside a name with schema', 'UPDATE Orders SET a = 1; SELECT a FROM dbo.Orders', both, 'orders>stg.p', WARNED],
     ['none', 'SELECT value FROM STRING_SPLIT(@s, 1); EXEC sp_getapplock', { objects: tables('dbo.Orders') }, ''],
     ['a function that is called', 'DECLARE @r int; EXEC @r = f 1', { objects: [{ name: 'dbo.f', type: 'function' }] }, 'stg.p>f:exec'],
-    ['a table function', 'SELECT a FROM f(1)', { objects: [{ name: 'dbo.f', type: 'function' }] }, 'f>stg.p'],
+    ['a table function', 'SELECT a FROM f(1)', { objects: [{ name: 'dbo.f', type: 'function', columns: ['a'] }] }, 'f>stg.p'],
     ['a built-in function an own one is named like', "SELECT value FROM STRING_SPLIT('a', ',')",
-      { objects: [{ name: 'dbo.String_Split', type: 'function' }] }, ''],
+      { objects: [{ name: 'dbo.String_Split', type: 'function', columns: ['value'] }] }, ''],
     ['an own function named like a built-in one, with schema', "SELECT value FROM dbo.STRING_SPLIT('a', ',')",
-      { objects: [{ name: 'dbo.String_Split', type: 'function' }] }, 'string_split>stg.p'],
+      { objects: [{ name: 'dbo.String_Split', type: 'function', columns: ['value'] }] }, 'string_split>stg.p'],
     ['a table that is called', 'EXEC Orders', { objects: tables('dbo.Orders') }, ''],
     ['an alias and a CTE of that name', 'WITH Orders AS (SELECT 1 AS a) SELECT a FROM Orders', { objects: tables('dbo.Orders') }, ''],
     ['a temp table', 'SELECT a FROM #Orders', { objects: tables('dbo.Orders') }, ''],
@@ -304,7 +304,7 @@ describe.each(LOADS)('a name with an omitted schema (%s)', path => {
     ['EXEC', `EXEC ${db}..q`, '', 'p>q:exec'],
     ['a table function', `SELECT a FROM ${db}..f(1)`, '', 'f>p'],
   ];
-  const objects = [...tables('dbo.T1 dbo.S1'), { name: 'dbo.q', type: 'procedure' as const, sql: 'SELECT 1' }, { name: 'dbo.f', type: 'function' as const }];
+  const objects = [...tables('dbo.T1 dbo.S1'), { name: 'dbo.q', type: 'procedure' as const, sql: 'SELECT 1' }, { name: 'dbo.f', type: 'function' as const, columns: ['a'] }];
   const lineage = async (sql: string) => lineageOf(await load(path, { database: 'Own', objects: [...objects, { name: 'dbo.p', type: 'procedure', sql }] }));
 
   it.each(uses('Db1'))('of another database: %s', async (_use, sql, links) => {

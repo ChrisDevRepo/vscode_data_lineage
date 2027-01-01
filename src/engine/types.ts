@@ -464,6 +464,9 @@ export interface ExtractedObject {
   /** Full schema-qualified name (e.g., "[dbo].[Table]"). */
   fullName: string;
   type: ObjectType;
+  /** Function return kind when supplied by the catalog. */
+  tableValued?: boolean;
+  hasSystemTvfNamesake?: boolean;
   /** The raw SQL DDL or body script of the object. */
   bodyScript?: string;
   /** List of column definitions belonging to the object. */
@@ -482,6 +485,9 @@ export interface ExtractedDependency {
   sourceName: string;
   /** Normalized name of the referenced object. */
   targetName: string;
+  /** Provider evidence for a neighbor whose SQL is unavailable. */
+  neighborRole?: 'computed' | 'call';
+  bareTvf?: boolean;
 }
 
 /** A file or URL that a SQL body reads. */

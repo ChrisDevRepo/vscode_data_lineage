@@ -11,7 +11,7 @@ const CATALOG: SourceObject[] = [
   ...tables('dbo.T dbo.S dbo.R dbo.L sales.T dbo.output dbo.window dbo.Z'),
   { name: 'dbo.V', type: 'view', sql: 'SELECT 1 AS a' },
   { name: 'dbo.fn', type: 'function' },
-  { name: 'dbo.tvf', type: 'function' },
+  { name: 'dbo.tvf', type: 'function', columns: ['a'] },
   { name: 'dbo.P', type: 'procedure', sql: 'SELECT 1' },
   { name: 'dbo.Q', type: 'procedure', sql: 'SELECT 1' },
 ];
@@ -61,15 +61,15 @@ const ROWS: Row[] = [
   ['a common table expression that starts with FROM', 'WITH c AS (FROM dbo.S SELECT dbo.S.a, dbo.S.b) FROM c SELECT a, b', 's>main'],
 
   // The column a SET clause changes through a query that joins.
-  ['column.WRITE changes the table of the column', "WITH c AS (SELECT t.id, t.n, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) UPDATE c SET n.WRITE(N'x', 0, 1)", 's>main, main>t'],
-  ['column.modify changes the table of the column', "UPDATE d SET [doc].modify('delete /a') FROM (SELECT t.doc, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) d", 's>main, main>t'],
+  ['column.WRITE changes the table of the column', "WITH c AS (SELECT t.id, t.n, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) UPDATE c SET n.WRITE(N'x', 0, 1)", 'main>t, s>main, t>main'],
+  ['column.modify changes the table of the column', "UPDATE d SET [doc].modify('delete /a') FROM (SELECT t.doc, s.b FROM dbo.T t JOIN dbo.S s ON s.id = t.id) d", 's>main, t>main, main>t'],
 
   // A statement ends where the next one starts, with or without a semicolon.
   ['VALUES completes an INSERT, so its target is no alias of the next query', 'INSERT INTO dbo.L (a) VALUES (1) SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
   ['DEFAULT VALUES completes an INSERT', 'INSERT INTO dbo.L DEFAULT VALUES SELECT L.dbo.fx(a) FROM dbo.S', 'main>l, l.dbo.fx>main, s>main', ['model', 'live']],
 
   // A query in parentheses ends the CTE named like the table S.
-  ['behind a DELETE', 'WITH S AS (SELECT a FROM dbo.T) DELETE FROM S WHERE a = 1 (SELECT a FROM S)', 's>main, main>t:delete'],
+  ['behind a DELETE', 'WITH S AS (SELECT a FROM dbo.T) DELETE FROM S WHERE a = 1 (SELECT a FROM S)', 'main>t:delete, s>main, t>main'],
   ['behind ORDER BY ASC, in two pairs', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a ASC ((SELECT a FROM S))', 's>main, t>main'],
   ['behind ORDER BY DESC', 'WITH S AS (SELECT a FROM dbo.T) SELECT a FROM S ORDER BY a DESC (SELECT a FROM S)', 's>main, t>main'],
   ['a query in parentheses gives an INSERT its rows', 'WITH S AS (SELECT a FROM dbo.T) INSERT INTO dbo.L (a) (SELECT a FROM S) SELECT a FROM S', 's>main, t>main, main>l'],
@@ -101,15 +101,17 @@ const ROWS: Row[] = [
 
   // UPDATE through a CTE.
   ['a CTE over a join with a function writes the table of the column',
-    'WITH c AS (SELECT t.a FROM dbo.T t JOIN dbo.tvf(1) f ON 1=1) UPDATE c SET a=1', 'main>t, tvf>main'],
-  ['a CTE over one function writes to it', 'WITH c AS (SELECT a FROM dbo.tvf(1) f) UPDATE c SET a=1', 'main>tvf'],
-  ['a subquery in a CTE is not the written table',
-    'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a FROM dbo.T) UPDATE c SET a=1', 'main>t, s>main'],
+    'WITH c AS (SELECT t.a FROM dbo.T t JOIN dbo.tvf(1) f ON 1=1) UPDATE c SET a=1', 'main>t, t>main, tvf>main'],
+  ['a CTE over one function writes to it', 'WITH c AS (SELECT a FROM dbo.tvf(1) f) UPDATE c SET a=1', 'main>tvf, tvf>main'],
+  ['a computed result in a CTE has no writable base',
+    'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a FROM dbo.T) UPDATE c SET a=1', 's>main, t>main'],
+  ['a direct field next to the subquery keeps its writable base',
+    'WITH c AS (SELECT t.a, (SELECT MAX(a) FROM dbo.S) AS x FROM dbo.T t) UPDATE c SET a=1', 'main>t, s>main, t>main'],
   ['a CTE with only a subquery writes nothing', 'WITH c AS (SELECT (SELECT MAX(a) FROM dbo.S) AS a) UPDATE c SET a=1', 's>main'],
-  ['a CTE holds for one statement', 'WITH T AS (SELECT a FROM dbo.S) UPDATE T SET a=1 UPDATE T SET a=2', 'main>s'],
-  ['a CTE ends at the semicolon', 'WITH c AS (SELECT a FROM dbo.T) UPDATE c SET a=1; UPDATE c SET a=2', 'main>t'],
-  ['a CTE name in another case', 'WITH C AS (SELECT a FROM dbo.T) UPDATE c SET a=1', 'main>t'],
-  ['a CTE name in brackets and in another case', 'WITH c AS (SELECT a FROM dbo.T) UPDATE [C] SET a=1', 'main>t'],
+  ['a CTE holds for one statement', 'WITH T AS (SELECT a FROM dbo.S) UPDATE T SET a=1 UPDATE T SET a=2', 'main>s, s>main'],
+  ['a CTE ends at the semicolon', 'WITH c AS (SELECT a FROM dbo.T) UPDATE c SET a=1; UPDATE c SET a=2', 'main>t, t>main'],
+  ['a CTE name in another case', 'WITH C AS (SELECT a FROM dbo.T) UPDATE c SET a=1', 'main>t, t>main'],
+  ['a CTE name in brackets and in another case', 'WITH c AS (SELECT a FROM dbo.T) UPDATE [C] SET a=1', 'main>t, t>main'],
 
   // Comma joins.
   ['tables named output and window in a comma list', 'SELECT 1 FROM dbo.S, dbo.output, dbo.window', 'output>main, s>main, window>main'],

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildModel, normalizeName } from '../../../src/engine/modelBuilder';
 import { PARSE_RULES } from '../helpers/testUtils';
 import { quoteIdentifier } from '../../../src/utils/sql';
+import { Logger } from '../../../src/utils/log';
 
 type BuildObject = Parameters<typeof buildModel>[1][number];
 const procedure = '[dbo].[Build]';
@@ -52,19 +53,22 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
   });
 
   it.each([
-    ['UPDATE', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', ['dbo', 'stg'], ['dbo']],
-    ['INSERT that reads its own target', 'INSERT INTO Orders(a) SELECT x.a FROM dbo.X x WHERE NOT EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.a=x.a)', ['dbo', 'stg'], ['dbo']],
-    ['TRUNCATE', 'TRUNCATE TABLE Orders; SELECT * FROM dbo.Orders', ['dbo', 'stg'], ['dbo']],
-    ['a same-named table read from another schema', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders o JOIN stg.Orders s ON 1=1', ['dbo', 'stg'], ['dbo']],
-    ['a table the catalog lists in another schema only', 'UPDATE Orders SET a=1', ['stg'], []],
-  ])('binds an unqualified target to the schema of the procedure first: %s', (_name, body, known, written) => {
+    ['UPDATE', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', ['dbo', 'stg'], []],
+    ['INSERT that reads its own target', 'INSERT INTO Orders(a) SELECT x.a FROM dbo.X x WHERE NOT EXISTS (SELECT 1 FROM dbo.Orders o WHERE o.a=x.a)', ['dbo', 'stg'], []],
+    ['TRUNCATE', 'TRUNCATE TABLE Orders; SELECT * FROM dbo.Orders', ['dbo', 'stg'], []],
+    ['a same-named table read from another schema', 'UPDATE Orders SET a=1; SELECT * FROM dbo.Orders o JOIN stg.Orders s ON 1=1', ['dbo', 'stg'], []],
+    ['a table the catalog lists in another schema only', 'UPDATE Orders SET a=1', ['stg'], ['stg']],
+  ])('requires one independently reported destination for an ambiguous bare target: %s', (_name, body, known, written) => {
     const schemas = ['dbo', 'stg'], id = (schema: string) => key(`[${schema}].[Orders]`, cs);
     const objects: BuildObject[] = [
       { fullName: procedure, type: 'procedure', bodyScript: body },
       ...schemas.map(schema => ({ fullName: `[${schema}].[Orders]`, type: 'table' as const })),
     ];
     const { edges } = buildModel(PARSE_RULES, objects, known.map(schema => ({ sourceName: procedure, targetName: `[${schema}].[Orders]` })), objects, undefined, false, undefined, cs);
-    expect(edges.filter(edge => edge.source === key(procedure, cs)).map(edge => edge.target)).toEqual(written.map(id));
+    const proc = key(procedure, cs);
+    const reads = schemas.filter(schema=>body.includes(schema+'.Orders')).map(id);
+    expect(edges.filter(edge=>edge.target===proc).map(edge=>edge.source).sort()).toEqual(reads.sort());
+    expect(edges.filter(edge=>edge.source===proc).map(edge=>edge.target)).toEqual(written.map(id));
   });
 
   it.each(['UPDATE Orders SET a=1; SELECT * FROM dbo.Orders', 'INSERT INTO Orders(a) SELECT a FROM dbo.Orders'])('a target in the own schema the catalog does not list leaves the dbo table a read: %s', body => {
@@ -87,10 +91,10 @@ describe.each([false, true])('catalog write direction CS=%s', cs => {
     ['the CTE only read', 'WITH d AS (SELECT a FROM Orders) INSERT INTO dbo.S SELECT a FROM d', false],
     ['a CTE over a temp table', 'WITH d AS (SELECT a FROM #o) DELETE FROM d; SELECT * FROM Orders', false],
     ['a CTE that joins', 'WITH d AS (SELECT o.a FROM Orders o JOIN dbo.S s ON o.a=s.a) UPDATE d SET a=1', true],
-  ])('a change through a CTE over a table without schema name writes that table and does not read it: %s', (_name, body, written) => {
+  ])('a CTE keeps the base SELECT read independently of a write: %s', (_name, body, written) => {
     const edges = edgesFor(body, ['Orders', 'S'], cs);
     expect(edges.some(([source, target]) => source === key(procedure, cs) && target === key('[dbo].[Orders]', cs))).toBe(written);
-    expect(edges.some(([source, target]) => source === key('[dbo].[Orders]', cs) && target === key(procedure, cs))).toBe(!written);
+    expect(edges.some(([source, target]) => source === key('[dbo].[Orders]', cs) && target === key(procedure, cs))).toBe(true);
     if (/DELETE FROM d$/.test(body)) expect(edges).not.toContainEqual([key(procedure, cs), key('[dbo].[S]', cs)]);
   });
 
@@ -181,7 +185,7 @@ describe.each([false, true])('delete-only write mark CS=%s', cs => {
   });
 });
 
-it('only writes the table updated through a CTE that joins it to a GROUP BY derived table', () => {
+it('reads both SELECT inputs and writes the base table through a grouped join', () => {
   // The CTE joins one base table to a GROUP BY derived table, which cannot be written through, so
   // the write lands on the base table; the CTE name itself is never a target.
   const body = `WITH InventoryWithSales AS (
@@ -197,7 +201,7 @@ UPDATE InventoryWithSales
 SET    [QtyOnHand] = [QtyOnHand] - [QtySold30d]
 WHERE  [QtySold30d] > 0;`;
   const edges = edgesFor(body, ['Inventory', 'SalesOrderLine'], false);
-  expect(edges.sort()).toEqual([['[dbo].[build]', '[dbo].[inventory]'], ['[dbo].[salesorderline]', '[dbo].[build]']]);
+  expect(edges.sort()).toEqual([['[dbo].[build]', '[dbo].[inventory]'], ['[dbo].[inventory]', '[dbo].[build]'], ['[dbo].[salesorderline]', '[dbo].[build]']]);
 });
 
 describe('write direction of a statement', () => {
@@ -244,7 +248,7 @@ describe.each([false, true])('a name without schema and what the database report
   it.each([
     ['dbo.T reported', 'UPDATE T SET a = 1', 'dbo.T', 'dbo.T', ['dbo.T']],
     ['the only table of a third schema reported', 'UPDATE T SET a = 1', 'hr.T', 'hr.T', ['hr.T']],
-    ['dbo and a third schema reported', 'UPDATE T SET a = 1', 'dbo.T hr.T', 'dbo.T hr.T', ['dbo.T']],
+    ['dbo and a third schema reported', 'UPDATE T SET a = 1', 'dbo.T hr.T', 'dbo.T hr.T', []],
     ['two third schemas reported', 'UPDATE T SET a = 1', 'hr.T fin.T', 'hr.T fin.T', []],
     ['the own schema holds it, dbo is reported', 'UPDATE T SET a = 1', 'sales.T dbo.T', 'dbo.T', ['dbo.T']],
     ['the SQL names the dbo table itself too', 'UPDATE T SET a = 1; SELECT * FROM dbo.T', 'sales.T dbo.T', 'dbo.T', []],
@@ -269,6 +273,32 @@ describe.each([false, true])('a name without schema and what the database report
   });
 });
 
+it('logs each skipped cross-database name without a schema once per module', () => {
+  const debug = vi.fn(), warn = vi.fn();
+  const logger = Logger.create({ debug, warn, info: vi.fn(), error: vi.fn() }, 'Dacpac');
+  const objects: BuildObject[] = [
+    { fullName: procedure, type: 'procedure', bodyScript: `SELECT * FROM OtherDb..T; SELECT * FROM otherdb..t;
+      SELECT * FROM Own..T; SELECT * FROM OtherDb.sales.T; SELECT * FROM Server..sales.T;
+      CREATE TABLE OtherDb..Staging(id int); SELECT * FROM [Other.Db]..[a]]b]` },
+    { fullName: '[dbo].[P\n2]', type: 'procedure', bodyScript: 'SELECT * FROM OtherDb..T' },
+    { fullName: '[dbo].[T]', type: 'table' },
+  ];
+  const deps = [{ sourceName: procedure, targetName: 'OtherDb..MetadataOnly' }];
+  const model = buildModel(PARSE_RULES, objects, deps, objects, 'Own', true, logger);
+  expect(model).toEqual(buildModel(PARSE_RULES, objects, deps, objects, 'Own'));
+  buildModel(PARSE_RULES, objects, deps, objects, undefined, true, logger);
+  buildModel(PARSE_RULES, objects, deps, objects, 'Own', false, logger);
+  expect(debug.mock.calls.map(([line]) => line).filter(line => line.includes('Cannot resolve schema'))).toEqual([
+    '[Dacpac] Cannot resolve schema for [OtherDb]..[T] in [dbo].[Build]',
+    '[Dacpac] Cannot resolve schema for [Other.Db]..[a]]b] in [dbo].[Build]',
+    '[Dacpac] Cannot resolve schema for [OtherDb]..[T] in [dbo].[P 2]',
+  ]);
+  expect(warn).not.toHaveBeenCalled();
+  debug.mockClear();
+  buildModel(PARSE_RULES, objects, deps, objects, 'Own', true, logger, true);
+  expect(debug.mock.calls.map(([line]) => line).filter(line => line.includes('Cannot resolve schema'))).toHaveLength(4);
+});
+
 it('reads the body of a function once, however many changes ask whether it reads a table', () => {
   const change = 'UPDATE q SET @v = v FROM (SELECT f.v FROM dbo.Reads(1) f CROSS JOIN dbo.Bar) q;';
   const scansOfFunction = (changes: number) => {
@@ -289,4 +319,33 @@ it('reads the body of a function once, however many changes ask whether it reads
     return scans;
   };
   expect(scansOfFunction(50)).toBe(scansOfFunction(1));
+});
+
+it('logs an ambiguous indirect write without SQL text or guessed targets', () => {
+  const debug = vi.fn();
+  const logger = Logger.create({debug, warn: vi.fn(), info: vi.fn(), error: vi.fn()}, 'Dacpac');
+  const objects: BuildObject[] = [
+    {fullName: procedure, type:'procedure', bodyScript:
+      "WITH q AS (SELECT a.*,b.* FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE q SET flag='secret'"},
+    {fullName:'[dbo].[A]',type:'table'}, {fullName:'[dbo].[B]',type:'table'},
+  ];
+  const model = buildModel(PARSE_RULES, objects, [], objects, 'Own', true, logger);
+  expect(model.edges.map(e=>e.source).sort()).toEqual(['[dbo].[a]', '[dbo].[b]']);
+  expect(debug.mock.calls.flat().filter(line=>line.includes('Cannot resolve write target'))).toEqual([
+    '[Dacpac] Cannot resolve write target in [dbo].[Build] to a single object',
+  ]);
+});
+
+it('keeps an explicit source and logs a local target that matches two schemas', () => {
+  const debug = vi.fn();
+  const logger = Logger.create({debug, warn: vi.fn(), info: vi.fn(), error: vi.fn()}, 'Dacpac');
+  const objects: BuildObject[] = [
+    {fullName:procedure,type:'procedure',bodyScript:'UPDATE T SET a=1 FROM dbo.T x; SELECT * FROM T'},
+    {fullName:'[dbo].[T]',type:'table'}, {fullName:'[sales].[T]',type:'table'},
+  ];
+  const model = buildModel(PARSE_RULES, objects, [], objects, 'Own', true, logger);
+  expect(model.edges.map(e=>e.source)).toEqual(['[dbo].[t]']);
+  expect(debug.mock.calls.flat().filter(line=>line.includes('Cannot resolve schema'))).toEqual([
+    '[Dacpac] Cannot resolve schema for an ambiguous local name in [dbo].[Build]',
+  ]);
 });

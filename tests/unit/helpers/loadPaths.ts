@@ -22,15 +22,18 @@ const columnOf = (column: string) => {
 
 /** A catalog for `readSql` that knows only the columns of tables. */
 export const catalogOf = (columns: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
-  resolveFile: (_, path) => path, localFunction: () => false, query: () => undefined, object: parts => (parts.length > 1 ? parts : ['dbo', ...parts]).join('.').toLowerCase(), columns: parts => columns(parts)?.map(columnOf),
+  resolveFile: (_, path) => path, localType: () => undefined, query: () => undefined, object: parts => (parts.length > 1 ? parts : ['dbo', ...parts]).join('.').toLowerCase(), columns: parts => columns(parts)?.map(columnOf),
 });
 
 export interface Source {
   objects: SourceObject[];
   /** Objects of the database whose schema is not part of the load. */
   unloaded?: SourceObject[];
+  /** Declared in a package but absent from the live object catalog. */
+  synonyms?: string[];
   /** Name of the loaded database, where the load knows one. */
   database?: string;
+  externalRefsEnabled?: boolean;
   caseSensitive?: boolean;
   /** Dependencies the package or the server lists. */
   listed?: Listed[];
@@ -62,7 +65,7 @@ const moduleText = ({ name, type, sql }: SourceObject) => {
   return `CREATE ${keyword} ${fullNameOf(name)}\n${behind}\n${sql}`;
 };
 
-function viaModel({ objects, unloaded = [], database, caseSensitive, listed = [] }: Source): DatabaseModel {
+function viaModel({ objects, unloaded = [], database, externalRefsEnabled, caseSensitive, listed = [] }: Source): DatabaseModel {
   const extracted = (object: SourceObject) => ({
     fullName: fullNameOf(object.name), type: object.type ?? 'table', bodyScript: moduleText(object),
     ...(object.type === 'external' && { externalType: 'et' as const }),
@@ -70,15 +73,16 @@ function viaModel({ objects, unloaded = [], database, caseSensitive, listed = []
   });
   const loaded = objects.map(extracted);
   const deps = listed.map(entry => ({ sourceName: fullNameOf(entry[0]), targetName: targetOf(entry) }));
-  return buildModel(PARSE_RULES, loaded, deps, [...loaded, ...unloaded.map(extracted)], database, true, undefined, caseSensitive);
+  return buildModel(PARSE_RULES, loaded, deps, [...loaded, ...unloaded.map(extracted)], database, externalRefsEnabled, undefined, caseSensitive);
 }
 
 const xml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const isTableFunction = (object: SourceObject) => object.type === 'function' && object.columns !== undefined;
 const DACPAC_TYPE = {
   table: 'SqlTable', view: 'SqlView', procedure: 'SqlProcedure', function: 'SqlScalarFunction', external: 'SqlExternalTable',
 } as const;
 
-async function viaDacpac({ objects, unloaded = [], database, caseSensitive, listed = [] }: Source): Promise<DatabaseModel> {
+async function viaDacpac({ objects, unloaded = [], synonyms = [], database, externalRefsEnabled, caseSensitive, listed = [] }: Source): Promise<DatabaseModel> {
   const element = (object: SourceObject) => {
     const full = fullNameOf(object.name);
     const body = object.sql === undefined ? ''
@@ -89,34 +93,38 @@ async function viaDacpac({ objects, unloaded = [], database, caseSensitive, list
     const columns = object.columns && `<Relationship Name="Columns">${object.columns.map(columnOf).map(({ name, type, hidden }) =>
       `<Entry><Element Type="SqlSimpleColumn" Name="${xml(`${full}.${quote(name)}`)}">${hidden ? '<Property Name="IsHidden" Value="True"/>' : ''}<Relationship Name="TypeSpecifier"><Entry><Element Type="SqlTypeSpecifier">`
       + `<Relationship Name="Type"><Entry><References ExternalSource="BuiltIns" Name="[${type}]"/></Entry></Relationship></Element></Entry></Relationship></Element></Entry>`).join('')}</Relationship>`;
-    const type = object.type === 'function' && object.columns ? 'SqlInlineTableValuedFunction' : DACPAC_TYPE[object.type ?? 'table'];
+    const type = isTableFunction(object) ? 'SqlInlineTableValuedFunction' : DACPAC_TYPE[object.type ?? 'table'];
     return `<Element Type="${type}" Name="${xml(full)}">${body}${columns ?? ''}${relation}</Element>`;
   };
   const zip = new JSZip();
+  const declarations = synonyms.map(name => `<Element Type="SqlSynonym" Name="${xml(fullNameOf(name))}"/>`).join('');
   zip.file('model.xml', `<DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql170DatabaseSchemaProvider"`
-    + ` CollationCaseSensitive="${caseSensitive ? 'True' : 'False'}"><Model>${[...objects, ...unloaded].map(element).join('')}</Model></DataSchemaModel>`);
+    + ` CollationCaseSensitive="${caseSensitive ? 'True' : 'False'}"><Model>${declarations}${[...objects, ...unloaded].map(element).join('')}</Model></DataSchemaModel>`);
   if (database) zip.file('DacMetadata.xml', `<DacType><Name>${xml(database)}</Name><Version>1.0.0.0</Version></DacType>`);
   const preview = await extractSchemaPreview(await zip.generateAsync({ type: 'uint8array' }));
   const selected = new Set(objects.map(object => parts(object.name)[0]));
-  return extractDacpacFiltered(PARSE_RULES, preview.elements, selected, preview.dspName, undefined, preview);
+  return extractDacpacFiltered(PARSE_RULES, preview.elements, selected, preview.dspName, undefined, { ...preview, externalRefsEnabled });
 }
 
 const TYPE_CODE = { table: 'U', view: 'V', procedure: 'P', function: 'FN', external: 'ET' } as const;
 
-function viaLiveImport({ objects, unloaded = [], database, caseSensitive, listed = [] }: Source): DatabaseModel {
+function viaLiveImport({ objects, unloaded = [], database, externalRefsEnabled, caseSensitive, listed = [] }: Source): DatabaseModel {
   const catalog = [...objects, ...unloaded];
   return buildModelFromDmv(PARSE_RULES, {
     platformInfo: makeDmvResult(['identifier_collation', 'identifier_comparison_style'],
       [[caseSensitive ? 'Latin1_General_100_CS_AS' : 'Latin1_General_100_CI_AS', caseSensitive ? '196608' : '196609']]),
-    nodes: makeDmvResult(dmvColumnNames.nodes, objects.map(object =>
-      [...parts(object.name), TYPE_CODE[object.type ?? 'table'], moduleText(object) ?? null])),
+    nodes: makeDmvResult([...dmvColumnNames.nodes, 'neighbor_only'], [
+      ...objects.map(object => [...parts(object.name), isTableFunction(object) ? 'IF' : TYPE_CODE[object.type ?? 'table'], moduleText(object) ?? null, '0']),
+      ...unloaded.filter(o => o.sql && listed.some(([from, , db, server]) => from === o.name && !server && (!db || db === database)))
+        .map(object => [...parts(object.name), isTableFunction(object) ? 'IF' : TYPE_CODE[object.type ?? 'table'], moduleText(object)!, '1']),
+    ]),
     allObjects: makeDmvResult(['schema_name', 'object_name', 'type_code'], catalog.map(object =>
-      [...parts(object.name), TYPE_CODE[object.type ?? 'table']])),
+      [...parts(object.name), isTableFunction(object) ? 'IF' : TYPE_CODE[object.type ?? 'table']])),
     columns: makeDmvResult([...dmvColumnNames.columns, 'is_hidden'], objects.flatMap(({ name, columns = [] }) => columns.map(columnOf).map((column, at) =>
       [...parts(name), String(at + 1), column.name, column.type, '4', '10', '0', '1', '0', '0', column.hidden ? '1' : '0']))),
     dependencies: makeDmvResult([...dmvColumnNames.dependencies, 'referenced_database', 'referenced_server'],
       listed.map(([from, to, referencedDatabase, server]) => [...parts(from), ...parts(to), referencedDatabase ?? null, server ?? null])),
-  }, database);
+  }, database, externalRefsEnabled);
 }
 
 export async function load(path: Load, source: Source): Promise<DatabaseModel> {

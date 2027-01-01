@@ -49,9 +49,9 @@ describe.each(LOADS)('a query that starts with FROM (%s)', path => {
     ['two pairs of parentheses behind a definition', 'UPDATE STATISTICS dbo.T ((FROM dbo.A)) UNION (FROM dbo.B)',
       'UPDATE STATISTICS dbo.T ((SELECT * FROM dbo.A)) UNION (SELECT * FROM dbo.B)', 'a>p, b>p'],
     ['a change of a CTE that joins', 'WITH c AS (FROM dbo.A t JOIN dbo.B u ON t.i = u.i SELECT t.a, u.b) UPDATE c SET a = 1',
-      'WITH c AS (SELECT t.a, u.b FROM dbo.A t JOIN dbo.B u ON t.i = u.i) UPDATE c SET a = 1', 'b>p, p>a'],
+      'WITH c AS (SELECT t.a, u.b FROM dbo.A t JOIN dbo.B u ON t.i = u.i) UPDATE c SET a = 1', 'a>p, b>p, p>a'],
     ['a change of a CTE that joins and filters', 'WITH c AS (FROM dbo.A t JOIN dbo.B u ON t.i = u.i SELECT t.a, u.b WHERE t.a > 1) UPDATE c SET b = 1',
-      'WITH c AS (SELECT t.a, u.b FROM dbo.A t JOIN dbo.B u ON t.i = u.i WHERE t.a > 1) UPDATE c SET b = 1', 'a>p, p>b'],
+      'WITH c AS (SELECT t.a, u.b FROM dbo.A t JOIN dbo.B u ON t.i = u.i WHERE t.a > 1) UPDATE c SET b = 1', 'a>p, b>p, p>b'],
     ['a change of a CTE that joins, without a list', 'WITH c AS (FROM dbo.A t JOIN dbo.B u ON t.i = u.i) UPDATE c SET b = 1',
       'WITH c AS (SELECT * FROM dbo.A t JOIN dbo.B u ON t.i = u.i) UPDATE c SET b = 1', 'a>p, b>p'],
   ])('%s', async (_case, fromFirst, selectFirst, result) => {

@@ -103,9 +103,10 @@ export function buildModelFromDmv(
   logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = checkedIdentifierCaseSensitivity(results.platformInfo);
-  const objects = extractObjects(results, identifierCaseSensitive);
+  const hidden = new Map<string, string>();
+  const objects = extractObjects(results, identifierCaseSensitive, hidden);
   const deps = extractDependencies(results);
-  const allObjects = results.allObjects ? extractAllObjects(results.allObjects, identifierCaseSensitive) : undefined;
+  const allObjects = results.allObjects ? extractAllObjects(results.allObjects, identifierCaseSensitive, hidden) : undefined;
   if (logger) {
     const c = { table: 0, view: 0, procedure: 0, function: 0 } as Record<string, number>;
     for (const o of objects) if (o.type in c) c[o.type]++;
@@ -124,7 +125,7 @@ export function buildModelFromDmv(
     }
   }
   const model = buildModel(parseRules, objects, deps, allObjects, currentDatabase, externalRefsEnabled, logger,
-    identifierCaseSensitive, false, dataSources);
+    identifierCaseSensitive, undefined, dataSources);
   const dbPlatform = results.platformInfo ? mapEnginePlatform(results.platformInfo) : UNKNOWN_DB_PLATFORM;
 
   const warnings: string[] = [];
@@ -327,7 +328,9 @@ function buildConstraintMaps(result: SimpleExecuteResult, identifierCaseSensitiv
   return { uqColMap, uniqueKeyMap, ckColMap, fkMap, pkOrdinalMap: new Map() };
 }
 
-function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): ExtractedObject[] {
+const isTruthy = (v: string) => v === '1' || v.toLowerCase() === 'true';
+
+function extractObjects(results: DmvResults, identifierCaseSensitive: boolean, hidden: Map<string, string>): ExtractedObject[] {
   const nodeColIdx = buildColumnIndex(results.nodes);
   const colColIdx = buildColumnIndex(results.columns);
 
@@ -339,7 +342,6 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
     ? buildUniqueIndexMap(results.uniqueIndexes, identifierCaseSensitive)
     : constraintMaps?.uniqueKeyMap;
 
-  const isTruthy = (v: string) => v === '1' || v.toLowerCase() === 'true';
   const objectColumns = new Map<string, ColumnDef[]>();
   const columnsByIdentity = new Map<string, ColumnDef>();
   const columnIdentity = (schema: string, object: string, column: string) =>
@@ -413,6 +415,10 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
 
     const fullName = `${quoteIdentifier(schemaName)}.${quoteIdentifier(objectName)}`;
     const id = normalizeName(fullName, identifierCaseSensitive);
+    if (isTruthy(cellValue(row, nodeColIdx, 'neighbor_only'))) {
+      hidden.set(id, bodyScript);
+      continue;
+    }
     if (seen.has(id)) continue;
     seen.add(id);
 
@@ -433,6 +439,7 @@ function extractObjects(results: DmvResults, identifierCaseSensitive: boolean): 
     objects.push({
       fullName,
       type: objType,
+      ...(objType === 'function' && { tableValued: typeCode !== 'FN' }),
       bodyScript: bodyScript || undefined,
       columns,
       fks,
@@ -463,10 +470,14 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
     const depName = cellValue(row, depColIdx, 'referenced_name');
     if (!depSchema) continue;
     const targetName = [...dependencyPrefix(row, depColIdx), quoteIdentifier(depSchema), quoteIdentifier(depName)].join('.');
+    const call = DMV_TYPE_MAP[cellValue(row, depColIdx, 'referenced_type').trim()] === 'procedure'
+      && /^(0|false)$/i.test(cellValue(row, depColIdx, 'is_ambiguous'));
 
     deps.push({
       sourceName: `${quoteIdentifier(refSchema)}.${quoteIdentifier(refName)}`,
       targetName,
+      neighborRole: call ? 'call' : isTruthy(cellValue(row, depColIdx, 'referencing_is_computed')) ? 'computed' : undefined,
+      ...(depColIdx.has('is_bare_tvf') && { bareTvf: isTruthy(cellValue(row, depColIdx, 'is_bare_tvf')) }),
     });
   }
 
@@ -474,7 +485,7 @@ function extractDependencies(results: DmvResults): ExtractedDependency[] {
 }
 
 /** Extracts a lightweight catalog of all objects from the full catalog query. */
-function extractAllObjects(result: SimpleExecuteResult, identifierCaseSensitive: boolean): ExtractedObject[] {
+function extractAllObjects(result: SimpleExecuteResult, identifierCaseSensitive: boolean, hidden: ReadonlyMap<string, string>): ExtractedObject[] {
   const colIdx = buildColumnIndex(result);
   const seen = new Set<string>();
   const objects: ExtractedObject[] = [];
@@ -491,7 +502,8 @@ function extractAllObjects(result: SimpleExecuteResult, identifierCaseSensitive:
     if (seen.has(id)) continue;
     seen.add(id);
 
-    objects.push({ fullName, type: objType });
+    objects.push({ fullName, type: objType, bodyScript: hidden.get(id), ...(objType === 'function' && { tableValued: typeCode !== 'FN' }),
+      hasSystemTvfNamesake: isTruthy(cellValue(row, colIdx, 'has_system_tvf_namesake')) });
   }
 
   return objects;

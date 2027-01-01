@@ -32,34 +32,27 @@ export const COMPATIBILITY_VIEWS: ReadonlySet<string> = new Set(('sysaltfiles sy
  * @see
  *   {@link https://learn.microsoft.com/en-us/sql/t-sql/spatial-geometry/ogc-methods-on-geometry-instances | Geometry Methods}
  */
-const CLR_TYPE_METHODS: ReadonlyMap<string, string> = new Map([
-  'GetAncestor', 'GetDescendant', 'GetLevel', 'GetRoot', 'GetReparentedValue',
-  'IsDescendantOf', 'Reparent', 'ToString', 'Parse',
+const METHODS = new Set(`GetAncestor GetDescendant GetLevel GetRoot GetReparentedValue
+  IsDescendantOf Reparent ToString Parse
+  value query exist modify nodes
+  STArea STAsBinary STAsText AsTextZM STBoundary STBuffer STCentroid
+  STContains STConvexHull STCrosses STDifference STDimension
+  STDisjoint STDistance STEndPoint STEnvelope STEquals
+  STExteriorRing STGeometryN STGeometryType STInteriorRingN
+  STIntersection STIntersects STIsClosed STIsEmpty STIsRing
+  STIsSimple STIsValid STLength STNumCurves STNumGeometries
+  STNumInteriorRing STNumPoints STOverlaps STPointN STRelate
+  STSrid STStartPoint STSymDifference STTouches STUnion
+  STWithin STX STY
+  STGeomFromText STGeomFromWKB STPointFromText STPointFromWKB
+  STLineFromText STLineFromWKB STPolyFromText STPolyFromWKB
+  STGeomCollFromText STGeomCollFromWKB
+  MakeValid Reduce BufferWithTolerance
+  AsBinaryZM AsGml BufferWithCurves CurveToLineWithTolerance EnvelopeAngle
+  EnvelopeCenter Filter IsValidDetailed MinDbCompatibilityLevel NumRings
+  ReorientObject RingN ShortestLineTo STCurveN STCurveToLine STPointOnSurface`.split(/\s+/));
+const FOLDED_METHODS = new Set([...METHODS].map(method => method.toLowerCase()));
 
-  'value', 'query', 'exist', 'modify', 'nodes',
-
-  'STArea', 'STAsBinary', 'STAsText', 'AsTextZM', 'STBoundary', 'STBuffer', 'STCentroid',
-  'STContains', 'STConvexHull', 'STCrosses', 'STDifference', 'STDimension',
-  'STDisjoint', 'STDistance', 'STEndPoint', 'STEnvelope', 'STEquals',
-  'STExteriorRing', 'STGeometryN', 'STGeometryType', 'STInteriorRingN',
-  'STIntersection', 'STIntersects', 'STIsClosed', 'STIsEmpty', 'STIsRing',
-  'STIsSimple', 'STIsValid', 'STLength', 'STNumCurves', 'STNumGeometries',
-  'STNumInteriorRing', 'STNumPoints', 'STOverlaps', 'STPointN', 'STRelate',
-  'STSrid', 'STStartPoint', 'STSymDifference', 'STTouches', 'STUnion',
-  'STWithin', 'STX', 'STY',
-
-  'STGeomFromText', 'STGeomFromWKB', 'STPointFromText', 'STPointFromWKB',
-  'STLineFromText', 'STLineFromWKB', 'STPolyFromText', 'STPolyFromWKB',
-  'STGeomCollFromText', 'STGeomCollFromWKB',
-
-  'MakeValid', 'Reduce', 'BufferWithTolerance',
-  'AsBinaryZM', 'AsGml', 'BufferWithCurves', 'CurveToLineWithTolerance', 'EnvelopeAngle',
-  'EnvelopeCenter', 'Filter', 'IsValidDetailed', 'MinDbCompatibilityLevel', 'NumRings',
-  'ReorientObject', 'RingN', 'ShortestLineTo', 'STCurveN', 'STCurveToLine', 'STPointOnSurface',
-].map(name => [name.toLowerCase(), name]));
-
-/** Whether `name` is a method; in `anyCase` for a name that stands where no function can. */
-export const isTypeMethod = (name: string, anyCase = false): boolean => {
-  const method = CLR_TYPE_METHODS.get(name.toLowerCase());
-  return method !== undefined && (anyCase || method === name);
-};
+/** Fold only at call sites that allow an imprecise spelling. */
+export const isTypeMethod = (name: string, anyCase = false): boolean =>
+  anyCase ? FOLDED_METHODS.has(name.toLowerCase()) : METHODS.has(name);

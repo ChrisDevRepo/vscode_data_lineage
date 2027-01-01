@@ -80,7 +80,7 @@ export async function extractDacpac(
   const emptyWarning = elements.length === 0
     ? 'This dacpac appears to be empty.'
     : 'No tables, views, or stored procedures found in this file.';
-  return buildDacpacModel(parseRules, elements, elements, dspName,
+  return buildDacpacModel(parseRules, undefined, elements, dspName,
     { ...options, identifierCaseSensitive, databaseName }, emptyWarning, logger);
 }
 
@@ -126,24 +126,25 @@ export function extractDacpacFiltered(
   logger?.debug(`Dacpac: Filtering by schemas=[${trunc(Array.from(selectedSchemas), 20)}]`);
 
   const lowerSchemas = new Set(Array.from(selectedSchemas).map(s => schemaKey(s, identifierCaseSensitive)));
-  const filtered = elements.filter(el => {
-    const name = el['@_Name'];
-    if (!name || !TRACKED_ELEMENT_TYPES.has(el['@_Type'])) return false;
-    const { schema } = parseName(name);
-    return lowerSchemas.has(schemaKey(schema, identifierCaseSensitive));
-  });
-  logger?.debug(`Dacpac: Filter — ${elements.length} → ${filtered.length} tracked elements after schema filter`);
-
-  return buildDacpacModel(parseRules, filtered, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', logger);
+  return buildDacpacModel(parseRules, lowerSchemas, elements, dspName, options, 'No tables, views, or stored procedures found for selected schemas.', logger);
 }
 
-/**
- * Builds the model of `elements`, with `allElements` as the object catalog; `emptyWarning` is
- * reported when no node results.
- */
+// AliasedToDbo TVFs in SQL Server 2025 master. A Sql160 project can also run on 2022.
+// A collision makes the bare package reference inconclusive, even with BodyDependencies.
+const SYSTEM_ALIASES = `fn_EnumCurrentPrincipals fn_MSxe_read_event_stream fn_PageResCracker fn_PhysLocCracker fn_RowDumpCracker
+fn_builtin_permissions fn_check_object_signatures fn_column_store_row_groups fn_db_backup_file_snapshots
+fn_dblog fn_dblog_xtp fn_dbslog fn_dump_dblog fn_dump_dblog_xtp
+fn_external_policy_actions_assigned_to_principal fn_filelog fn_full_dblog fn_get_audit_file
+fn_get_audit_file_v2 fn_get_sql fn_hadr_distributed_ag_database_replica fn_hadr_distributed_ag_replica
+fn_helpcollations fn_helpdatatypemap fn_ledger_retrieve_digests_from_url fn_listextendedproperty
+fn_my_permissions fn_replgetcolidfrombitmap fn_servershareddrives fn_sqlagent_job_history fn_sqlagent_jobs
+fn_sqlagent_jobsteps fn_sqlagent_jobsteps_logs fn_sqlagent_subsystems fn_stmt_sql_handle_from_sql_stmt
+fn_trace_geteventinfo fn_trace_getfilterinfo fn_trace_getinfo fn_trace_gettable fn_translate_permissions
+fn_validate_plan_guide fn_virtualfilestats fn_virtualservernodes fn_xe_file_target_read_file`.split(/\s+/);
+
 function buildDacpacModel(
   parseRules: CompiledParseRules,
-  elements: XmlElement[],
+  schemas: ReadonlySet<string> | undefined,
   allElements: XmlElement[],
   dspName: string | undefined,
   options: DacpacExtractionOptions,
@@ -151,8 +152,14 @@ function buildDacpacModel(
   logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
-  const objects = extractObjects(elements, allElements, identifierCaseSensitive);
-  const deps = extractDependencies(elements, allElements);
+  const aliases = new Set<string>();
+  const portable = dspName?.endsWith('.Sql160DatabaseSchemaProvider');
+  if (portable || dspName?.endsWith('.Sql170DatabaseSchemaProvider')) {
+    for (const name of SYSTEM_ALIASES) aliases.add(schemaKey(name, identifierCaseSensitive));
+    if (portable) aliases.add('fn_xcs_get_file_rowcount');
+  }
+  const { objects, allObjects } = extractObjects(allElements, schemas, aliases, identifierCaseSensitive);
+  const deps = extractDependencies(allElements);
   const c = countObjectsByType(objects);
   logger?.info(`Dacpac extracted — ${objects.length} objects (table=${c.table}, view=${c.view}, procedure=${c.procedure}, function=${c.function}) ${deps.length} deps`);
 
@@ -160,7 +167,9 @@ function buildDacpacModel(
   else logger?.warn('Dacpac: no readable database name in DacMetadata.xml — a three-part name links the local object of the same name, if there is one');
 
   const dataSources = new Map<string, string>();
+  const synonyms = new Set<string>();
   for (const el of allElements) {
+    if (el['@_Type'] === 'SqlSynonym' && el['@_Name']) synonyms.add(normalizeName(el['@_Name'], identifierCaseSensitive));
     if (el['@_Type'] !== 'SqlExternalDataSource' || !el['@_Name']) continue;
     const property = asArray(el.Property).find(p => p['@_Name'] === 'Location');
     const location = property && extractPropertyValue(property);
@@ -170,12 +179,12 @@ function buildDacpacModel(
     parseRules,
     objects,
     deps,
-    extractObjectsLightweight(allElements, identifierCaseSensitive),
+    allObjects,
     options.databaseName,
     options.externalRefsEnabled ?? DEFAULT_CONFIG.externalRefs.enabled,
     logger,
     identifierCaseSensitive,
-    true,
+    synonyms,
     dataSources,
   );
   return {
@@ -223,22 +232,6 @@ function computeSchemaPreviewFromElements(elements: XmlElement[], identifierCase
   }
 
   return { schemas, totalObjects, ...(identifierCaseSensitive && { identifierCaseSensitive }), warnings: warnings.length > 0 ? warnings : undefined };
-}
-
-/** Extracts a lightweight catalog of all tracked objects, without body or column detail. */
-function extractObjectsLightweight(elements: XmlElement[], identifierCaseSensitive: boolean): ExtractedObject[] {
-  const seen = new Set<string>();
-  const objects: ExtractedObject[] = [];
-  for (const el of elements) {
-    const type = el['@_Type'];
-    const name = el['@_Name'];
-    if (!name || !TRACKED_ELEMENT_TYPES.has(type)) continue;
-    const id = normalizeName(name, identifierCaseSensitive);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    objects.push({ fullName: name, type: ELEMENT_TYPE_MAP[type] });
-  }
-  return objects;
 }
 
 /** Just under the longest JavaScript string, which the decoded XML has to fit. */
@@ -435,18 +428,16 @@ export function parseDspPlatform(dsp: string): string {
   return m ? m[1] : dsp;
 }
 
-/**
- * Extracts deep metadata (DDL, columns, constraints) for tracked objects; `constraintElements` is
- * the collection for cross-referencing constraints.
- */
-function extractObjects(elements: XmlElement[], constraintElements: XmlElement[], identifierCaseSensitive: boolean): ExtractedObject[] {
+/** Bind every object. Load columns and constraints only for selected schemas. */
+function extractObjects(elements: XmlElement[], schemas: ReadonlySet<string> | undefined, aliases: ReadonlySet<string>, identifierCaseSensitive: boolean) {
+  const allObjects: ExtractedObject[] = [];
   const objects: ExtractedObject[] = [];
   const seen = new Set<string>();
-  const constraintMaps = extractConstraintMaps(constraintElements, identifierCaseSensitive);
+  const constraintMaps = extractConstraintMaps(elements, identifierCaseSensitive);
   const computedSources = new Map<string, string>();
   const columnDefaults = new Map<string, string>();
   const sourceElementTypes = new Map<string, string>();
-  const pendingElements = [...constraintElements];
+  const pendingElements = [...elements];
   while (pendingElements.length > 0) {
     const element = pendingElements.pop()!;
     if (element['@_Type'] === 'SqlDefaultConstraint') {
@@ -477,32 +468,29 @@ function extractObjects(elements: XmlElement[], constraintElements: XmlElement[]
 
     const objType = ELEMENT_TYPE_MAP[type];
     const { schema, objectName } = parseName(name);
-    const bodyScript = getBodyScript(el, type, schema, objectName);
+    const obj: ExtractedObject = { fullName: name, type: objType };
+    allObjects.push(obj);
+    if (objType === 'function') {
+      obj.tableValued = type !== 'SqlScalarFunction';
+      obj.hasSystemTvfNamesake = obj.tableValued && aliases.has(schemaKey(objectName, identifierCaseSensitive));
+    }
+    const selected = !schemas || schemas.has(schemaKey(schema, identifierCaseSensitive));
+    if (selected || SCRIPT_TYPES.has(objType)) obj.bodyScript = getBodyScript(el, type, schema, objectName);
+    if (!selected) continue;
 
-    let columns: ColumnDef[] | undefined;
-    let fks: ForeignKeyInfo[] | undefined;
-    let uniqueKeys: string[][] | undefined;
     if (COLUMN_BEARING_DACPAC_TYPES.has(type)) {
-      columns = extractColumnsFromXml(el, computedSources, sourceElementTypes, columnDefaults, identifierCaseSensitive);
-      if (columns && (type === 'SqlTable' || type === 'SqlExternalTable')) {
-        fks = enrichColumnsWithConstraints(columns, id, constraintMaps, identifierCaseSensitive);
-        uniqueKeys = constraintMaps.uniqueKeyMap.get(id);
+      obj.columns = extractColumnsFromXml(el, computedSources, sourceElementTypes, columnDefaults, identifierCaseSensitive);
+      if (obj.columns && (type === 'SqlTable' || type === 'SqlExternalTable')) {
+        obj.fks = enrichColumnsWithConstraints(obj.columns, id, constraintMaps, identifierCaseSensitive);
+        obj.uniqueKeys = constraintMaps.uniqueKeyMap.get(id);
       }
     }
-
-    objects.push({
-      fullName: name,
-      type: objType,
-      bodyScript,
-      columns,
-      fks,
-      ...(uniqueKeys && { uniqueKeys }),
-      ...(type === 'SqlExternalTable' && { externalType: 'et' as const }),
-    });
+    if (type === 'SqlExternalTable') obj.externalType = 'et';
+    objects.push(obj);
   }
 
   resolveComputedColumnTypes(objects, computedSources, identifierCaseSensitive);
-  return objects;
+  return { objects, allObjects };
 }
 
 /**
@@ -567,21 +555,21 @@ function resolveComputedColumnTypes(objects: ExtractedObject[], computedSources:
   }
 }
 
-function extractDependencies(elements: XmlElement[], allElements: XmlElement[]): ExtractedDependency[] {
+function extractDependencies(allElements: XmlElement[]): ExtractedDependency[] {
   const deps: ExtractedDependency[] = [];
   // None of these is an object of its own; `Disambiguator` tells one from a table of the same name.
   const keyOf = (item: XmlElement | XmlReference) => `${item['@_Disambiguator'] ?? ''} ${item['@_Name']}`;
   const noObjects = new Set(allElements.filter(el => /(Constraint|Type|XmlSchemaCollection)$/.test(el['@_Type'] ?? '')).map(keyOf));
   for (const el of allElements) if (TRACKED_ELEMENT_TYPES.has(el['@_Type'])) noObjects.delete(keyOf(el));
 
-  for (const el of elements) {
+  for (const el of allElements) {
     const name = el['@_Name'];
     const type = el['@_Type'];
     if (!name || !TRACKED_ELEMENT_TYPES.has(type)) continue;
 
     const bodyDeps = extractBodyDependencies(el);
     for (const dep of bodyDeps) {
-      if (!noObjects.has(keyOf(dep))) deps.push({ sourceName: name, targetName: dep['@_Name'] });
+      if (!noObjects.has(keyOf(dep))) deps.push({ sourceName: name, targetName: dep['@_Name'], neighborRole: dep.neighborRole });
     }
   }
 
@@ -803,14 +791,8 @@ const DEPENDENCY_RELATIONSHIPS = new Set([
   'CheckExpressionDependencies',
 ]);
 
-function extractBodyDependencies(el: XmlElement): XmlReference[] {
-  const deps: XmlReference[] = [];
-  collectDeps(el, deps);
-  return deps;
-}
-
-/** Iteratively collects object-level dependency references from XML relationships into `deps`. */
-function collectDeps(root: XmlElement, deps: XmlReference[]): void {
+function extractBodyDependencies(root: XmlElement) {
+  const deps: (XmlReference & { neighborRole?: 'computed' })[] = [];
   const stack: XmlElement[] = [root];
   while (stack.length > 0) {
     const el = stack.pop()!;
@@ -822,7 +804,10 @@ function collectDeps(root: XmlElement, deps: XmlReference[]): void {
           for (const ref of asArray(entry.References)) {
             if (ref['@_ExternalSource']) continue;
             const refName = ref['@_Name'];
-            if (refName && isObjectLevelRef(refName)) deps.push(ref);
+            if (refName && isObjectLevelRef(refName)) {
+              const computed = el['@_Type'] === 'SqlComputedColumn' && rel['@_Name'] === 'ExpressionDependencies';
+              deps.push(computed ? { ...ref, neighborRole: 'computed' } : ref);
+            }
           }
         }
       }
@@ -831,6 +816,7 @@ function collectDeps(root: XmlElement, deps: XmlReference[]): void {
       }
     }
   }
+  return deps;
 }
 
 /**

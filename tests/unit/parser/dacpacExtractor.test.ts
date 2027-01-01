@@ -627,6 +627,26 @@ function computedColumnXml(owner: string, name: string, script: string | undefin
   return `<Entry><Element Type="SqlComputedColumn" Name="${owner}.[${name}]">${scriptXml}${depsXml}</Element></Entry>`;
 }
 
+it('keeps a hidden table as the consumer of a scalar function used by a computed expression', async () => {
+  const table = '[etl].[Source]';
+  const fn = '[dbo].[DoubleId]';
+  const packageBytes = await packModelXml(`<DataSchemaModel><Model>
+    <Element Type="SqlScalarFunction" Name="${fn}"/>
+    <Element Type="SqlScalarFunction" Name="[isolated].[Unrelated]"/>
+    <Element Type="SqlTable" Name="${table}"><Relationship Name="Columns">
+      ${computedColumnXml(table, 'derived', 'dbo.DoubleId(id)', [fn, table + '.[id]'])}
+    </Relationship></Element>
+  </Model></DataSchemaModel>`);
+  const preview = await extractSchemaPreview(packageBytes);
+  const selected = extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['dbo']));
+  expect(selected.edges).toEqual([]);
+  expect(selected.neighborIndex['[dbo].[doubleid]']).toEqual({ in: [], out: ['[etl].[source]'] });
+  const unrelated = extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['isolated']));
+  expect(unrelated.nodes.map(node => node.id)).toEqual(['[isolated].[unrelated]']);
+  expect(unrelated.edges).toEqual([]);
+  expect(unrelated.neighborIndex).toEqual({});
+});
+
 /**
  * Builds a dacpac with a table whose computed columns are bare references or expressions, and a
  * view whose columns (no ExpressionScript, as DacFx emits them) each read one table column.
@@ -896,6 +916,23 @@ async function testComputedColumnTypeBorrowing() {
     ['the only table of that name, in dbo', 'SELECT * FROM Warehouse..Foo', 'foo>sch1.p', 'dbo.Foo', '', 'sch1.p'],
     ['another database', 'SELECT * FROM Other..Foo', '', 'sch1.Foo', '', 'sch1.p'],
   ])('omitted schema: %s', expectLinks);
+
+  it('logs an unresolved bare TVF when a Sql160 project can bind differently on 2022 and 2025', async () => {
+    const name = 'fn_xcs_get_file_rowcount';
+    const zip = await packModelXml(`<DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.Sql160DatabaseSchemaProvider"><Model>
+      <Element Type="SqlInlineTableValuedFunction" Name="[dbo].[${name}]" />
+      <Element Type="SqlProcedure" Name="[dbo].[p]">
+        <Property Name="BodyScript" Value="SELECT * FROM ${name}(NULL,NULL,NULL,NULL,NULL,NULL,NULL)" />
+        <Relationship Name="BodyDependencies"><Entry><References Name="[dbo].[${name}]" /></Entry></Relationship>
+      </Element></Model></DataSchemaModel>`, 'Warehouse');
+    const debug: string[] = [];
+    const logger = Logger.create({
+      debug: line => debug.push(line), info: () => undefined, warn: () => undefined, error: () => undefined,
+    }, 'Dacpac');
+    const model = await extractDacpac(PARSE_RULES, zip, logger);
+    expect(model.edges).toEqual([]);
+    expect(debug.filter(line => line.includes('Cannot resolve bare function ' + name))).toHaveLength(1);
+  });
 
   /** Extracts a package of `Any.dbo.Foo` with this `DacMetadata.xml` and keeps what is logged. */
   async function readWith(metadata?: string) {
