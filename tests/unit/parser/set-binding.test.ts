@@ -2,6 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { LOADS, lineageOf, load } from '../helpers/loadPaths';
 
 describe.each(LOADS)('object roles across projections (%s)', path => {
+  it.each([
+    ['UNION ALL', ''], ['UNION', ''], ['EXCEPT', ''], ['INTERSECT', ''], ['UNION ALL', 'INSERT dbo.Target '],
+  ])('keeps aliases local to the arm before %s in %sSELECT', async (op, prefix) => {
+    const sql = prefix + 'SELECT id FROM dbo.T AS OtherDb ' + op + ' SELECT OtherDb.sales.GetValue() FROM dbo.S';
+    const model = await load(path, { database: 'Self', objects: [
+      { name: 'dbo.S', columns: ['id'] }, { name: 'dbo.T', columns: ['id', 'sales'] }, { name: 'dbo.Target' },
+      { name: 'dbo.P', type: 'procedure', sql },
+    ] });
+    const expected = ['otherdb.sales.getvalue>p', 's>p', 't>p'];
+    if (prefix) expected.push('p>target');
+    expect(lineageOf(model)).toEqual(expected.sort());
+  });
+
   // A correlated column never adds a read. Each named FROM source does.
   it.each([
     ['1,t.a,t.b,21', ['p>t', 's>p', 'u>p']],

@@ -65,7 +65,7 @@ type Parts = readonly string[];
 type Frame = {
   pos: number;
   start?: number;
-  before?: string;
+  functionKey?: string;
   end: number;
   scope: Query;
   verb: string;
@@ -217,7 +217,6 @@ class Reader {
     this.stack.push({
       pos: open + 1,
       start: open + 1,
-      before: this.key(open - 1),
       end,
       scope,
       verb,
@@ -259,40 +258,42 @@ class Reader {
       field.name = this.literal(at) ?? this.tokens[at].parts[0];
       at += 2;
     }
-    const ends: number[] = [];
+    // Check the closing syntax before classifying a name. A call or an expression belongs
+    // to the normal reader. Keep just the delimiter for each transparent wrapper.
+    const ends: { separator: string; after: number }[] = [];
     while (at < f.end) {
       const word = this.key(at);
       if (word === '+') at++;
       else if (word === '(') {
-        ends.push(at);
+        ends.push({ separator: ')', after: this.next(at) });
         at++;
       } else if (/^(TRY_)?(CAST|CONVERT)$/.test(word) && this.key(at + 1) === '(') {
-        ends.push(at++);
-        at++;
-        if (word.endsWith('CONVERT')) at = (this.key(at + 1) === '(' ? this.next(at + 1) : at + 1) + 1;
+        const convert = word.endsWith('CONVERT');
+        ends.push({ separator: convert ? ')' : 'AS', after: this.next(at + 1) });
+        at += 2;
+        if (convert) at = (this.key(at + 1) === '(' ? this.next(at + 1) : at + 1) + 1;
       } else if (word === '{' && this.key(at + 1) === 'FN' && this.key(at + 2) === 'CONVERT') {
-        ends.push(at);
+        ends.push({ separator: ',', after: this.next(at + 3) + 1 });
         at += 4;
       } else break;
     }
-    const ref = this.name(at);
-    const star = this.key(at) === '*' || ref?.at(-1) === '*';
-    if (!ref && !star && !/^(number|string)$/.test(this.tokens[at]?.kind)) return;
-    at++;
+    const operand = at++;
     while (ends.length) {
-      const parent = ends.pop()!;
-      const kind = this.key(parent);
-      if (kind === '{' && this.key(at) === ',') at = this.next(parent + 3) + 1;
-      else if (kind.endsWith('CAST') && this.key(at) === 'AS') at = this.next(parent + 1);
-      else if (this.key(at) === ')') at++;
-      else return;
+      const { separator, after } = ends.pop()!;
+      if (this.key(at) !== separator) return;
+      at = after;
     }
     if (this.key(at) === 'AS') at++;
-    if (at < f.end && (this.literal(at) || this.name(at))) {
-      field.name = this.literal(at) ?? this.tokens[at].parts[0];
+    if (at < f.end && !projectionEnd.test(this.key(at))) {
+      if (at + 1 < f.end && !projectionEnd.test(this.key(at + 1))) return;
+      const alias = this.literal(at) ?? this.name(at)?.[0];
+      if (!alias) return;
+      field.name = alias;
       at++;
     }
-    if (at < f.end && !projectionEnd.test(this.key(at))) return;
+    const ref = this.name(operand);
+    const star = this.key(operand) === '*' || ref?.at(-1) === '*';
+    if (!ref && !star && !/^(number|string)$/.test(this.tokens[operand]?.kind)) return;
     field.name ??= ref?.at(-1);
     field.ref = ref;
     field.star = star;
@@ -448,6 +449,7 @@ class Reader {
     if (word === 'CHANGETABLE' && this.key(open + 3) === ',') this.input(f.scope, this.name(open + 2));
     this.nested(f, open);
     const args = this.stack.at(-1)!;
+    args.functionKey = word;
     // A second argument selects the built-in grammar over a one-argument catalog TVF.
     if (word === 'REGEXP_MATCHES' && member.parts && !bound) args.singleArgument = member;
     if (!member.parts && f.bind && name === 'STRING_SPLIT') {
@@ -684,7 +686,7 @@ class Reader {
     this.result.steps++;
     if (f.singleArgument && word === ',') f.singleArgument.parts = undefined;
     if (f.split && word === ',') this.splitColumns(f.split, i + 1, f.end);
-    if ((f.before === 'PREDICT' || f.before === 'VECTOR_SEARCH') && /^(DATA|TABLE|SOURCE)$/.test(word) && next === '=') {
+    if ((f.functionKey === 'PREDICT' || f.functionKey === 'VECTOR_SEARCH') && /^(DATA|TABLE|SOURCE)$/.test(word) && next === '=') {
       f.input = f.input === undefined ? this.name(i + 2) : null;
       if (this.key(i + 3) === 'AS') this.remember(scope.outer!, { alias: this.name(i + 4)?.[0] });
     }
@@ -750,7 +752,7 @@ class Reader {
       return;
     }
     if (word === '(') return this.parenthesis(f, i, next);
-    if (f.bind && !change && /^(UNION|EXCEPT|INTERSECT)$/.test(word)) return this.setTail(f, i);
+    if (/^(UNION|EXCEPT|INTERSECT)$/.test(word)) return this.setTail(f, i);
     if (f.bind && ((word === 'SELECT' && next === 'DISTINCT') || (word === 'GROUP' && next === 'BY'))) scope.readOnly = true;
     if (word === 'SELECT' && f.bind && !scope.outputs) {
       let at = i + 1;
@@ -770,8 +772,8 @@ class Reader {
       return;
     }
     if (f.list && scope.members.length && (word === 'PIVOT' || word === 'UNPIVOT') && this.close.has(i + 1)) return this.pivot(f, i);
-    if (word === 'FROM' && verb !== 'SELECT' && (f.before === 'TRIM' || f.before === 'ODBC_EXTRACT')) {
-      f.before = undefined;
+    if (word === 'FROM' && verb !== 'SELECT' && (f.functionKey === 'TRIM' || f.functionKey === 'ODBC_EXTRACT')) {
+      f.functionKey = undefined;
       return;
     }
     if (f.list && word === 'ON' && f.joins?.length) f.left = f.joins.pop();
@@ -786,11 +788,17 @@ class Reader {
       return;
     }
     if (word === ':' && next === ':') f.pos += 2;
+    if (next !== '(') return;
+    if ((word === 'TRIM' || word === 'ODBC_EXTRACT') && this.close.has(i + 1)) {
+      f.pos = this.next(i + 1);
+      this.nested(f, i + 1);
+      this.stack.at(-1)!.functionKey = word;
+      return;
+    }
     const parts = this.name(i);
     if (
       parts &&
       parts.length > 1 &&
-      next === '(' &&
       !(
         parts[0].toLowerCase() === 'sys' &&
         /^(?:n?(?:var)?char|(?:var)?binary|dec(?:imal)?|numeric|float|time|datetime2|datetimeoffset|vector|xml)$/i.test(parts[1])
