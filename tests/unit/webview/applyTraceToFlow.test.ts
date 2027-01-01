@@ -107,6 +107,20 @@ describe('applyTraceToFlow — out-of-filter synthesis', () => {
     },
   );
 
+  it('carries the attributes of an external reference onto the injected node', () => {
+    const externalModel: DatabaseModel = {
+      nodes: [modelNode('A'), modelNode('EXT', { externalType: 'db', externalDatabase: 'Other', externalUrl: 'x://y' })],
+      edges: [], schemas: [], catalog: {}, neighborIndex: {},
+    };
+    const result = applyTraceToFlow([node('A')], [], traceState({
+      mode: 'path-applied',
+      tracedNodeIds: new Set(['A', 'EXT']),
+      tracedEdgeIds: new Set(['A→EXT']),
+    }), DEFAULT_CONFIG, externalModel);
+    expect(result.nodes.find(entry => entry.id === 'EXT')?.data)
+      .toMatchObject({ externalType: 'db', externalDatabase: 'Other', externalUrl: 'x://y' });
+  });
+
   it('collapses synthesized antiparallel edges into one bidirectional edge and counts both directions', () => {
     const bidirModel: DatabaseModel = {
       nodes: [modelNode('A'), modelNode('HIDDEN', { type: 'procedure' })],

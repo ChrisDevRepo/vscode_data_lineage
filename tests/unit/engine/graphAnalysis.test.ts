@@ -78,6 +78,17 @@ describe('analyzeHubs', () => {
     expect(groups[0].meta?.inDegree).toBe(0);
   });
 
+  it('treats a virtual external node as a hub like any other', () => {
+    const graph = makeGraph(
+      [
+        { id: 'file1', type: 'external' },
+        { id: 'sp1', type: 'procedure' }, { id: 'sp2', type: 'procedure' }, { id: 'sp3', type: 'procedure' },
+      ],
+      [['file1', 'sp1'], ['file1', 'sp2'], ['file1', 'sp3']],
+    );
+    expect(analyzeHubs(graph, 3).groups.flatMap(group => group.nodeIds)).toContain('file1');
+  });
+
   it.each([
     ['reports nothing when no node meets minDegree', star, 10],
     ['returns nothing for an empty graph', emptyGraph, 1],

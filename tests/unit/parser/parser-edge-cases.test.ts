@@ -834,10 +834,10 @@ describe('OPENJSON and OPENXML', () => {
 
 it.each([
   ['OPENQUERY with opaque remote SQL', "SELECT * FROM OPENQUERY(LinkedServer, 'SELECT * FROM dbo.Remote')"],
-  ['OPENDATASOURCE with only a two-part suffix', "SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable"],
-])('%s exposes no local two-part name or file path', (_shape, sql) => {
+  ['OPENDATASOURCE without a database name', "SELECT * FROM OPENDATASOURCE('SQLNCLI', 'Server=Remote;Trusted_Connection=yes').dbo.RemoteTable"],
+])('%s names no object and no file', (_shape, sql) => {
   const { names, files } = parseBody(PARSE_RULES, sql);
-  expect(names.filter(({ parts }) => parts.length === 2)).toEqual([]);
+  expect(names).toEqual([]);
   expect(files).toEqual([]);
 });
 
