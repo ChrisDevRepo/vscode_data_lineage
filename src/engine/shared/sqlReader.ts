@@ -40,7 +40,7 @@ export interface Query {
 export interface SqlCatalog {
   unresolvedTarget?(): void;
   resolveFile(source: string, path: string): string;
-  localType(parts: readonly string[]): ObjectType | undefined;
+  localType(parts: readonly string[], use?: NameUse): ObjectType | undefined;
   /** True for a table function the import reports, false where a system function can be meant. */
   bareTvf?(name: string): boolean | undefined;
   query(parts: readonly string[]): Query | undefined;
@@ -50,6 +50,7 @@ export interface SqlCatalog {
 export interface SqlReading {
   names: SqlName[];
   defined: (readonly string[])[];
+  suppressedExec: (readonly string[])[];
   created: string[];
   files: ExternalRef[];
   unsupported: Set<'Cursor' | 'Dynamic SQL'>;
@@ -106,7 +107,7 @@ const mutations = /^(UPDATE|INSERT|DELETE|MERGE|TRUNCATE|COPY|BULK)$/;
 const endList = /^(WHERE|GROUP|HAVING|ORDER|COMPUTE|OPTION|QUALIFY|WINDOW|UNION|EXCEPT|INTERSECT|SET|WHEN|SELECT|OUTPUT)$/;
 
 class Reader {
-  readonly result: SqlReading = { names: [], defined: [], created: [], files: [], unsupported: new Set(), steps: 0 };
+  readonly result: SqlReading = { names: [], defined: [], suppressedExec: [], created: [], files: [], unsupported: new Set(), steps: 0 };
   private readonly stack: Frame[] = [];
   private readonly close: Map<number, number>;
   private readonly calls: { parts: Parts; scope: Query }[] = [];
@@ -591,10 +592,13 @@ class Reader {
   private execute(f: Frame, i: number): void {
     if (this.key(i + 1) === '=') i += 2;
     const parts = this.key(i) === 'OPENDATASOURCE' ? this.provider(i)?.parts : this.name(i);
-    const system = parts && /^(sys|dbo)?$/i.test(parts.at(-2) ?? '') && this.catalog?.localType(parts) !== 'procedure';
+    const schema = parts?.at(-2) ?? '';
+    // A case-sensitive catalog runs its own routine for any other spelling of a local name.
+    const exact = !this.cs || (parts?.at(-1) === 'sp_executesql' && /^(sys|dbo)?$/.test(schema));
+    const system = parts && /^(sys|dbo)?$/i.test(schema) && (exact || (parts.length > 2 && this.catalog?.localType(parts, 'exec') !== 'procedure'));
     if (this.key(i) === '(' || parts?.[0] === VARIABLE || (system && /^sp_executesql$/i.test(parts.at(-1)!))) {
       this.result.unsupported.add('Dynamic SQL');
-      if (parts) this.result.defined.push(parts);
+      if (parts && parts[0] !== VARIABLE) this.result.suppressedExec.push(parts);
     } else if (!f.plan) this.add('exec', parts);
     f.pos = i + 1;
   }

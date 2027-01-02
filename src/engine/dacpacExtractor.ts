@@ -152,12 +152,9 @@ function buildDacpacModel(
   logger?: Logger,
 ): DatabaseModel {
   const identifierCaseSensitive = options.identifierCaseSensitive === true;
-  const aliases = new Set<string>();
-  const portable = dspName?.endsWith('.Sql160DatabaseSchemaProvider');
-  if (portable || dspName?.endsWith('.Sql170DatabaseSchemaProvider')) {
-    for (const name of SYSTEM_ALIASES) aliases.add(schemaKey(name, identifierCaseSensitive));
-    if (portable) aliases.add('fn_xcs_get_file_rowcount');
-  }
+  // No package proves that a bare call of a colliding name means the user function.
+  const aliases = new Set(SYSTEM_ALIASES.map(name => schemaKey(name, identifierCaseSensitive)));
+  if (!dspName?.endsWith('.Sql170DatabaseSchemaProvider')) aliases.add('fn_xcs_get_file_rowcount');
   const { objects, allObjects } = extractObjects(allElements, schemas, aliases, identifierCaseSensitive);
   const deps = extractDependencies(allElements);
   const c = countObjectsByType(objects);
@@ -203,7 +200,7 @@ function computeSchemaPreviewFromElements(elements: XmlElement[], identifierCase
   for (const el of elements) {
     const type = el['@_Type'];
     const name = el['@_Name'];
-    if (!name || !TRACKED_ELEMENT_TYPES.has(type)) continue;
+    if (!name || !TRACKED_ELEMENT_TYPES.has(type) || getRelRefs(el, 'ParentProc').length > 0) continue;
 
     const id = normalizeName(name, identifierCaseSensitive);
     if (seen.has(id)) continue;
@@ -457,9 +454,23 @@ function extractObjects(elements: XmlElement[], schemas: ReadonlySet<string> | u
     }
   }
 
+  // A numbered procedure (`p;2`) is no object of its own: its body belongs to `ParentProc`.
+  const numbered = new Map<string, string[]>();
+  for (const el of elements) {
+    const parent = getRelRefs(el, 'ParentProc')[0];
+    if (!parent) continue;
+    const { schema, objectName } = parseName(parent);
+    const body = getBodyScript(el, el['@_Type'], schema, objectName);
+    if (body) {
+      const parentId = normalizeName(parent, identifierCaseSensitive);
+      numbered.set(parentId, [...numbered.get(parentId) ?? [], body]);
+    }
+  }
+
   for (const el of elements) {
     const type = el['@_Type'];
     const name = el['@_Name'];
+    if (getRelRefs(el, 'ParentProc').length > 0) continue;
     if (!name || !TRACKED_ELEMENT_TYPES.has(type)) continue;
 
     const id = normalizeName(name, identifierCaseSensitive);
@@ -475,7 +486,11 @@ function extractObjects(elements: XmlElement[], schemas: ReadonlySet<string> | u
       obj.hasSystemTvfNamesake = obj.tableValued && aliases.has(schemaKey(objectName, identifierCaseSensitive));
     }
     const selected = !schemas || schemas.has(schemaKey(schema, identifierCaseSensitive));
-    if (selected || SCRIPT_TYPES.has(objType)) obj.bodyScript = getBodyScript(el, type, schema, objectName);
+    if (selected || SCRIPT_TYPES.has(objType)) {
+      const body = getBodyScript(el, type, schema, objectName);
+      const parts = [body, ...(numbered.get(id) ?? [])].filter((part): part is string => Boolean(part));
+      if (parts.length > 0) obj.bodyScript = parts.join('\n;\n');
+    }
     if (!selected) continue;
 
     if (COLUMN_BEARING_DACPAC_TYPES.has(type)) {
@@ -568,8 +583,9 @@ function extractDependencies(allElements: XmlElement[]): ExtractedDependency[] {
     if (!name || !TRACKED_ELEMENT_TYPES.has(type)) continue;
 
     const bodyDeps = extractBodyDependencies(el);
+    const owner = getRelRefs(el, 'ParentProc')[0] ?? name;
     for (const dep of bodyDeps) {
-      if (!noObjects.has(keyOf(dep))) deps.push({ sourceName: name, targetName: dep['@_Name'], neighborRole: dep.neighborRole });
+      if (!noObjects.has(keyOf(dep))) deps.push({ sourceName: owner, targetName: dep['@_Name'], neighborRole: dep.neighborRole });
     }
   }
 

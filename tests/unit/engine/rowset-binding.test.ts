@@ -131,10 +131,7 @@ it.each([false, true])('separates colliding TVFs using the live bound user depen
     ]),
   });
   expect(model.nodes).toHaveLength(filtered ? 3 : 8);
-  expect(model.neighborIndex['[dbo].[dm_db_log_stats]']).toEqual({
-    // Two reported functions of one name leave a call without schema open.
-    in: [], out: filtered ? ['[etl].[bareuser]'] : ['[etl].[bareuser]', '[etl].[mixedcalls]'],
-  });
+  expect(model.neighborIndex['[dbo].[dm_db_log_stats]']).toEqual({ in: [], out: ['[etl].[bareuser]', '[etl].[mixedcalls]'] });
   expect(model.neighborIndex['[other].[dm_db_log_stats]']).toEqual({ in: [], out: ['[etl].[mixedcalls]'] });
   expect(model.neighborIndex['[dbo].[fn_my_permissions]']).toEqual({ in: [], out: ['[etl].[qualifieduser]'] });
   expect(model.edges).toHaveLength(filtered ? 0 : 4);

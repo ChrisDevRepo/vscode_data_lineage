@@ -1,7 +1,8 @@
 /** Returns a schema comparison key; exact casing requires checked source identifier metadata. */
 export function schemaKey(name: string, identifierCaseSensitive = false): string {
-  // JavaScript lowers a final capital sigma to `ς`, SQL Server to `σ`.
-  return identifierCaseSensitive ? name : name.toLowerCase().replace(/ς/g, 'σ');
+  // JavaScript lowers final `Σ` to `ς`, SQL Server to `σ`; SQL Server also keeps `ẞ`, `ϴ`,
+  // ohm (`Ω`) and kelvin (`K`) distinct from the letters JavaScript lowers them to.
+  return identifierCaseSensitive ? name : name.replace(/[^\u1E9E\u03F4\u2126\u212A]+/g, run => run.toLowerCase()).replace(/ς/g, 'σ');
 }
 
 

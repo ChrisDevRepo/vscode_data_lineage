@@ -34,6 +34,8 @@ export interface ParsedBody {
   replaced: boolean;
   /** Names that hold no data, such as `ALTER TABLE T` or a sequence of another database. */
   defined: (readonly string[])[];
+  /** Procedure names suppressed as system dynamic-SQL calls. */
+  suppressedExec: (readonly string[])[];
   /** Names without schema of the tables the body creates itself. */
   created: string[];
   /** The files and URLs it reads or loads, one entry per path. */
@@ -128,7 +130,7 @@ export function parseSqlBody(
 ): ParsedBody {
   const own = rules.filter(rule => appliesTo(rule, object, identifierCaseSensitive));
   const replaced = own.some(({ replace }) => replace);
-  const { names, files, defined, created, unsupported, steps } = readSql(replaced ? '' : uncommented(sql), identifierCaseSensitive, catalog, false);
+  const { names, files, defined, suppressedExec, created, unsupported, steps } = readSql(replaced ? '' : uncommented(sql), identifierCaseSensitive, catalog, false);
   const byPath = new Map<string, ExternalRef>();
   for (const { url: path, kind, dataSource } of files) {
     const url = dataSource && catalog ? catalog.resolveFile(dataSource, path) : path;
@@ -140,6 +142,7 @@ export function parseSqlBody(
     files: [...byPath.values()],
     replaced,
     defined,
+    suppressedExec,
     created,
     unsupported: (['Cursor', 'Dynamic SQL'] as const).filter(label => unsupported.has(label)),
     steps,

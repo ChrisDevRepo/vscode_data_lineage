@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildGraph } from '../../../src/engine/graphBuilder';
 import { traceNodeWithLevels } from '../../../src/engine/shared/lineageTrace';
 
-import { LOADS, expected, lineageOf, load, tables } from '../helpers/loadPaths';
+import { LOADS, expected, lineageOf, load, tables, type Listed } from '../helpers/loadPaths';
 
 // The links are what SQL Server 2025 reported or changed;
 // Azure SQL, Fabric and Synapse forms follow their documentation.
@@ -170,3 +170,70 @@ describe.each(LOADS)('a reported executor has no data direction (%s)', path => {
     expect(lineageOf(model)).toEqual(reads ? [`${remote}>Caller`] : []);
   });
 });
+
+describe.each(LOADS)('system executor resolution with loaded namesakes (%s)', path => {
+  it.each([
+    ["EXEC dbo.sp_executesql N'SELECT 1'", 'dbo.sp_executesql'],
+    ["EXEC OwnDb.dbo.sp_executesql N'SELECT 1'", 'dbo.sp_executesql'],
+    ["EXEC sp_executesql N'SELECT 1'", 'dbo.sp_executesql'],
+    ["EXEC sp_executesql N'SELECT 1'", 'app.sp_executesql'],
+    ["EXEC OwnDb..sp_executesql N'SELECT 1'", 'app.sp_executesql'],
+  ])('suppresses %s when %s is loaded and reported', async (sql, reportedTarget) => {
+    for (const reported of [false, true]) {
+      const model = await load(path, { database: 'OwnDb', objects: [
+        { name: 'dbo.sp_executesql', type: 'procedure', sql: 'SELECT 1' },
+        { name: 'app.sp_executesql', type: 'procedure', sql: 'SELECT 2' },
+        { name: 'dbo.P', type: 'procedure', sql },
+      ], listed: reported ? [['dbo.P', reportedTarget]] : [] });
+      expect(lineageOf(model), `reported=${reported}`).toEqual([]);
+      expect(model.nodes.find(({ name }) => name === 'P')?.unsupported).toEqual(['Dynamic SQL']);
+    }
+  });
+
+  it.each([false, true])('keeps qualified app.sp_executesql alongside dbo.sp_executesql (reported: %s)', async reported => {
+    const model = await load(path, { database: 'OwnDb', objects: [
+      { name: 'dbo.sp_executesql', type: 'procedure', sql: 'SELECT 1' },
+      { name: 'app.sp_executesql', type: 'procedure', sql: 'SELECT 2' },
+      { name: 'dbo.P', type: 'procedure', sql: 'EXEC app.sp_executesql' },
+    ], listed: reported ? [['dbo.P', 'app.sp_executesql']] : [] });
+    expect(lineageOf(model)).toEqual(['p>app.sp_executesql:exec']);
+    expect(model.nodes.find(({ name }) => name === 'P')?.unsupported).toBeUndefined();
+  });
+
+  it.each([false, true])('keeps namesake table and TVF reads while suppressing procedure execs (reported: %s)', async reported => {
+    for (const [kind, call, bare] of [
+      ['table', "EXEC sp_executesql N'SELECT 1'", true],
+      ['table', "EXEC dbo.sp_executesql N'SELECT 1'", false],
+      ['function', "EXEC sp_executesql N'SELECT 1'", true],
+      ['function', "EXEC dbo.sp_executesql N'SELECT 1'", false],
+    ] as const) {
+      const read = kind === 'table' ? 'SELECT * FROM dbo.sp_executesql' : 'SELECT * FROM dbo.sp_executesql()';
+      const sql = reported ? call : `${call}; ${read}`;
+      const listed: Listed[] = reported
+        ? [['dbo.P', 'dbo.sp_executesql'], ...(bare ? [['dbo.P', 'app.sp_executesql'] as Listed] : [])]
+        : [];
+      const model = await load(path, { database: 'OwnDb', objects: [
+        { name: 'dbo.sp_executesql', type: kind, ...(kind === 'function' && { columns: ['x'] }) },
+        { name: 'app.sp_executesql', type: 'procedure', sql: 'SELECT 2' },
+        { name: 'dbo.P', type: 'procedure', sql },
+      ], listed });
+      expect(lineageOf(model), `${kind} / ${call} / reported=${reported}`).toEqual(['sp_executesql>p']);
+      expect(model.nodes.find(({ name }) => name === 'P')?.unsupported).toEqual(['Dynamic SQL']);
+    }
+  });
+
+  it.each([
+    'EXEC SP_EXECUTESQL',
+    'EXEC OwnDb..SP_EXECUTESQL',
+  ])('resolves %s to dbo.SP_EXECUTESQL in a case-sensitive catalog', async sql => {
+    for (const reported of [false, true]) {
+      const model = await load(path, { caseSensitive: true, database: 'OwnDb', objects: [
+        { name: 'dbo.SP_EXECUTESQL', type: 'procedure', sql: 'SELECT 315' },
+        { name: 'dbo.P', type: 'procedure', sql },
+      ], listed: reported ? [['dbo.P', 'dbo.SP_EXECUTESQL']] : [] });
+      expect(lineageOf(model), `reported=${reported}`).toEqual(['P>SP_EXECUTESQL:exec']);
+      expect(model.nodes.find(({ name }) => name === 'P')?.unsupported).toBeUndefined();
+    }
+  });
+});
+

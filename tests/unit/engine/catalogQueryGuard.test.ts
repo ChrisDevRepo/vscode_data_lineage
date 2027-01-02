@@ -65,6 +65,16 @@ describe('catalogQueryGuard — bundled catalog and supported edits', () => {
     }
   });
 
+  it('matches hidden-module dependencies with NULL referenced_id and omitted schema in bundled nodes query', () => {
+    const config = parseBuiltInDmvConfig(BUNDLED_YAML);
+    const nodesQuery = config.queries.find((q) => q.name === 'nodes');
+    expect(nodesQuery).toBeDefined();
+    expect(validateCatalogQuerySql('nodes', nodesQuery!.sql)).toEqual({ ok: true });
+    expect(nodesQuery!.sql).toMatch(/d\.referenced_id\s+IS\s+NULL/i);
+    expect(nodesQuery!.sql).toMatch(/COALESCE\(\s*d\.referenced_schema_name\s*,\s*N''\s*\)\s*=\s*N''/i);
+    expect(nodesQuery!.sql).toMatch(/target\.name\s*=\s*d\.referenced_entity_name/i);
+  });
+
   it('resolves a supported WHERE filter edit against the trusted catalog', () => {
     const edited = BUNDLED_YAML.replace(
       "s.name NOT IN ('sys','INFORMATION_SCHEMA')",

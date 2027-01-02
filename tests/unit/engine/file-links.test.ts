@@ -95,3 +95,39 @@ it('keeps an absolute BULK path even with a named source', async () => {
   const model = await load('model', { objects: [...tables('dbo.T'), { name: 'dbo.P', type: 'procedure', sql }] });
   expect(model.nodes.find(n => n.externalType === 'file')?.externalUrl).toBe('https://h/file.csv');
 });
+
+it('canonicalizes scheme, host and Azure container address while keeping blob path case', async () => {
+  const urls = [
+    'HTTPS://Acct.Blob.Core.Windows.Net/raw/Orders.csv',
+    'https://acct.blob.core.windows.net/raw/Orders.csv',
+    'https://acct.blob.core.windows.net/raw/orders.csv',
+    'ABS://Box@Acct.Blob.Core.Windows.Net/raw/Orders.csv',
+    'abs://acct.blob.core.windows.net/box/raw/Orders.csv',
+    'abs://acct.blob.core.windows.net/box/raw/orders.csv',
+    'ADLS://Raw@Acct.Dfs.Core.Windows.Net/in/Data.parquet',
+    'adls://acct.dfs.core.windows.net/raw/in/Data.parquet',
+    'abs://box@acct?sv=1',
+    'abs://acct/box?sv=1',
+    'abs://acct?sig=a@b',
+    'abs://b/acct?sig=a',
+    'abs://acct#a@b',
+    'abs://b/acct#a',
+  ];
+  const sql = urls.map(url => `SELECT * FROM OPENROWSET(BULK '${url}', SINGLE_BLOB) f`).join(';');
+  const model = await load('model', { objects: [{ name: 'dbo.p', type: 'procedure', sql }] });
+  const files = model.nodes.filter(node => node.externalType === 'file');
+  expect(files).toHaveLength(10);
+  expect(files.map(node => node.externalUrl)).toEqual([
+    'HTTPS://Acct.Blob.Core.Windows.Net/raw/Orders.csv',
+    'https://acct.blob.core.windows.net/raw/orders.csv',
+    'ABS://Box@Acct.Blob.Core.Windows.Net/raw/Orders.csv',
+    'abs://acct.blob.core.windows.net/box/raw/orders.csv',
+    'ADLS://Raw@Acct.Dfs.Core.Windows.Net/in/Data.parquet',
+    'abs://box@acct?sv=1',
+    'abs://acct?sig=a@b',
+    'abs://b/acct?sig=a',
+    'abs://acct#a@b',
+    'abs://b/acct#a',
+  ]);
+});
+

@@ -473,3 +473,21 @@ it('CI folds a capital sigma at the end of a name as the database does', () => {
   ], [], [{ fullName: '[dbo].[ΑΣ]', type: 'table' }, { fullName: '[dbo].[Loader]', type: 'procedure' }], 'βασ');
   expect(model.edges.map(e => [e.source, e.target])).toEqual([['[dbo].[ασ]', '[dbo].[loader]'], ['[dbo].[loader]', '[dbo].[ασ]']]);
 });
+
+it('CI keeps ẞ, ϴ, ohm and kelvin distinct from their JavaScript lowercase targets', () => {
+  const objects: ExtractedObject[] = [
+    { fullName: '[dbo].[ß]', type: 'table' },
+    { fullName: '[dbo].[\u1E9E]', type: 'table' },
+    { fullName: '[dbo].[Loader]', type: 'procedure', bodyScript: 'CREATE PROCEDURE dbo.Loader AS INSERT INTO dbo.[\u1E9E] SELECT * FROM dbo.[ß]' },
+  ];
+  const model = buildModel(PARSE_RULES, objects, [], objects);
+  expect(model.nodes.map(n => n.id)).toEqual(['[dbo].[ß]', '[dbo].[\u1E9E]', '[dbo].[loader]']);
+  expect(model.edges.map(e => [e.source, e.target])).toEqual([
+    ['[dbo].[ß]', '[dbo].[loader]'],
+    ['[dbo].[loader]', '[dbo].[\u1E9E]'],
+  ]);
+  expect(normalizeName('[dbo].[\u03F4]')).not.toBe(normalizeName('[dbo].[θ]'));
+  expect(normalizeName('[dbo].[\u2126]')).not.toBe(normalizeName('[dbo].[ω]'));
+  expect(normalizeName('[dbo].[\u212A]')).not.toBe(normalizeName('[dbo].[k]'));
+});
+

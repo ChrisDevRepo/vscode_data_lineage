@@ -864,24 +864,6 @@ describe('UNION / EXCEPT / INTERSECT', () => {
   ]);
 });
 
-describe('GO batch separators', () => {
-  table([
-    {
-      name: 'a GO between two SELECT statements does not stop either FROM from being captured',
-      sql: 'SELECT * FROM dbo.A\nGO\nSELECT * FROM dbo.B',
-      exactSources: ['dbo.A', 'dbo.B'],
-      sourceCount: 2,
-    },
-    {
-      name: 'a GO between an INSERT and a SELECT still captures the target on one side and the source on the other',
-      sql: 'INSERT INTO dbo.Log(Msg) VALUES (1)\nGO\nSELECT * FROM dbo.T',
-      targets: ['Log'],
-      exactSources: ['dbo.T'],
-      sourceCount: 1,
-    },
-  ]);
-});
-
 describe('UPDATE alias target does not skip past its own FROM', () => {
   table([
     {

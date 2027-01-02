@@ -101,6 +101,8 @@ queries:
         AND (s.name IN ({{SCHEMAS}}) OR (m.definition IS NOT NULL AND EXISTS (
           SELECT 1 FROM sys.sql_expression_dependencies d
           INNER JOIN sys.objects target ON target.object_id = d.referenced_id
+            OR (d.referenced_id IS NULL AND COALESCE(d.referenced_schema_name, N'') = N''
+              AND target.name = d.referenced_entity_name)
           INNER JOIN sys.schemas ts ON ts.schema_id = target.schema_id
           WHERE d.referencing_id = o.object_id AND d.referenced_class = 1
             AND d.referenced_server_name IS NULL AND ts.name IN ({{SCHEMAS}})

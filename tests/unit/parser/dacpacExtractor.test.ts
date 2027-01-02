@@ -934,6 +934,43 @@ async function testComputedColumnTypeBorrowing() {
     expect(debug.filter(line => line.includes('Cannot resolve bare function ' + name))).toHaveLength(1);
   });
 
+  it.each([
+    'Sql130DatabaseSchemaProvider',
+    'Sql140DatabaseSchemaProvider',
+    'Sql150DatabaseSchemaProvider',
+    'SqlAzureV12DatabaseSchemaProvider',
+    'Sql160DatabaseSchemaProvider',
+    'Sql170DatabaseSchemaProvider',
+  ])('omits bare system-alias TVF reads on %s while keeping schema-qualified reads', async provider => {
+    const isSql170 = provider === 'Sql170DatabaseSchemaProvider';
+    const zip = await packModelXml(`<DataSchemaModel DspName="Microsoft.Data.Tools.Schema.Sql.${provider}"><Model>
+      <Element Type="SqlInlineTableValuedFunction" Name="[dbo].[fn_my_permissions]" />
+      <Element Type="SqlInlineTableValuedFunction" Name="[dbo].[fn_xcs_get_file_rowcount]" />
+      <Element Type="SqlProcedure" Name="[dbo].[bare_perm]">
+        <Property Name="BodyScript" Value="SELECT * FROM fn_my_permissions(NULL, 'DATABASE')" />
+        <Relationship Name="BodyDependencies"><Entry><References Name="[dbo].[fn_my_permissions]" /></Entry></Relationship>
+      </Element>
+      <Element Type="SqlProcedure" Name="[dbo].[explicit_perm]">
+        <Property Name="BodyScript" Value="SELECT * FROM dbo.fn_my_permissions(NULL, 'DATABASE')" />
+        <Relationship Name="BodyDependencies"><Entry><References Name="[dbo].[fn_my_permissions]" /></Entry></Relationship>
+      </Element>
+      <Element Type="SqlProcedure" Name="[dbo].[bare_xcs]">
+        <Property Name="BodyScript" Value="SELECT * FROM fn_xcs_get_file_rowcount(NULL,NULL,NULL,NULL,NULL,NULL,NULL)" />
+        <Relationship Name="BodyDependencies"><Entry><References Name="[dbo].[fn_xcs_get_file_rowcount]" /></Entry></Relationship>
+      </Element>
+      <Element Type="SqlProcedure" Name="[dbo].[explicit_xcs]">
+        <Property Name="BodyScript" Value="SELECT * FROM dbo.fn_xcs_get_file_rowcount(NULL,NULL,NULL,NULL,NULL,NULL,NULL)" />
+        <Relationship Name="BodyDependencies"><Entry><References Name="[dbo].[fn_xcs_get_file_rowcount]" /></Entry></Relationship>
+      </Element>
+    </Model></DataSchemaModel>`, 'Warehouse');
+    const model = await extractDacpac(PARSE_RULES, zip);
+    expect(linksOf(model)).toEqual([
+      'fn_my_permissions>explicit_perm',
+      ...(isSql170 ? ['fn_xcs_get_file_rowcount>bare_xcs'] : []),
+      'fn_xcs_get_file_rowcount>explicit_xcs',
+    ].sort());
+  });
+
   /** Extracts a package of `Any.dbo.Foo` with this `DacMetadata.xml` and keeps what is logged. */
   async function readWith(metadata?: string) {
     const zip = await JSZip.loadAsync(await makeDatabaseDacpac('SELECT * FROM [Any].dbo.Foo'));
@@ -986,4 +1023,46 @@ async function testComputedColumnTypeBorrowing() {
     const model = await extractDacpac(PARSE_RULES, await packModelXml(xml));
     expect(linksOf(model)).toContain('leaf>deep');
   });
+
+  it('merges numbered procedures into their parent procedure when selected or hidden', async () => {
+    const xml = `<DataSchemaModel><Model>
+      <Element Type="SqlTable" Name="[dbo].[A]" />
+      <Element Type="SqlTable" Name="[dbo].[B]" />
+      <Element Type="SqlTable" Name="[app].[B]" />
+      <Element Type="SqlTable" Name="[app].[T]" />
+      <Element Type="SqlProcedure" Name="[dbo].[p]">
+        <Property Name="BodyScript" Value="SELECT * FROM dbo.A -- trailing comment" />
+      </Element>
+      <Element Type="SqlProcedure" Name="[dbo].[p].[2]">
+        <Property Name="BodyScript" Value="INSERT INTO B SELECT * FROM app.T" />
+        <Relationship Name="ParentProc"><Entry><References Name="[dbo].[p]" /></Entry></Relationship>
+        <Relationship Name="BodyDependencies">
+          <Entry><References Name="[dbo].[B]" /></Entry>
+          <Entry><References Name="[app].[T]" /></Entry>
+        </Relationship>
+      </Element>
+      <Element Type="SqlProcedure" Name="[dbo].[p].[3]">
+        <Annotation Type="SysCommentsObjectAnnotation">
+          <Property Name="HeaderContents" Value="CREATE PROCEDURE dbo.p;3 @n int AS" />
+        </Annotation>
+        <Property Name="BodyScript" Value="DELETE FROM app.B" />
+        <Relationship Name="ParentProc"><Entry><References Name="[dbo].[p]" /></Entry></Relationship>
+      </Element>
+    </Model></DataSchemaModel>`;
+    const zip = await packModelXml(xml);
+
+    const preview = await extractSchemaPreview(zip);
+    expect(preview.preview.schemas.find(s => s.name === 'dbo')?.types.procedure).toBe(1);
+
+    const full = await extractDacpac(PARSE_RULES, zip);
+    expect(full.nodes.filter(n => n.type === 'procedure').map(n => n.id)).toEqual(['[dbo].[p]']);
+    expect(full.nodes.find(n => n.id === '[dbo].[p]')?.bodyScript).not.toContain('[].[]');
+    expect(linksOf(full)).toEqual(['a>p', 'app.t>p', 'p>app.b:delete', 'p>b']);
+
+    const filtered = extractDacpacFiltered(PARSE_RULES, preview.elements, new Set(['app']), preview.dspName, undefined, preview);
+    expect(filtered.nodes.map(n => n.id).sort()).toEqual(['[app].[b]', '[app].[t]']);
+    expect(filtered.neighborIndex['[app].[t]']).toEqual({ in: [], out: ['[dbo].[p]'] });
+    expect(filtered.neighborIndex['[app].[b]']).toEqual({ in: ['[dbo].[p]'], out: [] });
+  });
 });
+

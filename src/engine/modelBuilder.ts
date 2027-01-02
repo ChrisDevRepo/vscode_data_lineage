@@ -318,6 +318,16 @@ function usesOf(
   const logged = new Set<string>();
   let ambiguous = false;
   for (const parts of body?.defined ?? []) excluded.add(lookUp({ use: 'read', parts }, node, reported, ctx)?.id);
+  for (const parts of body?.suppressedExec ?? []) {
+    const found = lookUp({ use: 'exec', parts }, node, reported, ctx);
+    if (found && (found.place === 'remote' || found.type === 'procedure')) excluded.add(found.id);
+    const bare = withoutSchema(parts, ctx);
+    if (bare) {
+      for (const candidate of ctx.sameNamed.get(schemaKey(bare, ctx.identifierCaseSensitive)) ?? []) {
+        if (ctx.types.get(candidate)?.type === 'procedure') excluded.add(candidate);
+      }
+    }
+  }
   for (const name of names) {
     const bare = withoutSchema(name.parts, ctx);
     if (ctx.logger && ctx.externalRefsEnabled && ctx.database && !bare && name.parts.length === 3 && !name.parts[1]) {
@@ -441,7 +451,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         return false;
       },
       // Scalar user functions require a schema. A bare function candidate here supplies rows.
-      localType: parts => parts.length > 1 ? invocationType(ctx.types.get(ownObject(parts, node, ctx)!), false)
+      localType: (parts, use = 'read') => parts.length > 1 ? invocationType(ctx.types.get(ownObject(parts, node, ctx, use)!), false)
         : candidates(parts[0], node, ctx, 'call').some(id => invocationType(ctx.types.get(id), true) === 'function') ? 'function' : undefined,
       query: parts => queryOf(ownObject(parts, node, ctx), ctx),
       object: (parts, physicalTarget) => {
@@ -459,7 +469,9 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
   if (!ctx.loaded.has(node.id)) {
     for (const { object, read, change } of uses) {
       if (object.place !== 'loaded') continue;
-      if (read) ctx.neighborPairs.push({ source: object.id, target: node.id });
+      // SQL cannot change a function through a report alone, so a reported one is read.
+      if (read || (!change && object.type === 'function' && !excluded.has(object.id)))
+        ctx.neighborPairs.push({ source: object.id, target: node.id });
       if (change) ctx.neighborPairs.push({ source: node.id, target: object.id });
     }
     return;
@@ -630,7 +642,10 @@ export function buildModel(
  * File ID with SHA-256 over the URL's UTF-16 code units, preserving unpaired surrogates.
  */
 function externalFileId(url: string): string {
-  const hash = createHash('sha256').update(url, 'utf16le').digest('hex');
+  // Scheme and host ignore case; Azure treats `container@account` and `account/container` alike.
+  const key = url.replace(/^[a-z][\w+.-]*:\/\/[^/?#]*/i, start => start.toLowerCase())
+    .replace(/^(abs|adls):\/\/([^@/?#]+)@([^/?#]+)/, '$1://$3/$2');
+  const hash = createHash('sha256').update(key, 'utf16le').digest('hex');
   return `[__ext__].[${hash}]`;
 }
 

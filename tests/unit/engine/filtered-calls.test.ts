@@ -69,6 +69,8 @@ it('keeps a catalog-proven call when the body is hidden and does not infer a tab
 
 it.each([
   ['dbo', 'SP_EXECUTESQL', 'EXEC dbo.SP_EXECUTESQL'],
+  ['dbo', 'SP_EXECUTESQL', 'EXEC SP_EXECUTESQL'],
+  ['dbo', 'SP_EXECUTESQL', 'EXEC Own..SP_EXECUTESQL'],
   ['Sys', 'sp_executesql', 'EXEC [Sys].sp_executesql'],
   ['dbo', 'Callee', 'EXEC Own..Callee'],
 ])('preserves a full package caller on a schema selection: %s.%s (%s)', async (schema, proc, sql) => {
@@ -76,11 +78,14 @@ it.each([
   const caller: SourceObject = { name: 'etl.Caller', type: 'procedure', sql };
   const listed: Listed[] = [[caller.name, callee.name]];
   const common = { database: 'Own', caseSensitive: true, listed };
-  const full = await load('dacpac', { ...common, objects: [callee, caller] });
-  const filtered = await load('dacpac', { ...common, objects: [callee], unloaded: [caller] });
-  const id = `[${schema}].[${proc}]`;
-  expect(full.neighborIndex[id]?.in, 'full import').toEqual(['[etl].[Caller]']);
-  expect(filtered.neighborIndex[id]?.in, 'filtered import').toEqual(['[etl].[Caller]']);
+  for (const provider of ['dacpac', 'live'] as const) {
+    const full = await load(provider, { ...common, objects: [callee, caller] });
+    const filtered = await load(provider, { ...common, objects: [callee], unloaded: [caller] });
+    const id = `[${schema}].[${proc}]`;
+    expect(full.neighborIndex[id]?.in, `${provider} full import`).toEqual(['[etl].[Caller]']);
+    expect(filtered.neighborIndex[id]?.in, `${provider} filtered import`).toEqual(['[etl].[Caller]']);
+    expect(full.nodes.find(n => n.id === '[etl].[Caller]')?.unsupported, `${provider} warnings`).toBeUndefined();
+  }
 });
 
 it.each(['dacpac', 'live'] as const)('%s keeps a hidden reader and writer on their respective sides', async provider => {
@@ -97,4 +102,45 @@ it.each(['dacpac', 'live'] as const)('%s keeps a hidden reader and writer on the
   expect([...neighbor.out].sort()).toEqual(['[etl].[readlocal]', '[etl].[readqualified]']);
   expect(model.nodes.map(n => n.id)).toEqual(['[dbo].[target]']);
   expect(model.edges).toEqual([]);
+});
+
+it('keeps a hidden reported table function read without adding excluded or changed objects as reads', async () => {
+  const dboRows: SourceObject = { name: 'dbo.MyRows', type: 'function', columns: ['x'] };
+  const otherRows: SourceObject = { name: 'other.MyRows', type: 'function', columns: ['x'] };
+  const sysAlias: SourceObject = { name: 'dbo.fn_my_permissions', type: 'function', columns: ['x'] };
+  const target: SourceObject = { name: 'dbo.Target', columns: ['x'] };
+  const hidden: SourceObject[] = [
+    { name: 'etl.BareRows', type: 'procedure', sql: 'SELECT x FROM MyRows()' },
+    { name: 'etl.MixedRows', type: 'procedure', sql: 'SELECT a.x + b.x FROM MyRows() a CROSS JOIN other.MyRows() b' },
+    { name: 'etl.PolicyRef', type: 'procedure', sql: 'CREATE SECURITY POLICY dbo.pol ADD FILTER PREDICATE dbo.MyRows(x) ON dbo.Target' },
+    { name: 'etl.SystemAlias', type: 'procedure', sql: "SELECT x FROM fn_my_permissions(NULL, 'DATABASE')" },
+    { name: 'etl.ExecRows', type: 'procedure', sql: 'EXEC dbo.MyRows' },
+    { name: 'etl.Writer', type: 'procedure', sql: 'INSERT dbo.Target(x) VALUES (1)' },
+  ];
+  const listed: Listed[] = [
+    ['etl.BareRows', 'dbo.MyRows'],
+    ['etl.MixedRows', 'dbo.MyRows'],
+    ['etl.MixedRows', 'other.MyRows'],
+    ['etl.PolicyRef', 'dbo.MyRows'],
+    ['etl.PolicyRef', 'dbo.Target'],
+    ['etl.SystemAlias', 'dbo.fn_my_permissions'],
+    ['etl.ExecRows', 'dbo.MyRows'],
+    ['etl.Writer', 'dbo.Target'],
+  ];
+  for (const provider of ['dacpac', 'model'] as const) {
+    const model = await load(provider, {
+      objects: [dboRows, sysAlias, target],
+      unloaded: [otherRows, ...hidden],
+      listed,
+    });
+    expect(model.edges).toEqual([]);
+    expect(model.neighborIndex['[dbo].[myrows]']).toEqual({
+      in: ['[etl].[execrows]'],
+      out: ['[etl].[barerows]', '[etl].[mixedrows]'],
+    });
+    expect(model.neighborIndex['[dbo].[target]']).toEqual({ in: ['[etl].[writer]'], out: [] });
+    if (provider === 'dacpac') {
+      expect(model.neighborIndex['[dbo].[fn_my_permissions]']?.out ?? []).toEqual([]);
+    }
+  }
 });
