@@ -7,7 +7,7 @@ licenses under which it was received are set out in full below.
 
 ## Microsoft SQL ScriptDOM — MIT
 
-[Upstream source](https://github.com/microsoft/SqlScriptDOM/tree/7ab66e52a8da66436d2bc884993a4fd6508211e3/SqlScriptDom/Parser/TSql). The tokenizer adapts Identifier.cs decoding. The reader adapts the single table hint decision in TSql80ParserBaseInternal.cs (IsTableReference). The statement, join and pivot productions in TSql170.g are grammar references.
+[Upstream source](https://github.com/microsoft/SqlScriptDOM/tree/7ab66e52a8da66436d2bc884993a4fd6508211e3/SqlScriptDom/Parser/TSql). The tokenizer adapts Identifier.cs decoding. The statement, join, bulk-rowset and pivot productions in TSql170.g are grammar references.
 
 ```
     MIT License

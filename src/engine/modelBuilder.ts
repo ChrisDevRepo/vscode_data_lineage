@@ -23,7 +23,7 @@ import { quoteIdentifier, schemaKey } from '../utils/sql';
 import { sanitizeForLog, type Logger } from '../utils/log';
 import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
 import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
-import type { NameUse } from './shared/sqlReader';
+import type { NameUse, RowsetKind } from './shared/sqlReader';
 import { computeSchemas } from './shared/modelSchemas';
 
 export { normalizeName };
@@ -157,17 +157,24 @@ interface FoundObject {
   type?: ObjectType;
 }
 
+/** Whether a catalog object can serve a reference of this use and rowset form. */
+function fitsUse(object: ExtractedObject | undefined, use: NameUse, rowset?: RowsetKind): boolean {
+  const type = object?.type;
+  if (!type) return false;
+  if (use === 'call' || rowset) {
+    if (type === 'function') return invocationType(object, !!rowset) === 'function';
+    return rowset === 'hint' && type !== 'procedure';
+  }
+  // `EXEC` also runs a function; nothing else names a procedure and nothing changes a function.
+  return use === 'exec' ? type === 'procedure' || type === 'function' : type !== 'procedure' && !(type === 'function' && isChange(use));
+}
+
 /**
  * SQLLens schema.js (tableCandidates): the objects a name without schema can mean. One resolves
  * it, several are ambiguous, none is unknown. What is reported for the module goes first.
  */
-function candidates(bare: string, module: LineageNode, ctx: LinkContext, use: NameUse): readonly string[] {
-  const fits = (id: string): boolean => {
-    const type = ctx.types.get(id)?.type;
-    if (use === 'call') return type === 'function';
-    // `EXEC` also runs a function; nothing else names a procedure and nothing changes a function.
-    return use === 'exec' ? type === 'procedure' || type === 'function' : type !== 'procedure' && !(type === 'function' && isChange(use));
-  };
+function candidates(bare: string, module: LineageNode, ctx: LinkContext, use: NameUse, rowset?: RowsetKind): readonly string[] {
+  const fits = (id: string): boolean => fitsUse(ctx.types.get(id), use, rowset);
   const name = schemaKey(bare, ctx.identifierCaseSensitive);
   const reported = [...ctx.sameNamed.get(`${module.id}→${name}`) ?? []].filter(fits);
   if (reported.length > 0) return reported;
@@ -200,10 +207,10 @@ function withoutSchema(parts: readonly string[], ctx: LinkContext): string | und
  * The ID a name stands for in the own database: as written, or without schema the one candidate.
  * SQLLens schema.js (columnsFor).
  */
-function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext, use: NameUse = 'read'): string | undefined {
+function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkContext, use: NameUse = 'read', rowset?: RowsetKind): string | undefined {
   const bare = withoutSchema(parts, ctx);
   if (!bare) return nodeId(parts.length === 3 && isOwnDatabase(parts, ctx) ? parts.slice(1) : parts, ctx.identifierCaseSensitive);
-  const ids = candidates(bare, module, ctx, use);
+  const ids = candidates(bare, module, ctx, use, rowset);
   return ids.length === 1 ? ids[0] : undefined;
 }
 
@@ -213,22 +220,23 @@ function ownObject(parts: readonly string[], module: LineageNode, ctx: LinkConte
  *
  * @param reported - What the database reports for the module. It gives a name without schema its
  *   table; else only a name the database holds once has one. Absent for such a report itself.
- * @returns Nothing for such a name otherwise or from a rule, for `db..T` of another database, for a
- *   system object, for a method of a type, which reads like a call, and for a name of the own
- *   database that no catalog lists, unless a rule gives it.
+ * @returns Nothing for such a name otherwise or from a rule, for `db..T` of another database,
+ *   for a system object, and for a name of the own database that no catalog lists unless a rule
+ *   gives it.
  */
 function lookUp(
   { parts: name, use, rule, rowset }: BodyName, module: LineageNode, reported: ReadonlyMap<string, FoundObject> | undefined, ctx: LinkContext,
 ): FoundObject | undefined {
+  if (name.length > 4) return undefined;
   // `server..schema.object` and `server...object` leave the rest to the linked server.
   const noDatabase = name.length === 4 && !name[1];
   if (!name.at(-2) && !noDatabase) {
-    const id = rule || !reported || !withoutSchema(name, ctx) ? undefined : ownObject(name, module, ctx, rowset ? 'call' : use);
+    const id = rule || !reported || !withoutSchema(name, ctx) ? undefined : ownObject(name, module, ctx, use, rowset);
     return id ? { id, parts: nameParts(id), type: ctx.types.get(id)!.type, place: ctx.nodes.has(id) ? 'loaded' : 'known' } : undefined;
   }
   const own = name.length === 3 && isOwnDatabase(name, ctx);
   const parts = own ? name.slice(1) : name;
-  if (parts.length > 4 || parts.some((part, at) => !part && !(noDatabase && (at === 1 || at === 2)))) return undefined;
+  if (parts.some((part, at) => !part && !(noDatabase && (at === 1 || at === 2)))) return undefined;
   const id = nodeId(parts, ctx.identifierCaseSensitive);
   const type = ctx.types.get(id)?.type;
   const [, schema, database = ''] = parts.map(part => part.toLowerCase()).reverse();
@@ -335,9 +343,8 @@ function usesOf(
       && ![node.schema, 'dbo'].some(schema => nodeId([schema, bare], ctx.identifierCaseSensitive) === object!.id)) object = undefined;
     if (object && (name.use === 'call' || name.rowset)
       && object.place !== 'remote'
-      && !(name.rowset && object.type && object.type !== 'function' && object.type !== 'procedure')
       && !(object.place === 'unknown' && ctx.schemas.has(schemaKey(object.parts[0], ctx.identifierCaseSensitive)))
-      && invocationType(ctx.types.get(object.id), !!name.rowset) !== 'function') {
+      && !fitsUse(ctx.types.get(object.id), name.use, name.rowset)) {
       excluded.add(object.id);
       continue;
     }
@@ -346,7 +353,7 @@ function usesOf(
     if (!inFunction || object?.type !== 'procedure') {
       record(object, inFunction ? 'call' : name.use, Boolean(name.parts.at(-2)), reported.has(object?.id ?? ''));
     }
-    const several = object || name.rule || !bare ? [] : candidates(bare, node, ctx, name.rowset ? 'call' : name.use);
+    const several = object || name.rule || !bare ? [] : candidates(bare, node, ctx, name.use, name.rowset);
     if (several.length > 1) {
       ambiguous = true;
       if (isChange(name.use)) for (const id of several) excluded.add(id);
@@ -441,7 +448,7 @@ function linkModule(node: LineageNode, ctx: LinkContext): void {
         return false;
       },
       localType: (parts, use = 'read', rowset = false) =>
-        invocationType(ctx.types.get(ownObject(parts, node, ctx, use)!), rowset),
+        invocationType(ctx.types.get(ownObject(parts, node, ctx, use, rowset ? 'call' : undefined)!), rowset),
       object: (parts, physicalTarget) => {
         const id = ownObject(parts, node, ctx);
         if (id && (!physicalTarget || parts.length > 1 || [node.schema, 'dbo'].some(schema =>

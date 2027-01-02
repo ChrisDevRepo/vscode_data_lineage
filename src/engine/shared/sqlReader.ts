@@ -7,16 +7,17 @@ import { splitStatements } from './sqlStatements';
 import { matchParens, tokenizeSql, VARIABLE, type SqlToken } from './sqlTokens';
 
 export type NameUse = 'read' | 'call' | 'write' | 'delete' | 'truncate' | 'exec';
+export type RowsetKind = 'call' | 'hint';
 export interface SqlName {
   use: NameUse;
   parts: readonly string[];
-  rowset?: true;
+  rowset?: RowsetKind;
 }
 export interface Member {
   parts?: readonly string[];
   alias?: string;
   query?: Query;
-  rowset?: true;
+  rowset?: RowsetKind;
 }
 interface Projection {
   name?: string;
@@ -76,6 +77,7 @@ type Frame = {
   output?: boolean;
   field?: number;
   bind?: boolean;
+  singleArgument?: Member;
   change?: { target: Member; use: NameUse; column?: string; first?: boolean; transfer?: boolean; old?: boolean; set?: boolean };
 };
 const projectionEnd = /^(,|FROM|INTO|UNION|EXCEPT|INTERSECT|WHERE|GROUP|HAVING|ORDER)$/;
@@ -87,7 +89,7 @@ class Reader {
   readonly result: SqlReading = { names: [], defined: [], suppressedExec: [], created: [], files: [], unsupported: new Set(), steps: 0 };
   private readonly stack: Frame[] = [];
   private readonly close: Map<number, number>;
-  private readonly calls: { parts: Parts; scope: Query; rowset?: true }[] = [];
+  private readonly calls: { parts: Parts; scope: Query; rowset?: RowsetKind }[] = [];
   private readonly aliases = new Map<string, Map<Query, Member>>();
 
   constructor(
@@ -104,7 +106,9 @@ class Reader {
   private name(i: number): Parts | undefined {
     const t = this.tokens[i];
     if (!t?.parts.at(-1) || (t.kind !== 'name' && (t.kind !== 'word' || KEYWORDS_RE.test(t.key)))) return;
-    return t.parts.length === 2 && !t.parts[0] && t.text.startsWith('.') ? t.parts.slice(1) : t.parts;
+    return t.parts.length <= 4 && !t.period && t.text.startsWith('.') && !t.parts.slice(0, -1).some(Boolean)
+      ? t.parts.slice(-1)
+      : t.parts;
   }
   private next(i: number): number {
     return (this.close.get(i) ?? i) + 1;
@@ -114,7 +118,7 @@ class Reader {
     if (token?.kind === 'string') return token.text.slice(token.text.indexOf("'") + 1, -1).replaceAll("''", "'");
     if (token?.parts.length === 1 && token.text.startsWith('"')) return token.parts[0];
   }
-  private add(use: NameUse, parts?: Parts, rowset?: true): void {
+  private add(use: NameUse, parts?: Parts, rowset?: RowsetKind): void {
     if (parts?.length && isLineageName({ parts })) this.result.names.push({ use, parts, ...(rowset && { rowset }) });
   }
 
@@ -135,7 +139,7 @@ class Reader {
       }
     }
     for (const { parts, scope, rowset } of this.calls) {
-      if (this.isTypeCall(parts, scope, rowset)) this.result.defined.push(parts);
+      if (this.isTypeCall(parts, scope, !!rowset)) this.result.defined.push(parts);
       else this.add(rowset ? 'read' : 'call', parts, rowset);
     }
     return result;
@@ -189,7 +193,7 @@ class Reader {
     }
     for (const m of scope.members) {
       if (m === direct) continue;
-      if (m.rowset && m.parts && m.parts.length >= 3) this.calls.push({ parts: m.parts, scope, rowset: true });
+      if (m.rowset && m.parts && m.parts.length >= 3) this.calls.push({ parts: m.parts, scope, rowset: m.rowset });
       else this.add('read', m.parts, m.rowset);
     }
   }
@@ -346,11 +350,6 @@ class Reader {
     this.remember(scope, pivot);
   }
 
-  private hasArgComma(open: number, end: number): boolean {
-    for (let k = open + 1; k < end; k = this.next(k)) if (this.key(k) === ',') return true;
-    return false;
-  }
-
   /** Built-in T-SQL rowsets stay out of members; the catalog settles user functions and hints. */
   private rowset(f: Frame, i: number, open: number, end: number): Member {
     const word = this.key(i), parts = this.name(i);
@@ -362,16 +361,20 @@ class Reader {
           : word === 'PREDICT'
             ? /^(MODEL|DATA)$/.test(this.key(open + 1)) && this.key(open + 2) === '='
             : /^(OPENJSON|GENERATE_SERIES|REGEXP_SPLIT_TO_TABLE|VECTOR_SEARCH|AI_GENERATE_CHUNKS)$/.test(word) ||
-              (word === 'REGEXP_MATCHES' && (!this.catalog || this.hasArgComma(open, end)))));
+              (word === 'REGEXP_MATCHES' && !this.catalog)));
     let member: Member = {};
+    const kind: RowsetKind =
+      end === open + 2 && this.tokens[open + 1].kind === 'word' && this.tokens[open + 1].parts[0] !== VARIABLE ? 'hint' : 'call';
     if (parts && !builtin && !this.tokens[i].member && !(parts[0] === VARIABLE && parts.length > 1)) {
       if (this.isTypeCall(parts, f.scope, true)) this.result.defined.push(parts);
-      else if (parts.length > 1 || this.catalog?.bareTvf?.(parts[0]) !== false) member = { parts, rowset: true };
+      else if (parts.length > 1 || this.catalog?.bareTvf?.(parts[0]) !== false) member = { parts, rowset: kind };
     }
     if (/^(CONTAINSTABLE|FREETEXTTABLE|SEMANTIC.*TABLE)$/.test(word)) this.input(f.scope, this.name(open + 1));
     if (word === 'CHANGETABLE' && this.key(open + 3) === ',') this.input(f.scope, this.name(open + 2));
     this.nested(f, open);
-    this.stack.at(-1)!.functionKey = word;
+    const args = this.stack.at(-1)!;
+    args.functionKey = word;
+    if (word === 'REGEXP_MATCHES' && member.parts) args.singleArgument = member;
     return member;
   }
 
@@ -571,6 +574,7 @@ class Reader {
       next = this.key(i + 1);
     const { scope, verb, change } = f;
     this.result.steps++;
+    if (f.singleArgument && word === ',') f.singleArgument.parts = undefined;
     if ((f.functionKey === 'PREDICT' || f.functionKey === 'VECTOR_SEARCH') && /^(DATA|TABLE|SOURCE)$/.test(word) && next === '=') {
       f.input = f.input === undefined ? this.name(i + 2) : null;
       if (this.key(i + 3) === 'AS') this.remember(scope.outer!, { alias: this.name(i + 4)?.[0] });

@@ -92,8 +92,10 @@ function scan(sql: string, rule: boolean): SqlToken[] {
     if (dots && part && previous?.key === '$PARTITION') {
       previous.text = sql.slice(start, atom.lastIndex);
     } else if (dots && part && previous?.parts.length && qualifies(tokens, previous)) {
-      // .dbo.T is local. Retain the missing schema in .T and Other..T.
-      if (parts.length === 2 && !parts[0] && parts[1] && !previous.period) parts.shift();
+      // Leading dots omit the local server/database (`.dbo.T`, `..dbo.T`), not `[]..dbo.T`.
+      if (!previous.period && previous.text.startsWith('.') && parts.length + dots <= 4) {
+        while (parts.length > 1 && !parts[0]) parts.shift();
+      }
       for (let i = 1; i < dots; i++) parts.push('');
       parts.push(part);
       previous.kind = 'name';

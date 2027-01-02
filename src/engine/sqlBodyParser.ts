@@ -31,8 +31,8 @@ export interface ParsedBody {
   /** The files and URLs it reads or loads, one entry per path. */
   files: ExternalRef[];
   /**
-   * Body constructs that can leave links incomplete (cursor) or missing (dynamic SQL is not read);
-   * the references around them still count.
+   * Body constructs that can leave links incomplete (`Cursor`, `Write target`) or missing
+   * (`Dynamic SQL`); the references around them still count.
    */
   unsupported: string[];
   /** The work of the statement reader on the body and its strings, see `SqlReading.steps`. */

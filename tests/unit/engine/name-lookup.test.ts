@@ -89,7 +89,8 @@ const NO_SCHEMA: Row[] = [
   'SELECT * FROM T', 'INSERT INTO T VALUES (1)',
   'UPDATE T SET a = 1', 'EXEC Q', 'SELECT Q(1)',
   'SELECT * FROM .T', 'SELECT * FROM Own..T', 'UPDATE .T SET a = 1', 'EXEC .Q',
-  'SELECT * FROM []..dbo.S',
+  'SELECT * FROM []..dbo.S', 'SELECT * FROM []...S',
+  'SELECT * FROM ...dbo.S', 'SELECT * FROM ....S',
   'SELECT * FROM Other..S', 'INSERT INTO Other..S (a) VALUES (1)', 'SELECT * FROM sales.', 'SELECT * FROM sales..',
   'EXEC Own..Q', 'SELECT Own..fn(1)', 'SELECT * FROM .#staging', 'SELECT * FROM .STRING_SPLIT(@s, 1)',
 ].map(sql => [sql.replace(/\s+/g, ' '), sql, '', '']);
@@ -99,16 +100,19 @@ const NO_SCHEMA_ONCE: Row[] = [
   ...[
     'SELECT * FROM S', 'SELECT * FROM [S]', 'SELECT * FROM "S"', 'SELECT S.a FROM S',
     // SQL Server reads an omitted schema like none.
-    'SELECT * FROM .S', 'SELECT * FROM ..S', 'SELECT * FROM . [S]', 'SELECT * FROM @rows r, .S', 'SELECT * FROM Own..S',
+    'SELECT * FROM .S', 'SELECT * FROM ..S', 'SELECT * FROM ...S', 'SELECT * FROM ..dbo.S',
+    'SELECT * FROM . [S]', 'SELECT * FROM @rows r, .S', 'SELECT * FROM Own..S',
     'SELECT * FROM Own . . S', 'SELECT * FROM [Own]..[S]',
     // Only a bare name can mean a CTE.
     'WITH S AS (SELECT 1 a) SELECT * FROM .S', 'WITH S AS (SELECT 1 a) SELECT * FROM Own..S',
   ].map((sql): Row => [sql, sql, 's>sales.p', 'S>sales.P']),
   ...[
-    'INSERT INTO .S (a) VALUES (1)', 'INSERT INTO Own..S (a) VALUES (1)', 'UPDATE .S SET a=1', 'UPDATE Own..S SET a=1',
+    'INSERT INTO .S (a) VALUES (1)', 'INSERT INTO ..S VALUES (1)', 'INSERT INTO Own..S (a) VALUES (1)',
+    'UPDATE .S SET a=1', 'UPDATE Own..S SET a=1',
     'SELECT * INTO Own..S FROM @rows', 'MERGE .S t USING @rows s ON 1=1 WHEN MATCHED THEN UPDATE SET a=1;',
   ].map((sql): Row => [sql, sql, 'sales.p>s', 'sales.P>S']),
   ['a TRUNCATE', 'TRUNCATE TABLE .S', 'sales.p>s:truncate', 'sales.P>S:truncate'],
+  ['a TRUNCATE with two leading dots', 'TRUNCATE TABLE ..S', 'sales.p>s:truncate', 'sales.P>S:truncate'],
 ];
 
 const BETWEEN_NAMES: Row[] = [
@@ -130,6 +134,7 @@ const ALIASES: Row[] = [
 
 const OWN_DATABASE: Row[] = [
   ['a read', 'SELECT * FROM Own.sales.T', 'sales.t>sales.p', 'sales.T>sales.P'],
+  ['with a leading dot', 'SELECT * FROM .Own.sales.T', 'sales.t>sales.p', 'sales.T>sales.P'],
   ['the database name in another case', 'SELECT * FROM OWN.sales.T', 'sales.t>sales.p', 'sales.T>sales.P'],
   ['in brackets', 'SELECT * FROM [Own].[sales].[T]', 'sales.t>sales.p', 'sales.T>sales.P'],
   ['the second of two names that differ in case', 'SELECT * FROM Own.sales.t', 'sales.t>sales.p', 'sales.t>sales.P'],
@@ -467,5 +472,43 @@ describe.each(LOADS)('catalog lookup by object kind through %s', path => {
       ...tables('dbo.T g.STAsText'), procedure('sales.P', 'SELECT Own.g.STAsText() FROM dbo.T Own'),
     ] });
     expect(lineageOf(model)).toEqual(expected('t>sales.p'));
+  });
+
+  it.each([
+    'SELECT * FROM T (NOLOCK)',
+    'SELECT * FROM T (NOLOCK) WHERE a = 1',
+    'SELECT * FROM Own..T (NOLOCK)',
+  ])('resolves an unqualified table with a legacy hint: %s', async sql => {
+    const model = await load(path, { database: 'Own', objects: [...tables('dbo.T'), procedure('sales.P', sql)] });
+    expect(lineageOf(model)).toEqual(expected('t>sales.p'));
+  });
+
+  it.each([false, true])('reads a bare table with a legacy hint beside a qualified write (reported: %s)', async reported => {
+    const model = await load(path, {
+      objects: [...tables('dbo.T'), procedure('sales.P', 'UPDATE dbo.T SET a = 1; SELECT * FROM T (NOLOCK)')],
+      listed: reported ? [['sales.P', 'dbo.T']] : [],
+    });
+    expect(lineageOf(model)).toEqual(expected('sales.p>t, t>sales.p'));
+  });
+
+  it.each([false, true])('resolves a hidden-schema procedure reading a bare table with a legacy hint (reported: %s)', async reported => {
+    if (path === 'live' && !reported) return;
+    const model = await load(path, {
+      objects: tables('dbo.T'),
+      unloaded: [procedure('stg.P2', 'SELECT * FROM T (NOLOCK)')],
+      listed: reported ? [['stg.P2', 'dbo.T']] : [],
+    });
+    expect(lineageOf(model)).toEqual(expected('t>stg.p2~'));
+  });
+
+  it('resolves a single-word TVF call and rejects a procedure or scalar function in FROM', async () => {
+    const model = await load(path, { objects: [
+      { name: 'dbo.MyTvf', type: 'function', columns: ['id'] },
+      { name: 'dbo.MyScalar', type: 'function' },
+      procedure('dbo.MyProc', 'SELECT 1'),
+      procedure('sales.P', 'SELECT * FROM MyTvf(col); SELECT * FROM dbo.MyProc (NOLOCK); SELECT * FROM MyProc (NOLOCK)'
+        + (path === 'model' ? '' : '; SELECT * FROM dbo.MyScalar(col); SELECT * FROM MyScalar(col)')),
+    ] });
+    expect(lineageOf(model)).toEqual(expected('mytvf>sales.p'));
   });
 });
