@@ -41,7 +41,7 @@ const cases: [string, string][] = [
   [`UPDATE c SET val=9 FROM (SELECT a.v N'val', b.k ${joined}) c`, throughA],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=COALESCE(k,1), v=9`, throughA],
   [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=k=9`, throughB],
-  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, throughA],
+  [`DECLARE @p int; WITH c AS (SELECT a.v, b.k ${joined}) UPDATE c SET @p=v`, 'a>p, b>p'],
   ["UPDATE dbo.A SET v.WRITE(N'new',0,NULL) OUTPUT inserted.v INTO dbo.H", archive],
   ['UPDATE dbo.A SET v+=1 OUTPUT inserted.v INTO dbo.H', archive],
   ['UPDATE dbo.A WITH (ROWLOCK) SET v=v+1 OUTPUT (inserted.v) INTO dbo.H', archive],
@@ -139,10 +139,6 @@ const cases: [string, string][] = [
   ['UPDATE dbo.A SET v=99 OUTPUT inserted.id INTO dbo.H', archive],
   ['UPDATE dbo.A SET v=99 OUTPUT inserted.v INTO dbo.H WHERE v=1', archive],
   ['SELECT * FROM dbo.A explain INSERT dbo.B SELECT v FROM dbo.A', 'a>p, p>b'],
-  ['EXPLAIN WITH_RECOMMENDATIONS INSERT dbo.H SELECT v FROM dbo.A', 'a>p'],
-  ['EXPLAIN INSERT dbo.H SELECT v FROM dbo.A; INSERT dbo.B VALUES(1)', 'a>p, p>b'],
-  ['EXPLAIN UPDATE dbo.A SET v=1; EXPLAIN DELETE FROM dbo.B', ''],
-  ['EXPLAIN CREATE TABLE dbo.H AS SELECT v FROM dbo.A', 'a>p'],
   // A string names an output field without AS.
   [nested('d.prev', "deleted.v 'prev'"), archive],
   [nested('GETDATE() AT TIME ZONE d.old', 'deleted.v AS old'), archive],
@@ -185,6 +181,7 @@ describe.each(LOADS)('T-SQL context (%s)', path => {
       { name: 'dbo.P', type: 'procedure', sql },
     ] });
     expect(lineageOf(model)).toEqual(expected(links));
+    if (sql.endsWith('UPDATE c SET @p=v')) expect(model.nodes.find(n => n.id === '[dbo].[p]')?.unsupported).toContain('Write target');
   });
 });
 

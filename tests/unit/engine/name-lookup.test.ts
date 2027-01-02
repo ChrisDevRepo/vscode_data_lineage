@@ -351,7 +351,7 @@ describe.each(LOADS)('reported bare write target through %s', path => {
   });
 
   // A package writes a three-part name for a column only.
-  it.skipIf(path === 'dacpac')('is the target when the report names it with the own database', async () => {
+  if (path === 'live') it('is the target when the report names it with the own database', async () => {
     const model = await load(path, { database: 'Own', objects: [
       ...tables('sales.T dbo.T'), procedure('sales.P', 'UPDATE T SET quantity=7'),
     ], listed: [['sales.P', 'dbo.T', 'Own']] });

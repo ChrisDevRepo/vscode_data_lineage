@@ -190,7 +190,7 @@ const SOLVED: Row[] = [
     'p>t:delete, t>p', 'dbo.T dbo.A stg.A'],
   ['delete-tvf',
     'DELETE x FROM (SELECT t.id, f.x AS fx FROM dbo.T t CROSS APPLY dbo.tf(t.a) f) x WHERE fx = 5',
-    'p>t:delete, t>p, tf>p', 'dbo.T dbo.A stg.A dbo.tf:function:x'],
+    't>p, tf>p', 'dbo.T dbo.A stg.A dbo.tf:function:x'],
   ['write-method-cte',
     'WITH c AS (SELECT t.id, t.notes, u.b FROM dbo.T1 AS t INNER JOIN dbo.T2 AS u ON t.id = u.id) UPDATE c SET notes.WRITE(N\'x\', 0, 1);',
     'p>t1, t1>p, t2>p', 'dbo.t1 dbo.t2'],
@@ -302,14 +302,18 @@ const LIMITS: Row[] = [
     's1>p', 'dbo.S1'],
 ];
 
-const linksOf = async (path: typeof LOADS[number], [, sql, , names]: Row) => {
+const runCase = async (path: typeof LOADS[number], [, sql, , names]: Row) => {
   const objects = names.split(' ').map(entry => {
     const [name, type = 'table', column] = entry.split(':');
     return { name, type: type as 'table' | 'function' | 'procedure', ...(column && { columns: [column] }), ...(type === 'procedure' && { sql: 'SELECT 1' }) };
   });
-  return lineageOf(await load(path, { database: 'Own', objects: [...objects, { name: 'dbo.p', type: 'procedure', sql }] }));
+  return load(path, { database: 'Own', objects: [...objects, { name: 'dbo.p', type: 'procedure', sql }] });
 };
 
 describe.each(LOADS)('parser contest (%s)', path => {
-  it.each([...SOLVED, ...LIMITS])('%s', async (...row) => expect(await linksOf(path, row)).toEqual(expected(row[2])));
+  it.each([...SOLVED, ...LIMITS])('%s', async (...row) => {
+    const model = await runCase(path, row);
+    expect(lineageOf(model)).toEqual(expected(row[2]));
+    if (row[0] === 'delete-tvf') expect(model.nodes.find(n => n.id === '[dbo].[p]')?.unsupported).toContain('Write target');
+  });
 });

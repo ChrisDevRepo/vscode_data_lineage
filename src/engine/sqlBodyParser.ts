@@ -6,23 +6,13 @@
  */
 
 import * as z from 'zod';
-import { isLineageName, readSql, type Query, type SqlCatalog, type SqlName } from './shared/sqlReader';
+import { isLineageName, readSql, type SqlCatalog, type SqlName } from './shared/sqlReader';
 import { namesIn } from './shared/sqlTokens';
-import { isTypeMethod } from './shared/sqlMetadata';
 import { uncommented } from './shared/sqlSpans';
 import type { ExternalRef } from './types';
 
 /** A name of a body, from the parser or from a rule of the user. */
 export type BodyName = SqlName & { rule?: ParseRule };
-
-/**
- * A call named like a method of a type, such as `.value()`, which `t.value()` reads like.
- * `column.WRITE(..)` is the large-value clause of UPDATE; in three parts `Write` is a function.
- */
-export const readsAsTypeMethod = ({ use, parts }: SqlName): boolean => {
-  const method = parts.at(-1)!;
-  return use === 'call' && (isTypeMethod(method, true) || (parts.length === 2 && /^(write|filepath|filename)$/i.test(method)));
-};
 
 /** What one SQL body uses. */
 export interface ParsedBody {
@@ -100,9 +90,6 @@ export function compileParseRules(config: RawParseRulesConfig): { rules: Compile
   return { rules: Object.freeze(rules), errors };
 }
 
-/** The query a view or an inline function stands for. */
-export const queryOfBody = (sql: string, caseSensitive: boolean): Query | undefined => readSql(uncommented(sql), caseSensitive).query;
-
 /** The names a rule finds; an own rule reads the raw SQL, comments and strings included. */
 function* ruleNames(rule: ParseRule, sql: string): Generator<BodyName> {
   for (const [use, pattern] of [['read', rule.source], ['write', rule.target]] as const) {
@@ -130,7 +117,7 @@ export function parseSqlBody(
 ): ParsedBody {
   const own = rules.filter(rule => appliesTo(rule, object, identifierCaseSensitive));
   const replaced = own.some(({ replace }) => replace);
-  const { names, files, defined, suppressedExec, created, unsupported, steps } = readSql(replaced ? '' : uncommented(sql), identifierCaseSensitive, catalog, false);
+  const { names, files, defined, suppressedExec, created, unsupported, steps } = readSql(replaced ? '' : uncommented(sql), identifierCaseSensitive, catalog);
   const byPath = new Map<string, ExternalRef>();
   for (const { url: path, kind, dataSource } of files) {
     const url = dataSource && catalog ? catalog.resolveFile(dataSource, path) : path;
@@ -144,7 +131,7 @@ export function parseSqlBody(
     defined,
     suppressedExec,
     created,
-    unsupported: (['Cursor', 'Dynamic SQL'] as const).filter(label => unsupported.has(label)),
+    unsupported: (['Cursor', 'Dynamic SQL', 'Write target'] as const).filter(label => unsupported.has(label)),
     steps,
   };
 }

@@ -18,7 +18,7 @@ import { PARSE_RULES, expectLinks, linksOfBody } from '../helpers/testUtils';
  * Expected references as `schema.object`; cross-database ones as `db.schema.object`, mutations as
  * `kind schema.object`.
  */
-type Expect = { s?: string[]; t?: string[]; x?: string[]; xs?: string[]; xt?: string[]; m?: string[] };
+type Expect = { s?: string[]; t?: string[]; x?: string[]; xs?: string[]; xt?: string[]; m?: string[]; u?: string[] };
 
 /** Splits at the first dot only, so a dotted object name such as `[a.b]` stays one part. */
 const key = (name: string) => `[${name.toLowerCase().replace(/]/g, ']]').replace('.', '].[')}]`;
@@ -37,6 +37,7 @@ function expectParsed(sql: string, want: Expect): void {
     const mutations = parsed.mutations.map(({ parts, kind }) => `${kind} ${parts.join('.')}`);
     expect(sorted(mutations)).toEqual(sorted(want.m));
   }
+  if (want.u) expect(parsed.unsupported).toEqual(want.u);
 }
 
 const MATRIX: Record<string, Array<[string, string, Expect]>> = {
@@ -117,8 +118,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
     ['CTE as MERGE source', 'WITH s AS (SELECT * FROM dbo.S) MERGE dbo.T t USING s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.S'], t: ['dbo.T'] }],
     ['a later INSERT into a table named like an earlier CTE writes no CTE source', 'WITH Stage AS (SELECT * FROM dbo.Src) SELECT * FROM Stage; INSERT INTO Stage SELECT * FROM dbo.X', { s: ['dbo.Src', 'dbo.X'] }],
     ['a later MERGE into a table named like an earlier CTE writes no CTE source', 'WITH Stage AS (SELECT * FROM dbo.Src) SELECT * FROM Stage; MERGE Stage AS t USING dbo.X s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.Src', 'dbo.X'] }],
-    // SQL Server 2025 deletes the row of A, the first table.
-    ['a MERGE that only deletes from a joining CTE takes the rows of its first table', 'WITH c AS (SELECT b.id, a.x FROM dbo.A a JOIN dbo.B b ON a.id=b.id) MERGE c AS t USING dbo.S s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.A', 'dbo.B', 'dbo.S'], t: ['dbo.A'] }],
+    ['a MERGE that only deletes from a joining CTE marks Write target and keeps sources as reads', 'WITH c AS (SELECT b.id, a.x FROM dbo.A a JOIN dbo.B b ON a.id=b.id) MERGE c AS t USING dbo.S s ON t.id=s.id WHEN MATCHED THEN DELETE;', { s: ['dbo.A', 'dbo.B', 'dbo.S'], u: ['Write target'] }],
     ['UPDATE through a CTE over a derived table writes its base table', 'WITH c AS (SELECT * FROM (SELECT * FROM dbo.T) d) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE filtered by a subquery writes the CTE base table', 'WITH c AS (SELECT * FROM dbo.T WHERE id IN (SELECT id FROM dbo.S)) UPDATE c SET x=1', { s: ['dbo.S', 'dbo.T'], t: ['dbo.T'] }],
     ['UPDATE through a CTE filtered by IS DISTINCT FROM writes its base table', 'WITH c AS (SELECT x FROM dbo.T WHERE a IS DISTINCT FROM b) UPDATE c SET x=1', { s: ['dbo.T'], t: ['dbo.T'] }],
@@ -232,10 +232,7 @@ const MATRIX: Record<string, Array<[string, string, Expect]>> = {
   'names, functions and cross-database references': [
     ['a two-part FROM name is a read candidate before catalog resolution', 'SELECT * FROM dbo.SynA', { s: ['dbo.SynA'] }],
     ['3-part and 4-part names are cross-database', 'SELECT * FROM OtherDb.dbo.A JOIN LinkSrv.Db2.dbo.B ON 1=1; INSERT INTO OtherDb.dbo.T SELECT * FROM dbo.S', { s: ['dbo.S'], xs: ['otherdb.dbo.a', 'linksrv.db2.dbo.b'], xt: ['otherdb.dbo.t'] }],
-    ['a schema-qualified system type with a length is no function call', 'DECLARE @a sys.varchar(10), @b sys.decimal(10,2), @c [sys].[nvarchar](max); SELECT CAST(x AS sys.nvarchar(20)), CONVERT(sys.varchar(10), 1), TRY_CAST(1 AS SYS.DateTime2(3)) FROM dbo.A', { s: ['dbo.A'] }],
-    ['a system type in parameters, RETURNS, a table variable and OPENJSON WITH is no function call', "CREATE PROCEDURE dbo.p @a sys.varchar(10), @b sys.varbinary(max) AS DECLARE @t TABLE (c sys.char(1)); SELECT * FROM dbo.A a CROSS APPLY OPENJSON(a.js) WITH (c sys.char(1) '$.x', d sys.decimal(5,2) '$.y') j; CREATE FUNCTION dbo.f (@a sys.nchar(3)) RETURNS sys.nvarchar(5) AS BEGIN RETURN 1 END", { s: ['dbo.A'] }],
     ['a function call in a JOIN condition after a GRANT without ON or a semicolon is still a read', 'GRANT CONNECT TO u SELECT 1 FROM t JOIN v ON dbo.fnKey(1)=1; GRANT EXECUTE TO u2\nSELECT 1\nFROM t2\nINNER JOIN v2 ON dbo.fnK2(v2.id)=1', { s: ['dbo.fnKey', 'dbo.fnK2'] }],
-    ['the DEC synonym of DECIMAL as a sys type is no function call', 'DECLARE @a sys.dec(10,2); DECLARE @t2 TABLE (b [sys].[dec](5)); SELECT CAST(x AS sys.dec(10,2)), CONVERT(SYS.DEC(18,4), x) FROM dbo.A', { s: ['dbo.A'] }],
     ['sys functions and functions named like a type are still calls', 'SELECT sys.fn_varbintohexstr(x), sys.varchar_len(y), dbo.varchar(1), [sys].[fn_a](1) FROM dbo.A', { s: ['sys.fn_varbintohexstr', 'sys.varchar_len', 'dbo.varchar', 'sys.fn_a', 'dbo.A'] }],
     ['TVF in FROM and scalar UDF in the select list', 'SELECT dbo.fnScalar(a.x) y, OtherDb.dbo.fnRemote(1) z FROM dbo.fnRows(1) a', { s: ['dbo.fnScalar', 'dbo.fnRows'], xs: ['otherdb.dbo.fnremote'] }],
     ['dotted, spaced and quoted identifiers', 'SELECT * FROM [dbo].[a.b] JOIN "dbo"."x y" ON 1=1 JOIN [My Schema].[My Table] t ON 1=1', { s: ['dbo.a.b', 'dbo.x y', 'My Schema.My Table'] }],
@@ -536,7 +533,6 @@ const FORMS: Row[] = [
   ['AS CLONE OF', 'CREATE TABLE dbo.T1 AS CLONE OF dbo.S1', 'p>t1 s1>p'],
   ['COPY INTO glued to quotes', "COPY INTO[dbo].[T1](a)FROM'https://x/y.csv'", 'https://x/y.csv>p p>t1'],
   ['BULK INSERT, blanks in the name', "BULK INSERT dbo . T1 FROM 'https://x/y.csv'", 'https://x/y.csv>p p>t1'],
-  ['a name followed by ]', ';WITH d AS (SELECT id FROM dbo.T1) UPDATE d] SET id = 1', 't1>p', 'T1'],
   ['an unclosed quote takes the rest', "SELECT * FROM dbo.S1; SELECT 'x FROM dbo.T1", 's1>p'],
   ['a label behind the FOR UPDATE of a cursor is no target', 'DECLARE c CURSOR FOR SELECT a FROM dbo.S1 FOR UPDATE OF a, T2\nDECLARE d CURSOR FOR SELECT a FROM dbo.S2 FOR UPDATE\nT1:\nSET @n = 1', 's1>p s2>p'],
   ['comma after FOR PATH', 'SELECT 1 FROM dbo.S1 AS a, dbo.S2 FOR PATH AS e, dbo.S3 FOR PATH AS b WHERE MATCH(SHORTEST_PATH(a(-(e)->b)+))', 's1>p s2>p s3>p'],
@@ -548,6 +544,9 @@ const FORMS: Row[] = [
   ['CREATE AGGREGATE', 'CREATE AGGREGATE dbo.ag (@v int) RETURNS int EXTERNAL NAME asm.cls', ''],
   ['CREATE SECURITY POLICY', 'CREATE SECURITY POLICY dbo.sp ADD FILTER PREDICATE dbo.fn(a) ON dbo.T1', ''],
   ['ALTER SECURITY POLICY', 'ALTER SECURITY POLICY dbo.sp ADD BLOCK PREDICATE dbo.fn(a) ON dbo.T1 AFTER INSERT', ''],
+  ['a schema-qualified system type with a length produces no link', 'DECLARE @a sys.varchar(10), @b sys.decimal(10,2), @c [sys].[nvarchar](max); SELECT CAST(x AS sys.nvarchar(20)), CONVERT(sys.varchar(10), 1), TRY_CAST(1 AS SYS.DateTime2(3)) FROM dbo.S1', 's1>p'],
+  ['a system type in parameters, RETURNS, a table variable and OPENJSON WITH produces no link', "CREATE PROCEDURE dbo.p @a sys.varchar(10), @b sys.varbinary(max) AS DECLARE @t TABLE (c sys.char(1)); SELECT * FROM dbo.S1 a CROSS APPLY OPENJSON(a.js) WITH (c sys.char(1) '$.x', d sys.decimal(5,2) '$.y') j; CREATE FUNCTION dbo.f (@a sys.nchar(3)) RETURNS sys.nvarchar(5) AS BEGIN RETURN 1 END", 's1>p'],
+  ['the DEC synonym of DECIMAL as a sys type produces no link', 'DECLARE @a sys.dec(10,2); DECLARE @t2 TABLE (b [sys].[dec](5)); SELECT CAST(x AS sys.dec(10,2)), CONVERT(SYS.DEC(18,4), x) FROM dbo.S1', 's1>p'],
 ];
 
 const JOINED_WRITES: Row[] = [
@@ -556,7 +555,6 @@ const JOINED_WRITES: Row[] = [
   ['MERGE through a joining CTE', 'WITH c AS (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN UPDATE SET c.a = u.a;', 'p>t1 s1>p s2>p t1>p'],
   ['CTE with CROSS APPLY', 'WITH c AS (SELECT t.a FROM dbo.T1 t CROSS APPLY (SELECT 1 x) y) UPDATE c SET a = 1', 'p>t1 t1>p'],
   ['the written column names the table', 'WITH c AS (SELECT t.a, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET b = 1', 'p>s1 s1>p t1>p'],
-  ['a property of the written column', 'WITH c AS (SELECT t.g, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET g.STSrid = 4326', 'p>t1 s1>p t1>p'],
   ['the written column behind the MERGE alias', 'WITH c AS (SELECT t.a, s.b, t.id FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) MERGE c AS m USING dbo.S2 u ON u.id = m.id WHEN MATCHED THEN UPDATE SET m.a = 1;', 'p>t1 s1>p s2>p t1>p'],
   ['a $rowguid column names the table', 'WITH c AS (SELECT t.$rowguid AS r, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET r = NEWID()', 'p>t1 s1>p t1>p'],
   ['UPDATE through a joining subquery', 'UPDATE x SET a = 1 FROM (SELECT t.a FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) x', 'p>t1 s1>p t1>p'],

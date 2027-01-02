@@ -16,13 +16,10 @@ export function parseSqlBody(rules: Rules, sql: string, object?: string, cs = fa
     .filter(({ parts }) => parts.length === 3 || parts.length === 4)
     .map(({ parts }) => parts.map(part => (/[.\[\]"]/.test(part) || !part ? `[${key(part).replaceAll(']', ']]')}]` : key(part))).join('.')));
   const changes = new Map(used('write', 'delete', 'truncate').map(({ use, parts }) => [JSON.stringify([parts, use]), { parts: [...parts], kind: use }]));
-  const readOrWritten = new Set(local('read', 'write'));
   return {
     sources: local('read', 'call'), targets: local('write'), execCalls: local('exec'), mutations: [...changes.values()],
     localReads: once(used('read').filter(({ parts }) => parts.length === 1).map(({ parts }) => parts[0])),
     crossDbSources: remote('read', 'call'), crossDbTargets: remote('write'), crossDbExecCalls: remote('exec'),
-    methodCalls: once(used('call').filter(name => name.parts.length === 2 && parser.readsAsTypeMethod(name)).map(({ parts }) => nodeId(parts, cs)))
-      .filter(call => !readOrWritten.has(call)),
     unsupported, steps,
   };
 }

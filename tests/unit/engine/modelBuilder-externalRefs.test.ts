@@ -358,36 +358,56 @@ describe('virtual-node suppression', () => {
 
 describe('CLR method suppression', () => {
   it.each([
-    ['HierarchyID GetAncestor', '[EMP_cte].[OrganizationNode].[GetAncestor]'],
-    ['HierarchyID ToString', '[EMP_cte].[OrganizationNode].[ToString]'],
-    ['HierarchyID GetLevel', '[EMP_cte].[OrganizationNode].[GetLevel]'],
-    ['XML nodes', '[jc].[Resume].[nodes]'],
-    ['XML value', '[ref].[col].[value]'],
-    ['Geometry STDistance', '[loc].[point].[STDistance]'],
-  ])('creates no cross-database node for a DMV-reported %s call', (_label, targetName) => {
-    const built = buildModel(PARSE_RULES, 
-      [procedure('[dbo].[spTest]', 'CREATE PROCEDURE [dbo].[spTest] AS SELECT 1')],
-      [{ sourceName: '[dbo].[spTest]', targetName }],
+    ['HierarchyID GetAncestor', 'EMP_cte', 'OrganizationNode', 'GetAncestor', '1'],
+    ['HierarchyID ToString', 'EMP_cte', 'OrganizationNode', 'ToString', ''],
+    ['HierarchyID GetLevel', 'EMP_cte', 'OrganizationNode', 'GetLevel', ''],
+    ['XML nodes', 'jc', 'Resume', 'nodes', "'/n:n/@id'"],
+    ['XML value', 'ref', 'col', 'value', "'/a', 'int'"],
+    ['Geometry STDistance', 'loc', 'point', 'STDistance', 'geography::Point(0,0,4326)'],
+  ])('creates no cross-database node for a DMV-reported %s call on an alias in scope', (_label, alias, col, method, args) => {
+    const built = buildModel(PARSE_RULES,
+      [
+        procedure('[dbo].[spTest]', `CREATE PROCEDURE [dbo].[spTest] AS SELECT ${alias}.${col}.${method}(${args}) FROM dbo.T AS ${alias}`),
+        table('[dbo].[T]'),
+      ],
+      [
+        { sourceName: '[dbo].[spTest]', targetName: `[${alias}].[${col}].[${method}]` },
+        { sourceName: '[dbo].[spTest]', targetName: '[dbo].[T]' },
+      ],
     );
     expect(built.nodes.find(node => node.externalType === 'db')).toBeUndefined();
   });
 
   it('creates no cross-database node for CLR method calls captured from a SQL body', () => {
-    const built = buildModel(PARSE_RULES, 
+    const built = buildModel(PARSE_RULES,
       [
         procedure('[dbo].[spHierarchy]', `
           CREATE PROCEDURE [dbo].[spHierarchy] AS
+          WITH EMP_cte AS (SELECT OrganizationNode FROM dbo.Employees)
           SELECT EMP_cte.OrganizationNode.GetAncestor(1),
                  EMP_cte.OrganizationNode.ToString(),
                  jc.Resume.nodes('/n:n/@id', 'varchar(max)'),
                  loc.point.STDistance(geography::Point(0,0,4326))
-          FROM dbo.Employees
+          FROM EMP_cte
+          JOIN dbo.JobCandidate jc ON 1 = 1
+          JOIN dbo.Location loc ON 1 = 1
         `),
         table('[dbo].[Employees]'),
+        table('[dbo].[JobCandidate]'),
+        table('[dbo].[Location]'),
       ],
       [{ sourceName: '[dbo].[spHierarchy]', targetName: '[dbo].[Employees]' }],
     );
     expect(built.nodes.filter(node => node.externalType === 'db')).toEqual([]);
+  });
+
+  it('keeps a cross-database function named like a method when its prefix is not an alias', () => {
+    const built = buildModel(PARSE_RULES,
+      [procedure('[dbo].[spRemote]', "CREATE PROCEDURE [dbo].[spRemote] AS SELECT OtherDb.dbo.Value(1), OtherDb.dbo.fnCalc(2) FROM dbo.Employees"), table('[dbo].[Employees]')],
+      [{ sourceName: '[dbo].[spRemote]', targetName: '[OtherDb].[dbo].[Value]' }],
+    );
+    expect(built.nodes.filter(node => node.externalType === 'db').map(node => node.id).sort())
+      .toEqual(['[otherdb].[dbo].[fncalc]', '[otherdb].[dbo].[value]']);
   });
 });
 

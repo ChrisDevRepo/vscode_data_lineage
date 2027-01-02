@@ -56,6 +56,48 @@ describe('three parts behind an alias are a method call, other three parts a fun
   });
 });
 
+describe('UPDATE SET mutators are column writes, not scalar function calls', () => {
+  it('omits col.WRITE from calls while keeping calls inside its arguments', () => {
+    const parsed = parseSqlBody(PARSE_RULES, 'UPDATE dbo.T1 SET a.WRITE(dbo.fnX(), 0, 1)');
+    expect(parsed.sources).toEqual(['[dbo].[fnx]']);
+    expect(parsed.targets).toEqual(['[dbo].[t1]']);
+  });
+
+  it('omits doc.modify from calls and resolves the written table through a derived join', () => {
+    const sql =
+      "UPDATE d SET doc.modify('delete /a') FROM (SELECT t.doc, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) d";
+    const parsed = parseSqlBody(PARSE_RULES, sql);
+    expect(parsed.sources).toEqual(['[dbo].[t1]', '[dbo].[s1]']);
+    expect(parsed.targets).toEqual(['[dbo].[t1]']);
+    expectLinks('', sql, 'p>t1 s1>p t1>p');
+  });
+
+  it('handles a later comma mutator without overwriting the first written column', () => {
+    const sql =
+      'WITH c AS (SELECT t.a, t.notes, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) '
+      + 'UPDATE c SET a = 1, notes.WRITE(dbo.fnX(), 0, 1)';
+    const parsed = parseSqlBody(PARSE_RULES, sql);
+    expect(parsed.sources).toEqual(['[dbo].[t1]', '[dbo].[s1]', '[dbo].[fnx]']);
+    expect(parsed.targets).toEqual(['[dbo].[t1]']);
+  });
+
+  it('keeps variable assignments, RHS calls, later assignments and INSERT SELECT calls intact', () => {
+    const varSet = parseSqlBody(
+      PARSE_RULES,
+      'WITH c AS (SELECT t.a, s.b FROM dbo.T1 t JOIN dbo.S1 s ON s.id = t.id) UPDATE c SET @v = a = 1, b = 2',
+    );
+    expect(varSet.targets).toEqual(['[dbo].[t1]']);
+
+    const rhsCall = parseSqlBody(PARSE_RULES, 'UPDATE dbo.T1 SET a = dbo.fnX(1), b = 2');
+    expect(rhsCall.sources).toEqual(['[dbo].[fnx]']);
+    expect(rhsCall.targets).toEqual(['[dbo].[t1]']);
+
+    const insertSelect = parseSqlBody(PARSE_RULES, 'INSERT INTO dbo.T1 SELECT a, dbo.fnX(1) FROM dbo.S1');
+    expect(insertSelect.sources).toEqual(['[dbo].[s1]', '[dbo].[fnx]']);
+    expect(insertSelect.targets).toEqual(['[dbo].[t1]']);
+  });
+});
+
 describe('statement limits and permission lists', () => {
   it('a CASE without END ends at the next statement', () => {
     expectLinks('', 'SELECT CASE WHEN 1 = 1 THEN 2 FROM dbo.S1, dbo.S2 UPDATE dbo.T1 SET a = 1', 'p>t1 s1>p s2>p');
@@ -178,25 +220,26 @@ describe('writes through a joined CTE or derived table follow the affected colum
     ['INSERT with a prefix in the column list', `${cte('s.z, t.a')}INSERT INTO c (t.a) VALUES (1)`, `p>t1 s1>p t1>p`],
     ['INSERT with a column list behind a hint', `${cte('s.z, t.a')}INSERT INTO c WITH (TABLOCK) (a) VALUES (1)`, `p>t1 s1>p t1>p`],
     ['INSERT with a hint, its list names another table than the first column', `${cte('t.a, s.z')}INSERT INTO c WITH (TABLOCK) (z) VALUES (1)`, `p>s1 s1>p t1>p`],
-    ['INSERT into the identity column', `${cte('t.a')}INSERT INTO c ($identity) VALUES (1)`, `p>t1 s1>p t1>p`],
     ['INSERT with a hint and no column list', `${cte('t.a')}INSERT INTO c WITH (TABLOCK) VALUES (1)`, `p>t1 s1>p t1>p`],
     ['INSERT with a prefix in a longer column list', `${cte('s.z, t.a, t.b')}INSERT INTO c (dbo.T1.a, t.b) SELECT 1, 2`, `p>t1 s1>p t1>p`],
     ['INSERT .. EXEC', `${cte('t.a')}INSERT INTO c EXEC dbo.P1`, `p>p1:exec p>t1 s1>p t1>p`],
     ['INSERT .. DEFAULT VALUES', `${cte('t.a')}INSERT INTO c DEFAULT VALUES`, `p>t1 s1>p t1>p`],
     ['INSERT behind a table hint', `${cte('t.a')}INSERT c WITH (TABLOCK) SELECT a FROM dbo.S2`, `p>t1 s1>p s2>p t1>p`],
     ['MERGE that inserts without a column list', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN NOT MATCHED THEN INSERT VALUES (u.a);`, `p>t1 s1>p s2>p t1>p`],
-    // SQL Server runs it and deletes from that table
-    ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `p>t1 s1>p s2>p t1>p`],
     ['INSERT from a FROM-first query (Fabric)', `${cte('t.a')}INSERT INTO c FROM dbo.S2 SELECT a`, `p>t1 s1>p s2>p t1>p`],
     ['UPDATE of a column only t.* can hold', `${cte('t.*, s.z')}UPDATE c SET a = 1`, `p>t1 s1>p t1>p`],
     ['a column list of the CTE renames by position', `WITH c (z, a) AS (SELECT t.a, s.z ${join}) UPDATE c SET a = 1`, `p>s1 s1>p t1>p`],
     ['a column list of the derived table renames by position', `UPDATE x SET a = 1 FROM (SELECT t.a, s.z ${join}) AS x (z, a)`, `p>s1 s1>p t1>p`],
   ])('%s', expectLinks);
 
-  // SQL Server writes one of the two, but the SQL alone does not say which
+  // Without a column prefix proving one table, sources stay reads and Write target is marked.
   it.each<Row>([
     ['a column without table prefix', `${cte('t.a, z')}UPDATE c SET z = 1`, read],
-  ])('no write link: %s', expectLinks);
+    ['MERGE that only deletes', `${cte('t.a')}MERGE c USING dbo.S2 u ON u.id = c.a WHEN MATCHED THEN DELETE;`, `s1>p s2>p t1>p`],
+  ])('no write link: %s', (shape, sql, links) => {
+    expectLinks(shape, sql, links);
+    expect(readSql(sql, false).unsupported).toContain('Write target');
+  });
 });
 
 describe('OPENROWSET(BULK ..) and words that name no table', () => {

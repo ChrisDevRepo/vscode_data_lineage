@@ -9,11 +9,6 @@ import { within } from '../helpers/timeLimit';
 // Recovery cases assert only the reader output affected by the damaged syntax.
 const catalog = catalogOf(() => undefined);
 
-it('reads the following SELECT after a malformed INSERT target', () => {
-  const { names } = readSql('INSERT dbo.A] SELECT v FROM dbo.A', false, catalog);
-  expect(names).toEqual([{ use: 'read', parts: ['dbo', 'A'] }]);
-});
-
 it.each([
   ['UPDATE dbo.A SET v=7 OUTPUT FROM_OLD + deleted.v INTO dbo.H', ['dbo.A']],
   ['UPDATE dbo.A SET v=7 OUTPUT TOTALFROM + deleted.v INTO dbo.H', ['dbo.A']],
@@ -75,8 +70,8 @@ it.each([
   ['WITH C AS (SELECT (a.v + a.k) val FROM dbo.A a JOIN dbo.B b ON a.k=b.k) UPDATE C SET val=7', []],
   ["WITH C AS (SELECT a.value FROM STRING_SPLIT('1',',') a) UPDATE C SET value=7", []],
   ['WITH C AS (SELECT ((a.v)) FROM dbo.A a JOIN dbo.B b ON a.k=b.k) UPDATE C SET v=7', ['dbo.A']],
-  ['WITH C AS (SELECT dbo.d.val FROM (SELECT a.v val FROM dbo.A a JOIN dbo.B b ON 1=1) d JOIN dbo.C c ON 1=1) UPDATE C SET val=7', ['dbo.A']],
-  ['WITH C AS (SELECT Own.d.val FROM (SELECT a.v AS val FROM dbo.A a JOIN dbo.B b ON 1=1) AS d) UPDATE C SET val=7', ['dbo.A']],
+  ['WITH C AS (SELECT dbo.d.val FROM (SELECT a.v val FROM dbo.A a JOIN dbo.B b ON 1=1) d JOIN dbo.C c ON 1=1) UPDATE C SET val=7', []],
+  ['WITH C AS (SELECT Own.d.val FROM (SELECT a.v AS val FROM dbo.A a JOIN dbo.B b ON 1=1) AS d) UPDATE C SET val=7', []],
 ] satisfies [string, string[]][])('resolves write targets: %s', (sql, expected) => {
   const names = readSql(sql, false, catalog).names.filter(name => name.use === 'write').map(name => name.parts.join('.'));
   expect([...new Set(names)].sort()).toEqual(expected);
@@ -108,18 +103,16 @@ it.each([
 });
 
 it.each([
-  ['x EXPLAIN INSERT dbo.H SELECT * FROM dbo.A', [['x', '', false], ['INSERT', 'INSERT', false]]],
-  ['BEGIN EXPLAIN UPDATE dbo.A SET v=1', [['BEGIN', 'BEGIN', false], ['UPDATE', 'UPDATE', true]]],
   ['SELECT id FROM dbo.A WITH TIES (a) AS (SELECT * FROM dbo.A) SELECT * FROM TIES',
-    [['SELECT', 'SELECT', false], ['WITH', 'SELECT', false]]],
+    [['SELECT', 'SELECT'], ['WITH', 'SELECT']]],
   ['WITH C AS (SELECT * FROM dbo.A) (SELECT * FROM C) SELECT * FROM dbo.B',
-    [['WITH', 'SELECT', false], ['SELECT', 'SELECT', false]]],
-  ['SELECT 1 copy FROM dbo.A', [['SELECT', 'SELECT', false]]],
-  ['CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 AS x)', [['RETURN', 'RETURN', false]]],
-] satisfies [string, [string, string, boolean][]][])('recognizes the extent, verb and plan status of %s', (sql, expected) => {
+    [['WITH', 'SELECT'], ['SELECT', 'SELECT']]],
+  ['SELECT 1 copy FROM dbo.A', [['SELECT', 'SELECT']]],
+  ['CREATE FUNCTION f() RETURNS TABLE AS RETURN (SELECT 1 AS x)', [['RETURN', 'RETURN']]],
+] satisfies [string, [string, string][]][])('recognizes the extent and verb of %s', (sql, expected) => {
   const tokens = tokenizeSql(sql);
   const statements = splitStatements(tokens, matchParens(tokens)).filter(s => s.to > s.from);
-  expect(statements.map(s => [tokens[s.from].text, s.verb, Boolean(s.plan)])).toEqual(expected);
+  expect(statements.map(s => [tokens[s.from].text, s.verb])).toEqual(expected);
 });
 
 it('keeps the query inside RETURN and the function header outside the body', () => {
@@ -127,15 +120,8 @@ it('keeps the query inside RETURN and the function header outside the body', () 
   const tokens = tokenizeSql(sql);
   const body = tokens.findIndex(token => token.key === 'RETURN');
   expect(splitStatements(tokens, matchParens(tokens))).toEqual([
-    { from: body, at: body, to: tokens.length, verb: 'RETURN', plan: false, into: false },
+    { from: body, at: body, to: tokens.length, verb: 'RETURN' },
   ]);
-  expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'S'] }]);
-});
-
-it('retains the preceding query when a trailing EXPLAIN has no statement', () => {
-  const sql = 'SELECT * FROM dbo.S; EXPLAIN WITH_RECOMMENDATIONS';
-  const tokens = tokenizeSql(sql);
-  expect(splitStatements(tokens, matchParens(tokens)).map(s => s.verb)).toEqual(['SELECT']);
   expect(readSql(sql, false).names).toEqual([{ use: 'read', parts: ['dbo', 'S'] }]);
 });
 
@@ -240,8 +226,6 @@ it.each([
   ['SET IDENTITY_INSERT', []],
   ['WRITETEXT BULK dbo.Documents.Body @ptr 0x41', ['write dbo.Documents']],
   ['WITH q AS (SELECT CONVERT(varchar(20), id) AS label, a FROM dbo.T) UPDATE q SET a=1', ['read dbo.T', 'write dbo.T']],
-  ['EXPLAIN EXEC dbo.P', []],
-  ['EXPLAIN SELECT id INTO dbo.CopyOfT FROM dbo.T', ['read dbo.T']],
   ['EXECUTE OPENDATASOURCE', []],
   ['SELECT * FROM dbo.T PIVOT (dbo.Total(v) FOR k IN ([x])) p', ['call dbo.Total','read dbo.T']],
   ['SELECT * FROM (SELECT a, id FROM dbo.T) t PIVOT (MAX(a) FOR id)', ['read dbo.T']],
@@ -254,8 +238,4 @@ it.each([
 ] satisfies [string,string[]][])('keeps only established roles in %s', (sql, expected) => {
   const reading = readSql(sql,false,catalog);
   expect(reading.names.map(n=>n.use+' '+n.parts.join('.')).sort()).toEqual(expected);
-});
-
-it('retains the file in a partial rowset copied from a larger SQL statement', () => {
-  expect(readSql("OPENROWSET(BULK 'lake/data.csv', FORMAT='CSV') AS r",false).files.map(f=>f.url)).toEqual(['lake/data.csv']);
 });

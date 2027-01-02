@@ -34,12 +34,12 @@ describe.each(LOADS)('object roles across projections (%s)', path => {
     expect(lineageOf(model)).toEqual(roles);
   });
 
-  // SQL Server writes V.b or T.a according to the width of S. Both tables occur in the SELECT.
+  // Without a prefix, star width is not consulted: sources stay reads, Write target is marked.
   it.each([
-    ['s1', 'u1 u2', ['p>v', 's>p', 't>p', 'u>p', 'v>p']],
-    ['s1 s2', 'u1', ['p>t', 's>p', 't>p', 'u>p', 'v>p']],
-    [undefined, undefined, ['s>p', 't>p', 'u>p', 'v>p']],
-  ] as const)('resolves a write only when the catalog proves its target (%s)', async (s, u, roles) => {
+    ['s1', 'u1 u2'],
+    ['s1 s2', 'u1'],
+    [undefined, undefined],
+  ] as const)('marks Write target instead of using catalog star width (%s)', async (s, u) => {
     const sql = `WITH q(a,b,k,d,e,f) AS (
       SELECT s.*,x.*,u.* FROM dbo.S s
       CROSS JOIN (SELECT t.a,v.b,v.c FROM dbo.T t CROSS JOIN dbo.V v) x
@@ -50,6 +50,7 @@ describe.each(LOADS)('object roles across projections (%s)', path => {
       { name: 'dbo.T', columns: ['a'] }, { name: 'dbo.V', columns: ['b', 'c'] },
       { name: 'dbo.P', type: 'procedure', sql },
     ] });
-    expect(lineageOf(model)).toEqual(roles);
+    expect(lineageOf(model)).toEqual(['s>p', 't>p', 'u>p', 'v>p']);
+    expect(model.nodes.find(n => n.id === '[dbo].[p]')?.unsupported).toContain('Write target');
   });
 });

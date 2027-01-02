@@ -517,7 +517,7 @@ describe('CLR method calls are not cross-database references', () => {
     ['HierarchyID GetLevel',
       'SELECT e.OrganizationNode.GetLevel() AS [Level] FROM HumanResources.Employee e', ['getlevel']],
     ['mixed-bracket GetAncestor',
-      'INNER JOIN [EMP_cte] ON [EMP_cte].[OrganizationNode].GetAncestor(1) = e.OrganizationNode', ['getancestor']],
+      'SELECT * FROM HumanResources.Employee e INNER JOIN [EMP_cte] ON [EMP_cte].[OrganizationNode].GetAncestor(1) = e.OrganizationNode', ['getancestor']],
     ['geography STDistance',
       'SELECT s.Location.STDistance(@pt) AS Dist FROM Sales.Store s', ['stdistance', 'location']],
     ['geometry STArea',

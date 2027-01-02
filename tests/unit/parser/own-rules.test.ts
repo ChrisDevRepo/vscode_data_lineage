@@ -63,6 +63,17 @@ describe('replace', () => {
     expect(links).toEqual([]);
     expect(lines).toEqual([expect.stringMatching(/Parse rule own on dbo\.p: found nothing$/)]);
   });
+
+  it('clears the Write target mark and sets the right write link on an ambiguous joined CTE', () => {
+    const sql = 'WITH q AS (SELECT flag, x FROM dbo.T1 t JOIN dbo.S1 s ON s.tid = t.id) UPDATE q SET flag = 1\n-- in: dbo.T1, dbo.S1\n-- out: dbo.T1';
+    const withoutRule = build([], sql);
+    expect(withoutRule.links).toEqual(expected('s1>p, t1>p'));
+    expect(withoutRule.model.nodes.find(node => node.name === 'p')?.unsupported).toEqual(['Write target']);
+
+    const withRule = build([rule({ ...TAGS, replace: true })], sql);
+    expect(withRule.links).toEqual(expected('p>t1, s1>p, t1>p'));
+    expect(withRule.model.nodes.find(node => node.name === 'p')?.unsupported).toBeUndefined();
+  });
 });
 
 describe('verify', () => {

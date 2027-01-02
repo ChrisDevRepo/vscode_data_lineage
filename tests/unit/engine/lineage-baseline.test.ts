@@ -412,7 +412,7 @@ type Sample = {
 function textLinks(sql: string, marks: boolean): string[] {
   const parsed = parseSqlBody(rules, sql), found = new Set<string>();
   const add = (kind: string, names: readonly string[] = []) => { for (const name of names) found.add(`${kind} ${canonical(name)}`); };
-  add('r', parsed.sources.filter(source => !parsed.methodCalls?.includes(source)));
+  add('r', parsed.sources);
   add('r', parsed.crossDbSources);
   add('w', parsed.targets);
   add('w', parsed.crossDbTargets);

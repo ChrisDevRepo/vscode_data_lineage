@@ -30,13 +30,14 @@ describe.each(LOADS)('source occurrences in %s', path => {
     expect(lineageOf(model)).toEqual(roles);
   });
 
-  it.each(['T', 'S'])('reads both joined sources when only %s can receive the write', async target => {
+  it.each(['T', 'S'])('keeps both joined sources as reads and marks Write target when only %s has the column', async target => {
     const sql = 'WITH q AS (SELECT t.*,s.* FROM dbo.T t JOIN dbo.S s ON s.tid=t.id) UPDATE q SET flag=1';
     const model = await load(path, { objects: [
       { name: 'dbo.T', columns: target === 'T' ? ['id', 'flag'] : ['id'] },
       { name: 'dbo.S', columns: target === 'S' ? ['tid', 'flag'] : ['tid'] },
       { name: 'dbo.P', type: 'procedure', sql },
     ] });
-    expect(lineageOf(model)).toEqual(['p>' + target.toLowerCase(), 's>p', 't>p']);
+    expect(lineageOf(model)).toEqual(['s>p', 't>p']);
+    expect(model.nodes.find(n => n.id === '[dbo].[p]')?.unsupported).toContain('Write target');
   });
 });

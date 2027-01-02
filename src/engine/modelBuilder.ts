@@ -18,12 +18,12 @@ import {
   CatalogEntry,
   NeighborIndex,
 } from './types';
-import { parseSqlBody, queryOfBody, readsAsTypeMethod, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
+import { parseSqlBody, type BodyName, type CompiledParseRules, type ParsedBody } from './sqlBodyParser';
 import { quoteIdentifier, schemaKey } from '../utils/sql';
 import { sanitizeForLog, type Logger } from '../utils/log';
 import { COMPATIBILITY_VIEWS, SYSTEM_DATABASES, SYSTEM_SCHEMAS } from './shared/sqlMetadata';
 import { nameParts, nodeId, normalizeName } from './shared/sqlIdentifier';
-import type { NameUse, Query } from './shared/sqlReader';
+import type { NameUse } from './shared/sqlReader';
 import { computeSchemas } from './shared/modelSchemas';
 
 export { normalizeName };
@@ -142,8 +142,6 @@ interface LinkContext {
   nodes: Map<string, LineageNode>;
   edges: Map<string, LineageEdge>;
   neighborPairs: Array<{ source: string; target: string }>;
-  /** The query of each view or function asked for. */
-  queries: Map<string, Query | undefined>;
   stats: ParseStats;
   logger?: Logger;
 }
@@ -242,10 +240,6 @@ function lookUp(
   // A case-sensitive catalog may list a user schema such as `Sys`.
   const listed = ctx.identifierCaseSensitive && type !== undefined;
   if (SYSTEM_DATABASES.has(database) || (system && !listed)) return undefined;
-  // In two parts it is a method unless the model has a schema of that name; in more parts the
-  // statement reader has told the two apart, only the database reports both alike.
-  if (readsAsTypeMethod({ use, parts }) && type === undefined
-    && (name.length > 2 ? !reported : !ctx.schemas.has(schemaKey(parts[0], ctx.identifierCaseSensitive)))) return undefined;
   if (parts.length > 2) {
     // A listed name keeps its spelling; one the SQL writes folds as the database compares names.
     const spelled = reported ? parts.map(part => schemaKey(part, ctx.identifierCaseSensitive)) : parts;
@@ -339,7 +333,10 @@ function usesOf(
     // The body creates this table in its default schema, so one in another schema is not meant.
     if (object && bare && body!.created.includes(schemaKey(bare, ctx.identifierCaseSensitive)) && !reported.has(object.id)
       && ![node.schema, 'dbo'].some(schema => nodeId([schema, bare], ctx.identifierCaseSensitive) === object!.id)) object = undefined;
-    if (object?.type && (name.use === 'call' || name.rowset)
+    if (object && (name.use === 'call' || name.rowset)
+      && object.place !== 'remote'
+      && !(name.rowset && object.type && object.type !== 'function' && object.type !== 'procedure')
+      && !(object.place === 'unknown' && ctx.schemas.has(schemaKey(object.parts[0], ctx.identifierCaseSensitive)))
       && invocationType(ctx.types.get(object.id), !!name.rowset) !== 'function') {
       excluded.add(object.id);
       continue;
@@ -427,40 +424,30 @@ function logRules(module: LineageNode, { rules, names }: ParsedBody, missing: Re
   }
 }
 
-/** The query an object stands for; read once, however many statements ask. */
-function queryOf(id: string | undefined, { nodes, queries, identifierCaseSensitive }: LinkContext): Query | undefined {
-  const body = id && nodes.get(id)?.bodyScript;
-  if (body && !queries.has(id)) queries.set(id, queryOfBody(body, identifierCaseSensitive));
-  return queries.get(id!);
-}
-
 /** Links a module to all it uses, lists what is not loaded and logs what its SQL names. */
 function linkModule(node: LineageNode, ctx: LinkContext): void {
   const excluded = new Set<string | undefined>();
   const body = node.bodyScript
     ? parseSqlBody(ctx.parseRules, node.bodyScript, `${node.schema}.${node.name}`, ctx.identifierCaseSensitive, {
-      unresolvedTarget: () => ctx.logger?.debug(`Cannot resolve write target in ${node.fullName} to a single object`),
+      unresolvedTarget: possible => ctx.logger?.debug(`Cannot resolve write target in ${node.fullName} to a single object${possible.length ? `, possible: ${possible.map(parts => parts.join('.')).join(', ')}` : ''}`),
       resolveFile: ctx.resolveFile,
       bareTvf(name) {
         const key = schemaKey(name, ctx.identifierCaseSensitive);
         const reported = [...ctx.sameNamed.get(`${node.id}→${key}`) ?? []].some(id => ctx.types.get(id)?.tableValued);
         if (!ctx.systemNames.has(key) || (reported && !ctx.packageSynonyms)) return reported || undefined;
         // A package lists its own function even where the server runs the system one.
-        for (const id of ctx.sameNamed.get(key) ?? []) if (ctx.types.get(id)?.type === 'function') excluded.add(id);
+        for (const id of ctx.sameNamed.get(key)!) if (ctx.types.get(id)?.type === 'function') excluded.add(id);
         ctx.logger?.debug(`Cannot resolve bare function ${name} in ${node.id} because a system function shares its name`);
         return false;
       },
-      // Scalar user functions require a schema. A bare function candidate here supplies rows.
-      localType: (parts, use = 'read') => parts.length > 1 ? invocationType(ctx.types.get(ownObject(parts, node, ctx, use)!), false)
-        : candidates(parts[0], node, ctx, 'call').some(id => invocationType(ctx.types.get(id), true) === 'function') ? 'function' : undefined,
-      query: parts => queryOf(ownObject(parts, node, ctx), ctx),
+      localType: (parts, use = 'read', rowset = false) =>
+        invocationType(ctx.types.get(ownObject(parts, node, ctx, use)!), rowset),
       object: (parts, physicalTarget) => {
         const id = ownObject(parts, node, ctx);
-        if (id && (!physicalTarget || parts.length > 1 || [node.schema,'dbo'].some(schema =>
-          nodeId([schema,parts[0]],ctx.identifierCaseSensitive)===id))) return id;
-        return nodeId(parts,ctx.identifierCaseSensitive);
+        if (id && (!physicalTarget || parts.length > 1 || [node.schema, 'dbo'].some(schema =>
+          nodeId([schema, parts[0]], ctx.identifierCaseSensitive) === id))) return id;
+        return nodeId(parts, ctx.identifierCaseSensitive);
       },
-      columns: parts => ctx.nodes.get(ownObject(parts, node, ctx)!)?.columns,
     })
     : undefined;
   const scripted = body && SCRIPT_TYPES.has(node.type);
@@ -593,7 +580,7 @@ export function buildModel(
     else reported.set(source, [targetName]);
   }
   const ctx: LinkContext = {
-    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs, queries: new Map(),
+    parseRules, identifierCaseSensitive, externalRefsEnabled, types, sameNamed, reported, nodes, neighborPairs,
     database: currentDatabase && schemaKey(currentDatabase),
     packageSynonyms, systemNames,
     resolveFile(source, path) {

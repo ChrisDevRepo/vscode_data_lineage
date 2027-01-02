@@ -55,10 +55,9 @@ describe.each(['dacpac', 'live'] as const)('%s table source binding', (provider)
   });
 });
 
-it.each(['IF', 'U'])('does not borrow a live %s namesake for the width of a system TVF', type => {
+it.each(['IF', 'U'])('marks Write target instead of guessing star width with a live %s namesake', type => {
   const system = "fn_my_permissions(NULL,'DATABASE')";
   const update = `WITH c(a,b,c,d) AS (SELECT f.*,t.* FROM ${system} f CROSS JOIN dbo.T t) UPDATE c SET d=17;`;
-  // Only the user function has a known width, so it fixes the position of T between two stars.
   const user = `WITH c(a,b,c,d,e) AS (SELECT f.*,t.*,h.* FROM dm_db_log_stats(14) f
     CROSS JOIN dbo.T t CROSS JOIN ${system} h) UPDATE c SET b=18;`;
   const readers = [
@@ -80,15 +79,15 @@ it.each(['IF', 'U'])('does not borrow a live %s namesake for the width of a syst
       ['shadow', 'Mixed', 'shadow', 'fn_my_permissions'], ['shadow', 'User', 'shadow', 'dm_db_log_stats'],
     ]),
   });
+  // `Bare`/`Mixed` have one catalog table (T) beside the built-in TVF; `User` has both.
   expect(lineageOf(model)).toEqual([
     'shadow.bare>t', 'shadow.dm_db_log_stats>shadow.user', 'shadow.fn_my_permissions>shadow.mixed',
-    // `Mixed` calls both functions, the report lists one. The width stays open.
-    ...(type === 'U' ? ['shadow.mixed>t'] : []), 'shadow.user>t', 't>shadow.bare', 't>shadow.mixed', 't>shadow.user',
+    ...(type === 'U' ? ['shadow.mixed>t'] : []), 't>shadow.bare', 't>shadow.mixed', 't>shadow.user',
   ]);
+  expect(model.nodes.find(n => n.id === '[shadow].[user]')?.unsupported).toContain('Write target');
 });
 
-it.each(['STRING_SPLIT', 'string_split'])('repeated live bindings retain the same write through %s', spelling => {
-  // At compatibility 120 the user TVF supplies two columns, so the third belongs to T.
+it.each(['STRING_SPLIT', 'string_split'])('repeated live bindings mark Write target without star-width lookup for %s', spelling => {
   const sql = `WITH c(a,b,c,d,e,f) AS (SELECT f.*,t.*,h.* FROM STRING_SPLIT('a',',') f
     CROSS JOIN dbo.T t CROSS JOIN fn_my_permissions(NULL,'DATABASE') h) UPDATE c SET c=18;`;
   const model = buildModelFromDmv(PARSE_RULES, {
@@ -102,7 +101,8 @@ it.each(['STRING_SPLIT', 'string_split'])('repeated live bindings retain the sam
       ['dbo', 'U', 'dbo', 'T'], ['dbo', 'U', 'dbo', 'STRING_SPLIT'], ['dbo', 'U', 'dbo', spelling],
     ]),
   });
-  expect(lineageOf(model)).toEqual(['string_split>u', 't>u', 'u>t']);
+  expect(lineageOf(model)).toEqual(['string_split>u', 't>u']);
+  expect(model.nodes.find(n => n.id === '[dbo].[u]')?.unsupported).toContain('Write target');
 });
 
 it.each([false, true])('separates colliding TVFs using the live bound user dependency (filtered: %s)', filtered => {

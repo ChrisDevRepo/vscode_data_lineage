@@ -5,8 +5,6 @@ export interface SqlStatement {
   at: number;
   to: number;
   verb: string;
-  into: boolean;
-  plan: boolean;
 }
 
 export const START = new Set(
@@ -41,7 +39,7 @@ const FROM_DEFINITION = new Set([
   'DIALOG',
   'SENSITIVITY',
 ]);
-const MODIFIER = new Set(['EXTERNAL', 'REMOTE', 'MATERIALIZED', 'FULLTEXT', 'COUNTER', 'ASYMMETRIC', 'SYMMETRIC']);
+const MODIFIER = new Set(['EXTERNAL', 'MATERIALIZED', 'FULLTEXT', 'COUNTER', 'ASYMMETRIC', 'SYMMETRIC']);
 const END_VALUE = new Set(['ASC', 'DESC', 'NULL', ')']);
 
 export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<number, number>): SqlStatement[] {
@@ -72,9 +70,6 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
       from++;
       continue;
     }
-    const plan = key(from) === 'EXPLAIN';
-    if (plan) from += key(from + 1) === 'WITH_RECOMMENDATIONS' ? 2 : 1;
-    if (from >= tokens.length) break;
     const at = key(from) === 'WITH' ? afterWith(from) : from;
     const first = key(at);
     const second = key(at + 1);
@@ -101,15 +96,13 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
       set = verb === 'UPDATE',
       offset = false,
       top = -1;
-    let select = first === 'FROM',
-      into = false;
+    let select = first === 'FROM';
     let table = FROM_CLAUSE.has(verb) || (DEFINITION.has(verb) && FROM_DEFINITION.has(kind));
     let to = after(at);
     for (; to < tokens.length && key(to) !== ';'; to = after(to)) {
       const word = key(to),
         prev = key(to - 1),
         next = key(to + 1);
-      if (word === 'INTO' && QUERY.has(verb)) into = true;
       if (word === 'VALUES') source = false;
       if (word === 'OFFSET') offset = true;
       if (word === 'TOP') top = after(to + 1);
@@ -127,7 +120,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
         )
           break;
       }
-      if ((verb === 'BEGIN' || prev === ':') && (word === 'EXPLAIN' || queue(to))) break;
+      if ((verb === 'BEGIN' || prev === ':') && queue(to)) break;
       if (!START.has(word)) continue;
       if (word === 'WITH') {
         const head = afterWith(to);
@@ -187,7 +180,7 @@ export function splitStatements(tokens: readonly SqlToken[], close: ReadonlyMap<
       }
       break;
     }
-    statements.push({ from, at, to, verb, into, plan });
+    statements.push({ from, at, to, verb });
     from = to;
   }
   return statements;

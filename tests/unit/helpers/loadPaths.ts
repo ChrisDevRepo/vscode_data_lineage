@@ -20,9 +20,9 @@ const columnOf = (column: string) => {
   return { name, type, ...(mark && { hidden: true }) };
 };
 
-/** A catalog for `readSql` that knows only the columns of tables. */
-export const catalogOf = (columns: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
-  resolveFile: (_, path) => path, localType: () => undefined, query: () => undefined, object: parts => (parts.length > 1 ? parts : ['dbo', ...parts]).join('.').toLowerCase(), columns: parts => columns(parts)?.map(columnOf),
+/** A minimal catalog for `readSql` unit tests. */
+export const catalogOf = (_columns?: (parts: readonly string[]) => readonly string[] | undefined): SqlCatalog => ({
+  resolveFile: (_, path) => path, localType: () => undefined, object: parts => (parts.length > 1 ? parts : ['dbo', ...parts]).join('.').toLowerCase(),
 });
 
 export interface Source {

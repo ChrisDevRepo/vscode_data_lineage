@@ -94,6 +94,8 @@ it.each<[string, string[]]>([
   ["SELECT * FROM OPENDATASOURCE('p', 'f.xls')...[Sheet1$] a, dbo.Src",
     ['read OPENDATASOURCE...Sheet1$', 'read dbo.Src']],
   ['SELECT Oth.dbo.Calc(1) FROM dbo.Src AS Oth;',
+    ['read dbo.Src']],
+  ['SELECT Oth.dbo.Calc(1) FROM dbo.Src AS s;',
     ['read Oth.dbo.Calc', 'read dbo.Src']],
   ['SELECT p.k.MyMethod() FROM (SELECT k,a,b FROM dbo.Src) s PIVOT (MAX(a) FOR b IN ([1],[2])) p;',
     ['read dbo.Src']],

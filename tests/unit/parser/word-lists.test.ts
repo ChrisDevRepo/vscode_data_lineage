@@ -1,9 +1,11 @@
 /** Every word of the reader's lists proves that it is needed: without it, its row fails. */
 import { describe, expect, it } from 'vitest';
 
+import { buildModel } from '../../../src/engine/modelBuilder';
 import { splitStatements, START } from '../../../src/engine/shared/sqlStatements';
 import { matchParens, tokenizeSql } from '../../../src/engine/shared/sqlTokens';
 import { readSql } from '../../../src/engine/shared/sqlReader';
+import { PARSE_RULES } from '../helpers/testUtils';
 
 const read = (sql: string) =>
   [...new Set(readSql(sql, false).names.map(({ use, parts }) => `${use} ${parts.join('.')}`))].sort();
@@ -136,11 +138,22 @@ it.each(['DISTINCT a FROM dbo.A', 'a FROM dbo.A UNION SELECT a FROM dbo.B', 'a F
 });
 
 it.each(['NOLOCK', 'READUNCOMMITTED', 'UPDLOCK', 'REPEATABLEREAD', 'SERIALIZABLE', 'READCOMMITTED', 'TABLOCK', 'TABLOCKX',
-  'PAGLOCK', 'ROWLOCK', 'NOWAIT', 'READPAST', 'XLOCK', 'HOLDLOCK', 'SNAPSHOT', 'NOEXPAND', 'READCOMMITTEDLOCK', 'FORCESCAN', 'FORCESEEK'])('%s is a hint, no argument', hint => {
-  expect(read(`DELETE x FROM (SELECT t.id FROM dbo.T (${hint}) t CROSS APPLY dbo.f(t.a) f) x`)).toContain('delete dbo.T');
+  'PAGLOCK', 'ROWLOCK', 'NOWAIT', 'READPAST', 'XLOCK', 'HOLDLOCK', 'SNAPSHOT', 'NOEXPAND', 'READCOMMITTEDLOCK', 'FORCESCAN', 'FORCESEEK'])('%s is a hint on a loaded table or view, no function call', hint => {
+  const objects = [
+    { fullName: '[dbo].[T]', type: 'table' as const },
+    { fullName: '[dbo].[V]', type: 'view' as const },
+    { fullName: '[dbo].[P]', type: 'procedure' as const, bodyScript: `SELECT * FROM dbo.T (${hint}) t JOIN dbo.V (${hint}) v ON 1 = 1` },
+  ];
+  const model = buildModel(PARSE_RULES, objects, [], objects);
+  expect(model.edges.map(({ source, target }) => `${source}>${target}`).sort()).toEqual(['[dbo].[t]>[dbo].[p]', '[dbo].[v]>[dbo].[p]']);
 });
 
 it.each(['binary', 'char', 'datetime2', 'datetimeoffset', 'dec', 'decimal', 'float', 'nchar', 'numeric', 'nvarchar', 'time',
-  'varbinary', 'varchar', 'vector'])('sys.%s is a type, no call', type => {
-  expect(read(`DECLARE @a sys.${type}(5), @b sys.xml(dbo.c)`)).toEqual([]);
+  'varbinary', 'varchar', 'vector'])('sys.%s is a system type, no link or missing object', type => {
+  const objects = [
+    { fullName: '[dbo].[P]', type: 'procedure' as const, bodyScript: `DECLARE @a sys.${type}(5), @b sys.xml(dbo.c)` },
+  ];
+  const model = buildModel(PARSE_RULES, objects, [], objects);
+  expect(model.edges).toEqual([]);
+  expect(model.nodes[0].notLoaded).toBeUndefined();
 });

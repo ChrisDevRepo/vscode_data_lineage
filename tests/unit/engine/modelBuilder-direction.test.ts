@@ -301,7 +301,7 @@ it('logs each skipped cross-database name without a schema once per module', () 
   expect(debug.mock.calls.map(([line]) => line).filter(line => line.includes('Cannot resolve schema'))).toHaveLength(4);
 });
 
-it('reads the body of a function once, however many changes ask whether it reads a table', () => {
+it('never re-reads a function body when an indirect write target is ambiguous', () => {
   const change = 'UPDATE q SET @v = v FROM (SELECT f.v FROM dbo.Reads(1) f CROSS JOIN dbo.Bar) q;';
   const scansOfFunction = (changes: number) => {
     let scans = 0;
@@ -315,27 +315,35 @@ it('reads the body of a function once, however many changes ask whether it reads
       if (text.includes('RETURNS TABLE') && this.lastIndex === 0) scans++;
       return exec.call(this, text);
     });
-    const { edges } = buildModel(PARSE_RULES, objects, [], objects);
+    const model = buildModel(PARSE_RULES, objects, [], objects);
     spy.mockRestore();
-    expect(edges.filter(({ source }) => source === key(procedure, false)).map(({ target }) => target)).toEqual(['[dbo].[reads]']);
+    expect(model.edges.filter(({ source }) => source === key(procedure, false))).toEqual([]);
+    expect(model.edges.filter(({ target }) => target === key(procedure, false)).map(({ source }) => source).sort())
+      .toEqual(['[dbo].[bar]', '[dbo].[reads]']);
+    expect(model.nodes.find(({ id }) => id === key(procedure, false))?.unsupported).toContain('Write target');
     return scans;
   };
   expect(scansOfFunction(50)).toBe(scansOfFunction(1));
 });
 
-it('logs an ambiguous indirect write without SQL text or guessed targets', () => {
+it('logs an ambiguous indirect write with possible tables and marks Write target without SQL text', () => {
   const debug = vi.fn();
   const logger = Logger.create({debug, warn: vi.fn(), info: vi.fn(), error: vi.fn()}, 'Dacpac');
   const objects: BuildObject[] = [
     {fullName: procedure, type:'procedure', bodyScript:
-      "WITH q AS (SELECT a.*,b.* FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE q SET flag='secret'"},
+      "WITH q AS (SELECT a.*,b.* FROM dbo.A a JOIN dbo.B b ON a.id=b.id) UPDATE q SET flag='secret';"
+      + " WITH empty AS (SELECT 1 AS flag) UPDATE empty SET flag='secret'"},
     {fullName:'[dbo].[A]',type:'table'}, {fullName:'[dbo].[B]',type:'table'},
   ];
   const model = buildModel(PARSE_RULES, objects, [], objects, 'Own', true, logger);
   expect(model.edges.map(e=>e.source).sort()).toEqual(['[dbo].[a]', '[dbo].[b]']);
-  expect(debug.mock.calls.flat().filter(line=>line.includes('Cannot resolve write target'))).toEqual([
+  expect(model.nodes.find(({ id }) => id === key(procedure, false))?.unsupported).toEqual(['Write target']);
+  const lines = debug.mock.calls.flat().filter(line=>line.includes('Cannot resolve write target'));
+  expect(lines).toEqual([
+    '[Dacpac] Cannot resolve write target in [dbo].[Build] to a single object, possible: dbo.A, dbo.B',
     '[Dacpac] Cannot resolve write target in [dbo].[Build] to a single object',
   ]);
+  expect(lines.join('\n')).not.toContain('secret');
 });
 
 it('keeps an explicit source and logs a local target that matches two schemas', () => {

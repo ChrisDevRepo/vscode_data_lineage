@@ -1,6 +1,6 @@
 /**
- * SQL Server system metadata (suppressed schemas, built-in CLR/XML methods): one source of truth
- * for objects excluded from lineage graphs, keeping the parser and model builder consistent.
+ * SQL Server system metadata (suppressed schemas, databases and compatibility views): one source
+ * of truth for objects excluded from lineage graphs, keeping the parser and model builder aligned.
  *
  * @packageDocumentation
  */
@@ -20,39 +20,3 @@ export const COMPATIBILITY_VIEWS: ReadonlySet<string> = new Set(('sysaltfiles sy
   + 'sysfiles sysforeignkeys sysfulltextcatalogs sysindexes sysindexkeys syslanguages syslockinfo syslogins '
   + 'sysmembers sysmessages sysobjects sysoledbusers sysopentapes sysperfinfo syspermissions sysprocesses '
   + 'sysprotects sysreferences sysremotelogins sysservers systypes sysusers').split(' '));
-
-/**
- * Methods of built-in types such as XML, JSON, `HierarchyID`, `Geometry` or `Geography`.
- * `alias.column.method(` looks like `db.schema.object` and `column.method(` like `schema.object`;
- * the set keeps both out of the external objects and the names that are not loaded. SQL Server
- * compares these names by case in every database: `x.dbo.VALUE(..)` calls a function.
- *
- * @see
- *   {@link https://learn.microsoft.com/en-us/sql/t-sql/data-types/hierarchyid-data-type-method-reference | HierarchyID Methods}
- * @see
- *   {@link https://learn.microsoft.com/en-us/sql/t-sql/spatial-geometry/ogc-methods-on-geometry-instances | Geometry Methods}
- */
-const METHODS = new Set(`GetAncestor GetDescendant GetLevel GetRoot GetReparentedValue
-  IsDescendantOf Reparent ToString Parse
-  value query exist modify nodes
-  STArea STAsBinary STAsText AsTextZM STBoundary STBuffer STCentroid
-  STContains STConvexHull STCrosses STDifference STDimension
-  STDisjoint STDistance STEndPoint STEnvelope STEquals
-  STExteriorRing STGeometryN STGeometryType STInteriorRingN
-  STIntersection STIntersects STIsClosed STIsEmpty STIsRing
-  STIsSimple STIsValid STLength STNumCurves STNumGeometries
-  STNumInteriorRing STNumPoints STOverlaps STPointN STRelate
-  STSrid STStartPoint STSymDifference STTouches STUnion
-  STWithin STX STY
-  STGeomFromText STGeomFromWKB STPointFromText STPointFromWKB
-  STLineFromText STLineFromWKB STPolyFromText STPolyFromWKB
-  STGeomCollFromText STGeomCollFromWKB
-  MakeValid Reduce BufferWithTolerance
-  AsBinaryZM AsGml BufferWithCurves CurveToLineWithTolerance EnvelopeAngle
-  EnvelopeCenter Filter IsValidDetailed MinDbCompatibilityLevel NumRings
-  ReorientObject RingN ShortestLineTo STCurveN STCurveToLine STPointOnSurface`.split(/\s+/));
-const FOLDED_METHODS = new Set([...METHODS].map(method => method.toLowerCase()));
-
-/** Fold only at call sites that allow an imprecise spelling. */
-export const isTypeMethod = (name: string, anyCase = false): boolean =>
-  anyCase ? FOLDED_METHODS.has(name.toLowerCase()) : METHODS.has(name);

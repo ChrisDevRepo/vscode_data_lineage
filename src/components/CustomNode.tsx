@@ -199,7 +199,7 @@ function CustomNodeComponent({ data }: { id: string; data: CustomNodeData }) {
   tooltipLines.push(`Object Type: ${TYPE_LABELS[data.objectType]}${kind?.virtual ? ` (${kind.label})` : ''}`);
   tooltipLines.push(`In: ${data.inDegree} | Out: ${data.outDegree}`);
   if (data.definitionUnreadable) tooltipLines.push('⚠ Definition not readable (encrypted or no permission) — dependencies not shown');
-  for (const label of data.unsupported ?? []) tooltipLines.push(`⚠ ${label}: ${label === 'Cursor' ? 'links may be incomplete' : 'not read, links may be missing'}`);
+  for (const label of data.unsupported ?? []) tooltipLines.push(`⚠ ${label}: ${label === 'Cursor' ? 'links may be incomplete' : label === 'Write target' ? 'not clearly identified, the link is missing' : 'not read, links may be missing'}`);
   if (data.notLoaded) tooltipLines.push(`Not in the loaded model: ${data.notLoaded.join(', ')}`);
 
   return (

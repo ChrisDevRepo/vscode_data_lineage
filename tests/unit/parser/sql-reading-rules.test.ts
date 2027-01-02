@@ -9,6 +9,7 @@ import type { Load, Source, SourceObject } from '../helpers/loadPaths';
 
 const CATALOG: SourceObject[] = [
   ...tables('dbo.T dbo.S dbo.R dbo.L sales.T dbo.output dbo.window dbo.Z'),
+  { name: '[a b].Existing' },
   { name: 'dbo.V', type: 'view', sql: 'SELECT 1 AS a' },
   { name: 'dbo.fn', type: 'function' },
   { name: 'dbo.tvf', type: 'function', columns: ['a'] },
